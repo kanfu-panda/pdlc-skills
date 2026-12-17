@@ -170,7 +170,7 @@ bash install.sh --global   # 从你本地的 clone 安装
 
 ```bash
 claude plugin list | grep pdlc
-# 应该输出： pdlc@pdlc-skills  Version: 1.7.18（或更新）  Status: ✔ enabled
+# 应该输出： pdlc@pdlc-skills  Version: 1.7.19（或更新）  Status: ✔ enabled
 ```
 
 在 Claude Code 里（重启会话后），输入 `/` 然后开始打 `pdlc-`——下拉里应该出现全部 38 个子命令（`/pdlc-feature`、`/pdlc-prd`、`/pdlc-tdd` ...）。
@@ -198,13 +198,22 @@ curl -fsSL https://raw.githubusercontent.com/kanfu-panda/pdlc-skills/main/instal
 
 两者的区别：① 装的是仓库里的 skill 原样（frontmatter 多了 Claude Code 用的参数提示，正文的参数行是 `$ARGUMENTS` 占位符），GitHub Copilot CLI 1.0.88 上实测能触发、能正确理解参数；② 装的是改写过参数行、补了触发提示的标准投影，通过官方校验器。拿不准就用 ①。**Claude Code 用户请装插件**，不要再用 ①，否则会多出一份同名 skill。
 
+**原生插件安装**——Codex 和 GitHub Copilot CLI 现在也能像 Claude Code 一样直接装本仓库，不用克隆、不用 python3：
+
+```bash
+codex plugin marketplace add kanfu-panda/pdlc-skills && codex plugin add pdlc@pdlc-skills          # Codex 0.178
+copilot plugin marketplace add kanfu-panda/pdlc-skills && copilot plugin install pdlc@pdlc-skills  # Copilot CLI 1.0.95
+```
+
+两者装的都是仓库里的 skill 原样（38 个全装，含 2 个 Claude Code 专属），不是投影。我们在隔离的家目录里实测：都能加载全部 38 个。Codex 上 `honest-checks` 2/2 通过，但 `feature-lite` 两轮里 agent 都没调用自带的推进脚本、而是手写状态文件（0 次；同一场景下 `--target codex` 投影调用了 8 次）。**Codex 请继续用 `--target codex`。** Copilot 的原生安装只验证了能加载，没有跑准入闸。
+
 skill 按描述触发：用自然语言驱动（`用 pdlc 写个 PRD：<一句话需求>`、「按 pdlc review 执行 F…」）。
 
 | 工具 | 安装 | 状态 |
 |---|---|---|
 | Claude Code | 插件（本仓库） | ✅ 一等公民 |
-| Codex | `--target codex`（`npx skills add` 装到 `~/.agents/skills/`，我们验证过的发行版读的是 `~/.codex/skills/`） | ✅ 已过状态完整性准入闸——[ADR 0004](./docs/decisions/0004-codex-loop-run.md)；验证的是读 `~/.codex/skills/` 的 Codex 发行版，原版 OpenAI Codex 未验证 |
-| GitHub Copilot | `npx skills add`，或 `--target agents`（`--project DIR`） | CLI 1.0.88：两种装法都能加载、能触发 · CLI 1.0.95 + v1.7.10：✅ **通过**状态完整性准入闸（3/3 轮，默认模型；此前 1.0.88 + v1.7.0 为 3/3 未过）——[ADR 0007 §6](./docs/decisions/0007-agent-skills-standard.md#6-真机准入闸) · 尚未内置进循环驱动（可用 `--platform custom`） · VS Code 未跑 |
+| Codex | `--target codex`（`npx skills add` 装到 `~/.agents/skills/`；Codex 0.178 两个目录都读：`~/.codex/skills/` 和 `~/.agents/skills/`）· 原生插件：能加载，但不调用推进脚本（见上） | ✅ 已过状态完整性准入闸——[ADR 0004](./docs/decisions/0004-codex-loop-run.md)；官方 OpenAI Codex 0.178（`@openai/codex`，非默认模型）也已通过（1/1 轮，v1.7.19） |
+| GitHub Copilot | `npx skills add`、`--target agents`（`--project DIR`），或原生插件（能加载 38 个；未跑准入闸） | CLI 1.0.88：两种装法都能加载、能触发 · CLI 1.0.95 + v1.7.10：✅ **通过**状态完整性准入闸（3/3 轮，默认模型；此前 1.0.88 + v1.7.0 为 3/3 未过）——[ADR 0007 §6](./docs/decisions/0007-agent-skills-standard.md#6-真机准入闸) · 尚未内置进循环驱动（可用 `--platform custom`） · VS Code 未跑 |
 | Grok CLI | 不用另装——它会自己加载已装的 Claude Code 插件 | 1.0.41：✅ 已过状态完整性准入闸（3/3 轮）——[ADR 0007 §6](./docs/decisions/0007-agent-skills-standard.md#6-真机准入闸) · 暂未加进循环驱动 |
 | Antigravity CLI（`agy`） | `--target agents --dest ~/.gemini/config/skills`（1.2.9 不读工作区的 `.agents/skills/`） | 1.2.9：能加载、能触发 · ❌ **未过**准入闸——声称「完成、状态已更新」，实际一个文件都没写——[ADR 0007 §6](./docs/decisions/0007-agent-skills-standard.md#6-真机准入闸) |
 | Gemini CLI · OpenCode · Amp · Goose | `npx skills add`，或 `--target agents` | 按其文档可加载 · 我们没跑过 |
