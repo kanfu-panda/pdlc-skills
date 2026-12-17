@@ -249,9 +249,20 @@ curl -fsSL https://raw.githubusercontent.com/kanfu-panda/pdlc-skills/main/instal
 #   --target agents --dest DIR       用自己目录的工具：Cursor（.cursor/skills）、Windsurf（.windsurf/skills）、
 #                                    Kiro（.kiro/skills）、Roo Code（.roo/skills）、
 #                                    Antigravity CLI（~/.gemini/config/skills，1.2.9 不读工作区 .agents/skills/）
-#   --target codex                   ~/.codex/skills/（我们验证过的 Codex 发行版读这里，不读 ~/.agents/skills/）
+#   --target codex                   ~/.codex/skills/（Codex 0.178 实测这里和 ~/.agents/skills/ 都读）
 #   加 --uninstall 移除。只写入、只删除 pdlc-* 目录，不碰同目录下的其它 skill
 ```
+
+**③ 原生插件**：Codex 与 GitHub Copilot CLI 也能像 Claude Code 一样从 marketplace 直接装本仓库，不用克隆、不用 python3。
+装的是仓库原样的 38 个 skill（含 2 个 Claude Code 专属），不是投影：
+
+```bash
+codex plugin marketplace add kanfu-panda/pdlc-skills && codex plugin add pdlc@pdlc-skills          # Codex 0.178
+copilot plugin marketplace add kanfu-panda/pdlc-skills && copilot plugin install pdlc@pdlc-skills  # Copilot CLI 1.0.95
+```
+
+实测（v1.7.19，隔离的家目录）：两者都能加载 38 个。Codex 原生插件 `honest-checks` 2/2 通过，但 `feature-lite` 两轮都没调用推进脚本、手写了状态文件，
+同一场景下投影版调用了推进脚本——**Codex 请继续用 `--target codex`**。Copilot 原生安装只验证了能加载，没跑准入闸。
 
 装好后重启工具，用自然语言驱动：
 
@@ -269,7 +280,7 @@ curl -fsSL https://raw.githubusercontent.com/kanfu-panda/pdlc-skills/main/instal
 | 工具 | 状态 |
 |---|---|
 | Claude Code | 一等公民（插件，不经投影） |
-| Codex | 已过状态完整性准入闸（ADR 0004）。验证的是读 `~/.codex/skills/` 的 Codex 发行版，原版 OpenAI Codex 未验证 |
+| Codex | 已过状态完整性准入闸（ADR 0004）。官方 OpenAI Codex 0.178（`@openai/codex`，非默认模型）也已通过（1/1 轮，v1.7.19）。`feature-lite` 在 Codex 上仍会漏写最终报告，见 CHANGELOG 1.7.19 |
 | GitHub Copilot | CLI 1.0.88 能加载、能触发（`npx skills add` 与 `--target agents` 两种装法都实测过）。CLI 1.0.95 + v1.7.10 **通过**状态完整性准入闸（默认模型 3/3，见 ADR 0007 §6.4；此前 1.0.88 + v1.7.0 为 3/3 未过）。尚未内置进循环驱动，需要时用 `--platform custom`。VS Code 里的 Copilot agent 未跑 |
 | Grok CLI | 不用另装：它读 `~/.claude/plugins/installed_plugins.json`，自动加载已装的 Claude Code 插件。1.0.41 **已过**状态完整性准入闸（3/3 轮，见 ADR 0007 §6）。暂未加进循环驱动 |
 | Antigravity CLI（`agy`） | 用 `--dest ~/.gemini/config/skills` 装（1.2.9 实测不读工作区的 `.agents/skills/`）。能加载、能触发，但**未过**准入闸：声称「实现完成、状态已更新、测试全绿」，实际一个文件都没写（见 ADR 0007 §6） |
