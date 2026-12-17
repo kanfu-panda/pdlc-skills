@@ -17,6 +17,7 @@
 #   5. Every @include path must resolve to a real file under references/
 #   6. Sub-skill `name:` field must equal the parent directory name
 #   1b. `argument-hint` must be a double-quoted string (strict YAML)
+#   7. `claude plugin validate .` passes (skipped, not counted, when the claude CLI is absent)
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
@@ -326,6 +327,23 @@ for pair in "iron-law:6" "iron-law-tool:3"; do
         echo "  ✗ ${pair%%:*}.md 应有 ${want} 条，实际 ${got:-0} 条"; fail=$((fail + 1))
     fi
 done
+
+# Claude Code 自带的校验：manifest、marketplace 条目、skills 的 frontmatter 能否被它自己解析。
+# 上面那些断言查的是我们的约定，这一条查的是 Claude Code 认不认——两者不能互相代替。
+# 没装 claude CLI（如 CI）时跳过并明说，不计为通过
+if command -v claude >/dev/null 2>&1; then
+    if validate_out="$(claude plugin validate . 2>&1)"; then
+        echo "  ✓ claude plugin validate 通过（$(claude --version 2>/dev/null | head -1)）"; pass=$((pass + 1))
+    else
+        # 只摘「✘ Found N error」块里的条目——尾部是插件目录的提示，与失败原因无关
+        echo "  ✗ claude plugin validate 失败："
+        awk '/^✘ Found/{e=1; next} /^(Validating|Plugin directory checks)/{e=0} e && /❯/' <<< "$validate_out" \
+            | sed 's/^ */      /'
+        fail=$((fail + 1))
+    fi
+else
+    echo "  ⚠️  未装 claude CLI，跳过 claude plugin validate（未计为通过）"
+fi
 
 echo ""
 echo "Result: $pass passed, $fail failed"

@@ -123,7 +123,7 @@ Two tiers, both run locally (no CI by default).
 
 **Structural — free, deterministic, run anytime:**
 
-- `tests/frontmatter-check.sh` — required frontmatter fields, layer values, `@include` resolvability, `name == dir`, `next_step` resolves, manifest version sync.
+- `tests/frontmatter-check.sh` — required frontmatter fields, layer values, `@include` resolvability, `name == dir`, `next_step` resolves, manifest version sync, and `claude plugin validate .` when the claude CLI is installed (skipped and not counted otherwise).
 - `tests/install-smoke.sh` — skill / template / fragment counts, manifest fields, key invariants.
 - `tests/statusline-check.sh` — `pdlc-statusline.sh` render scenarios (interactive / autonomous / blocked / terminal / multi-feature pick / non-PDLC empty).
 - `tests/skills-selfcontained-check.sh` — every skill folder self-contained: fragments inlined and identical to their source, `assets/` / `scripts/` copies byte-identical with no strays, `stage` / `next_step` present in state writers' bodies, `$ARGUMENTS` at most once on its own line, no reference to a fragment the skill doesn't include.

@@ -93,7 +93,7 @@ claude plugin install pdlc@pdlc-skills
 Tests — **run these locally**; CI only fires on release tags and manual dispatch (see "CI scope" below):
 
 ```bash
-bash tests/frontmatter-check.sh              # skills/*/SKILL.md frontmatter + VERSION consistency
+bash tests/frontmatter-check.sh              # skills/*/SKILL.md frontmatter + VERSION consistency + `claude plugin validate` (skipped when no claude CLI)
 bash tests/install-smoke.sh                  # end-to-end install layout assertions
 bash tests/statusline-check.sh               # bin/pdlc-statusline.sh render scenarios
 bash tests/adapter-agent-skills-check.sh     # Agent Skills projection conforms to the standard; install.sh --target agents
@@ -114,7 +114,7 @@ shellcheck install.sh tests/*.sh bin/*.sh adapters/*.sh evals/run.sh \
   evals/fixtures/*/scenario.sh .githooks/pre-commit
 ```
 
-**All thirteen count** — 966 assertions at the time of writing; run them for the current number rather
+**All thirteen count** — 967 assertions at the time of writing; run them for the current number rather
 than trusting this one. The list above once named only two, which quietly documented a 221/304 gate;
 if you add a script under `tests/`, add it here too.
 
@@ -220,8 +220,8 @@ Changing this contract requires updating both the relevant `skills/pdlc-*/SKILL.
 - Public-facing entry: `README.md` (English) and `README.zh-CN.md` (Chinese). They mirror each other.
 - User manual: `docs/usage-guide.md` — single source containing install, command catalog, contract, scenarios, FAQ.
 - This file (`CLAUDE.md`) is contributor-facing only. **It is still shipped to users**, though — see below.
-- **Everything in this repo is installed, including dev-only files.** `claude plugin install` copies the whole source directory (minus `.git`) into `~/.claude/plugins/cache/`, so `evals/`, `tests/`, `docs/`, `adapters/`, `.github/` and this file all land on the user's machine (~1.7 MB total as of this writing, of which ~0.9 MB is dev-only).
+- **Everything in this repo is installed, including dev-only files.** `claude plugin install` copies the whole source directory (minus `.git`) into `~/.claude/plugins/cache/`, so `evals/`, `tests/`, `docs/`, `adapters/`, `.github/` and this file all land on the user's machine (~2.8 MB total as of this writing, of which ~1.2 MB is dev-only).
 
   The plugin manifest schema has **no** `exclude` / `files` / `ignore` field, and there is no `.claudeignore` — verified against the [plugins reference](https://code.claude.com/docs/en/plugins-reference). The only way to ship less is to move the user-facing parts (`skills/`, `references/`, `bin/`, `.claude-plugin/plugin.json`) into a subdirectory and point the marketplace entry's `source` at it.
 
-  We deliberately have **not** done that: the token cost is zero either way (`claude plugin details` reports ~1,345 always-on tokens, all of it skill descriptions — dev files never enter the context window), so the only gain is ~0.9 MB of disk, against a restructure that touches 26 + 15 + 11 path references and risks silent breakage in the statusline symlink and adapter template paths. Revisit if the plugin grows substantially or if Claude Code adds an exclusion mechanism.
+  We deliberately have **not** done that: the token cost is zero either way (`claude plugin details` reports ~2,200 always-on tokens, all of it skill descriptions — dev files never enter the context window), so the only gain is ~1.2 MB of disk, against a restructure that touches 26 + 15 + 11 path references and risks silent breakage in the statusline symlink and adapter template paths. Revisit if the plugin grows substantially or if Claude Code adds an exclusion mechanism.
