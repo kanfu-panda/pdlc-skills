@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.7.18] - 2026-12-18
+
+本版把 Claude Code 自带的插件校验接进本地门禁，并在 README 写明 PDLC 与 Claude Code 新内置的 `/code-review`、`/ship` 怎么配合。仍 38 个命令，升级不需要迁移。
+
+### Added
+
+- **`tests/frontmatter-check.sh` 运行 `claude plugin validate .`**：我们自己的断言查约定，这一条查 Claude Code 本身能否解析 manifest、marketplace 条目与 skills。失败时只摘出错误条目。没装 claude CLI（如 CI）时跳过并明说，不计为通过。
+- **README「与内置 `/code-review`、`/ship` 怎么配合」**（中英文同步）：内置 `/code-review` 找正确性 bug，`/pdlc-review` 对照设计、跑 check、写记录、推进状态机；内置 `/ship` 管 PR 的提交、推送与盯合并，`/pdlc-ship` 管版本号、CHANGELOG、发布说明与合并后打 tag。两边互补，给出常见顺序。
+
+### Changed
+
+- CLAUDE.md 里的常驻 token 数与安装体积按实测更新（`claude plugin details`：约 2,200 tok；安装约 2.8 MB，其中开发期文件约 1.2 MB），「暂不拆目录」的结论不变。
+
+### Tests
+
+- `tests/frontmatter-check.sh` 新增 1 条（66 → 67）；在副本里把 `plugin.json` 的 `name` 改成数字，这条按预期变红并摘出两条错误。
+
 ## [1.7.17] - 2026-10-13
 
 本版修一个小问题：没有子代理工具的平台（如 Codex）跑 `/pdlc-feature` 时，最终报告漏写「各阶段未隔离执行」。仍 38 个命令，升级不需要迁移。

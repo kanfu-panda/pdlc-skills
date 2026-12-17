@@ -170,7 +170,7 @@ bash install.sh --global   # installs from your local clone
 
 ```bash
 claude plugin list | grep pdlc
-# expected: pdlc@pdlc-skills  Version: 1.7.17 (or newer)  Status: ✔ enabled
+# expected: pdlc@pdlc-skills  Version: 1.7.18 (or newer)  Status: ✔ enabled
 ```
 
 In Claude Code (after restarting the session), type `/` and start typing `pdlc-` — you should see all 38 sub-commands (`/pdlc-feature`, `/pdlc-prd`, `/pdlc-tdd`, ...) in autocomplete.
@@ -246,6 +246,17 @@ Two things keep "all core flows are covered" from becoming an opinion:
 2. **PRD reconciliation** — every run diffs the P0/P1 flows in your PRDs against the declared `core_flows`, and **drift is a red light**. A stale flow list is the dangerous failure mode: the matrix goes green while reality has holes, dressing up "we don't know" as "we're covered".
 
 Anything that can't be measured is reported as **unmeasured, never as passing**. Design: [ADR 0005](./docs/decisions/0005-testing-and-quality-capability.md).
+
+### Alongside Claude Code's built-in `/code-review` and `/ship`
+
+Recent Claude Code versions ship their own `/code-review` and `/ship`. They don't replace the PDLC stages with similar names — they cover different ground, and you can use both:
+
+| | Built-in | PDLC |
+|---|---|---|
+| Review | `/code-review` hunts correctness bugs in a diff, branch or PR | `/pdlc-review` checks the code against the feature's design and tests, runs the project's checks, writes a review record and advances the state machine. Running `/code-review` first is a cheap extra pass |
+| Release | `/ship` commits, pushes, opens the PR and watches it until merged (it never merges) | `/pdlc-ship` collects reviewed features, bumps `VERSION`, writes the CHANGELOG and release notes, and tags after the merge |
+
+A typical order: `/pdlc-review` → `/pdlc-ship` prepares the release commit → `/ship` (or your usual flow) opens and watches the PR → a human merges → `/pdlc-ship` tags.
 
 ---
 

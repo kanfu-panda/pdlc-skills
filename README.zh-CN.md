@@ -170,7 +170,7 @@ bash install.sh --global   # 从你本地的 clone 安装
 
 ```bash
 claude plugin list | grep pdlc
-# 应该输出： pdlc@pdlc-skills  Version: 1.7.17（或更新）  Status: ✔ enabled
+# 应该输出： pdlc@pdlc-skills  Version: 1.7.18（或更新）  Status: ✔ enabled
 ```
 
 在 Claude Code 里（重启会话后），输入 `/` 然后开始打 `pdlc-`——下拉里应该出现全部 38 个子命令（`/pdlc-feature`、`/pdlc-prd`、`/pdlc-tdd` ...）。
@@ -246,6 +246,17 @@ skill 按描述触发：用自然语言驱动（`用 pdlc 写个 PRD：<一句�
 2. **PRD 强制对账**——每次运行都拿 PRD 里的 P0/P1 流程与已声明的 `core_flows` 做 diff，**漂移即红灯**。清单过期才是真正危险的失效模式：矩阵全绿而现实有洞，把「我们不知道」打扮成「我们覆盖了」。
 
 量不到的一律如实报「**未测量**」，**绝不当作通过**。设计：[ADR 0005](./docs/decisions/0005-testing-and-quality-capability.md)。
+
+### 与 Claude Code 内置的 `/code-review`、`/ship` 怎么配合
+
+较新的 Claude Code 自带 `/code-review` 和 `/ship`。它们和名字相近的 PDLC 命令管的不是一回事，可以一起用：
+
+| | 内置命令 | PDLC |
+|---|---|---|
+| 评审 | `/code-review` 在一份改动、一个分支或 PR 里找正确性 bug | `/pdlc-review` 对照本功能的设计和测试看代码，跑项目的 check，写评审记录并推进状态机。先跑一遍 `/code-review` 是成本很低的补充 |
+| 发布 | `/ship` 提交、推送、开 PR，并盯到合并为止（它不会替你合并） | `/pdlc-ship` 收齐已评审的功能，升 `VERSION`，写 CHANGELOG 和发布说明，合并后打 tag |
+
+常见顺序：`/pdlc-review` → `/pdlc-ship` 备好发布提交 → `/ship`（或你平常的流程）开 PR 并盯着 → 人合并 → `/pdlc-ship` 打 tag。
 
 ---
 
