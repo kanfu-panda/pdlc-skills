@@ -46,25 +46,25 @@ for f in "${FILES[@]}"; do
     [ -f "$f" ] && [ -r "$f" ] || { echo "读不了文件：$f" >&2; exit 2; }
 done
 
-# 每个全表扫描节点输出一行：表名、扫描行数（空 = 判断不了）、依据、条件，用 \x1f 分隔；认不出格式输出 FORMAT、原因
+# 每个全表扫描节点输出一行：表名、扫描行数（空 = 判断不了）、依据、条件、格式（pg / v1 / v2），用 \x1f 分隔；认不出格式输出 FORMAT、原因
 # 条件去掉反引号、转义 |，免得弄乱 Markdown 表格
 # （不用 tab：IFS 是空白字符时 read 会把连续分隔符合并，空字段就丢了）
 # shellcheck disable=SC2016  # jq 程序里的 $r 是 jq 变量
 JQ='
 def num: if . == null then null else (. | tonumber? // null) end;
-def row(t; r; s; c): [t, (if r == null then "" else (r | round | tostring) end), s, (c // "" | gsub("[\n\t\u001f]"; " ") | gsub("`"; "") | gsub("\\|"; "\\|"))] | join("\u001f");
+def row(t; r; s; c; k): [t, (if r == null then "" else (r | round | tostring) end), s, (c // "" | gsub("[\n\t\u001f]"; " ") | gsub("`"; "") | gsub("\\|"; "\\|")), k] | join("\u001f");
 if type == "array" and length > 0 and (.[0] | type) == "object" and (.[0] | has("Plan")) then
   [.[].Plan | .. | objects | select(."Node Type" == "Seq Scan")] | .[] |
   ( if has("Actual Rows") then
       {r: (((."Actual Rows" // 0) + (."Rows Removed by Filter" // 0)) * (."Actual Loops" // 1)), s: "实测"}
     elif has("Filter") | not then {r: ."Plan Rows", s: "估算"}
     else {r: null, s: "PG 无 ANALYZE"} end ) as $r |
-  row(."Relation Name" // "?"; $r.r; $r.s; .Filter)
+  row(."Relation Name" // "?"; $r.r; $r.s; .Filter; "pg")
 elif type == "object" and has("query_block") then
   [.. | objects | select(has("table_name") and .access_type == "ALL" and ((.table_name | tostring) | startswith("<") | not))] | .[] |
   ( if has("r_rows") then {r: (((.r_rows | num) // 0) * ((.r_loops | num) // 1)), s: "实测"}
     else {r: ((.rows_examined_per_scan // .rows) | num), s: "估算"} end ) as $r |
-  row(.table_name; $r.r; (if $r.r == null then "无行数" else $r.s end); .attached_condition)
+  row(.table_name; $r.r; (if $r.r == null then "无行数" else $r.s end); .attached_condition; "v1")
 elif type == "object" and ([.. | objects | select(has("operation"))] | length > 0) then
   . as $root | [paths(type == "object")] | .[] | . as $p | ($root | getpath($p)) as $n |
   select(($n.operation // "" | tostring) | startswith("Table scan on")) |
@@ -75,13 +75,15 @@ elif type == "object" and ([.. | objects | select(has("operation"))] | length > 
   (if ($up | type) == "object" and $up.access_type == "filter" then $up.condition else null end) as $c |
   ( if ($n | has("actual_rows")) then {r: ((($n.actual_rows | num) // 0) * (($n.actual_loops | num) // 1)), s: "实测"}
     else {r: ($n.estimated_rows | num), s: "估算"} end ) as $r |
-  row($t; $r.r; (if $r.r == null then "无行数" else $r.s end); $c)
+  row($t; $r.r; (if $r.r == null then "无行数" else $r.s end); $c; "v2")
 else
   ["FORMAT", "认不出的 JSON（不是 MySQL EXPLAIN FORMAT=JSON，也不是 PostgreSQL EXPLAIN (FORMAT JSON)）"] | join("\u001f")
 end
 '
 
 found=0      # 超阈值的全表扫描
+nocond=0     # 其中没有过滤条件的（整表都要读，建索引帮不上）
+alias_v1=0   # 其中来自 MySQL v1 / MariaDB 格式的（表名是别名）
 unknown=0    # 判断不了的
 small=""     # 小表，列出但忽略
 rows_md=""
@@ -95,7 +97,7 @@ for f in "${FILES[@]}"; do
         continue
     fi
     [ -n "$out" ] || continue
-    while IFS=$'\x1f' read -r tbl rows src cond; do
+    while IFS=$'\x1f' read -r tbl rows src cond kind; do
         if [ "$tbl" = "FORMAT" ]; then
             unknown=$((unknown + 1))
             echo "· ${name}：${rows}" >&2
@@ -116,6 +118,8 @@ for f in "${FILES[@]}"; do
             continue
         fi
         found=$((found + 1))
+        [ -z "$cond" ] && nocond=$((nocond + 1))
+        [ "$kind" = v1 ] && alias_v1=1
         c=""; [ -n "$cond" ] && c="\`${cond}\`"
         rows_md="${rows_md}| ${name} | ${tbl} | 全表扫描 | ${rows} | ${src} | ${c} |"$'\n'
     done <<< "$out"
@@ -132,7 +136,14 @@ fi
 [ -n "$notes" ] && printf '%s' "$notes"
 [ -n "$small" ] && echo "- 小表全表扫描，忽略：${small}"
 if [ "$found" -gt 0 ]; then
-    echo "❌ ${found} 处全表扫描超过 ${MIN} 行：给条件列建索引（注意联合索引的最左前缀），或在查询清单里写明这是有意的全量查询（报表、批处理）"
+    # v1 格式（MariaDB 同构）只有 table_name，写的是查询里的别名；ORM 几乎总起别名，光看 o1_0 不知道该给哪张表建索引
+    [ "$alias_v1" -eq 1 ] && echo "- v1 格式里「表」是查询里的别名（如 Hibernate 的 o1_0，没写别名时就是表名）：对照原句的 FROM 找真实表名；MySQL 8.3+ 可先执行 \`SET explain_json_format_version = 2\` 再导出，v2 带真实表名"
+    [ "$nocond" -gt 0 ] && echo "- 其中 ${nocond} 处没有过滤条件：整表都要读，建索引帮不上。分页列表先取出这一页再关联、聚合（不要聚合全表再 LIMIT）；确实要全量的（报表、批处理）在查询清单里写明"
+    if [ "$nocond" -lt "$found" ]; then
+        echo "❌ ${found} 处全表扫描超过 ${MIN} 行：有过滤条件的给条件列建索引（注意联合索引的最左前缀），或在查询清单里写明这是有意的全量查询（报表、批处理）"
+    else
+        echo "❌ ${found} 处全表扫描超过 ${MIN} 行，都没有过滤条件（处理方式见上）"
+    fi
     exit 1
 fi
 if [ "$unknown" -gt 0 ]; then
