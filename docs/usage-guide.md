@@ -531,6 +531,25 @@ bin/pdlc-loop.sh --status
 - **退出码**：`0` 全部收敛；`2` 有功能阻塞或被跳过；`3` 达步数上限；`4` 平台命令出错；`5` 状态没推进（多个功能取最大值）
 - Ctrl-C 会终止正在跑的步骤并记下「被中断」；重跑同样的命令从各功能当前阶段继续
 
+### 场景 H：性能与慢查询
+
+性能不靠评审时「看一眼」，而是每个阶段留下可核对的证据（ADR 0010）：
+
+- **PRD**：性能写成数字——关键路径 P95 与数据量级，或写明「不涉及」
+- **设计**：功能读写数据库时列「查询清单」——每条查询的条件与排序列、预计行数、用到的索引、条数（常数 / 随 N 增长）；设计评审逐条核对索引的最左前缀
+- **tdd**：清单里条数为「常数」的路径写 **SQL 条数断言**——N 行与 2N 行各调一次，条数相同。它是普通单元测试，N+1 会让 unit 变红、状态推进不了
+- **代码评审**：写出条数断言的位置；缺就补，补上是红的就改成批量取
+
+计数手段跟着项目技术栈走，插件不绑定数据库或 ORM：
+
+| 技术栈 | 计数手段 |
+|---|---|
+| Java | Hibernate `Statistics`、datasource-proxy（MyBatis / JDBC 也适用） |
+| Python | Django `assertNumQueries`、SQLAlchemy `before_cursor_execute` 事件 |
+| Go | 包一层 driver（如 sqlhooks）、sqlmock |
+| Rust | sqlx 的 `tracing` 查询事件、diesel 2.2+ 的 `Instrumentation` |
+| 都不方便 | 测试库开语句日志（MySQL `general_log`，PostgreSQL `log_statement = 'all'`）后计数 |
+
 ---
 
 ## 8. 设计哲学 + IRON LAW

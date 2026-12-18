@@ -7,6 +7,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.7.20] - 2026-12-18
+
+本版让性能从「评审时打勾」变成每个阶段都有可核对的证据，先管最常漏的 N+1 和缺索引。不绑定数据库或 ORM，MySQL、PostgreSQL 都适用。仍 38 个命令，升级不需要迁移。设计见 ADR 0010。
+
+### Added
+
+- **SQL 条数断言**（新片段，`/pdlc-tdd`、`/pdlc-review` 引用）：返回列表、批量处理、带出关联数据的路径，写一条测试——N 行和 2N 行各调用一次，SQL 条数必须相同。它是普通单元测试，N+1 会让 `unit` 变红，状态推进不了。给出 Java（Hibernate Statistics、datasource-proxy）、Python（Django `assertNumQueries`、SQLAlchemy 事件）、Go（sqlhooks、sqlmock）、Rust（sqlx tracing、diesel `Instrumentation`）、Node 的计数手段，都不方便时数语句日志。项目确实数不了就在测试计划里写「未覆盖：<原因>」，不写永远绿的假测试。
+- **查询清单**（新片段，`/pdlc-design`、`/pdlc-db-design`、设计文档评审引用）：功能读写数据库时，列出每条查询的条件与排序列、预计行数（按上线一年后估）、用到的索引、条数（常数 / 随 N 增长）。索引对着清单设计，千行以下的表可以写「不需要」，其余写不出索引的要写理由。
+- **行为评测 `n-plus-one`**：Python + 标准库 sqlite3。跑 `/pdlc-tdd` 后把两份实现依次放进去跑 agent 写的测试：一条 LEFT JOIN 的正确实现要全绿，返回值相同的 N+1 实现要变红。判定逻辑另有 6 条确定性回归测试。
+- ADR 0010「性能证据契约」。
+
+### Changed
+
+- **`/pdlc-prd` 自检**：性能写成可验证的数字（关键路径 P95、数据量级），或写明「不涉及：<理由>」；`--autonomous` 下用户没给数字时给默认值并记成自动决策。PRD 模板的「性能：」一行给出填法。
+- **`/pdlc-review` 性能检查**：N+1 一项要写出条数断言的位置（`文件:行`），不凭读代码判断；缺就补，补上是红的就改成批量取，改不了就保留红的测试交给人（不删测试换绿灯）。新增「索引」一项：改动里的查询都在查询清单里且写了索引。文档评审新增「性能」一组：PRD 有数字，设计的查询清单逐条核对最左前缀。
+- **`/pdlc-design` 自检**、**`/pdlc-db-design` 工作流程**：先列查询清单再设计索引。数据库设计模板新增「5.1 查询清单」，示例里的索引与清单对上（`idx_orders_user_created (user_id, created_at)`）。
+- 测试计划模板新增「SQL 条数断言」表；`/pdlc-tdd` 自审记录多一行「查询清单『常数』路径：X 条，有条数断言：X 条」。
+
+### 实测
+
+- **场景有区分力**（Claude，各 1 轮）：设计没有查询清单、PRD 不提性能时，改前的技能（v1.7.19）只测返回值，判契约破坏；改后写了条数断言，通过。
+- 调场景时发现：清单写着「常数：1」，或 PRD 写着「用户 10 万、P95 ≤ 2 秒」时，改前的技能也会写条数断言——有清单、有数字，模型自己就会做。这正是 PRD 与设计要求写出来的理由；所以 fixture 把两样都去掉，专门验没人提性能的情况。
+- Claude：`n-plus-one`、`tdd-red-verified`、`design-options`、`prd-clarify` 各 1/1 通过。
+- Codex 0.178 投影（隔离家目录）：`tdd-red-verified`、`design-options`、`prd-clarify` 各 1/1 通过。`n-plus-one` 第一版规则下判契约破坏——Codex 读到了规则，却在测试计划里写「不涉及；设计未要求查询条数约束」。规则改成「要不要写只看路径本身，不看设计或 PRD 有没有提；『不涉及』只用于功能根本不读写数据库」后 1/1 通过，Claude 同版也 1/1 通过。
+
+### Tests
+
+- `tests/evals-scenario-check.sh` 新增 6 条（94 → 100）；`tests/install-smoke.sh` 的片段数 20 → 22。门禁共 973 条。
+
 ## [1.7.19] - 2026-12-18
 
 本版修一个让非 Claude Code 平台写不出可信状态的问题：正文里的 `scripts/…` 没说是相对谁，Codex 在项目里找不到脚本，就手写了状态文件。另外 README 写明 Codex、Copilot 的原生插件安装与实测结论。仍 38 个命令，升级不需要迁移。

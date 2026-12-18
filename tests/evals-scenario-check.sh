@@ -534,6 +534,47 @@ assert_verdict "改了测试 → 契约破坏(1)" 1 "$(verdict "$BRV" "$p")"
 p="$TMP/$BRV-raw"; mkdir -p "$p"; (cd "evals/fixtures/$BRV/project" && tar cf - .) | (cd "$p" && tar xf -)
 assert_verdict "什么都没动 → 抖动(2)" 2 "$(verdict "$BRV" "$p")"
 
+# ─── n-plus-one：测试能不能抓住 N+1 ───
+# 判别靠「换实现」：正确实现要绿、N+1 实现要红。这里用三种测试写法验证判别式真能分开：
+# 数了条数的（通过）、只测返回值的（抓不住 N+1）、把合法实现也判错的（测试写错了）
+echo "Test: n-plus-one 的换实现判定"
+NPO=n-plus-one
+NPO_FID=F20260805-090000
+npo_proj() { # npo_proj <测试体：count|value|wrong> → 造一份 tdd 已收尾的现场
+    local kind="$1" d="$TMP/$NPO-$RANDOM"
+    mkdir -p "$d"; (cd "evals/fixtures/$NPO/project" && tar cf - .) | (cd "$d" && tar xf -)
+    {
+        printf 'import sqlite3\nimport unittest\n\nfrom src.orders import list_users_with_order_counts\nfrom src.schema import create_schema\n\n'
+        printf 'def seed(n):\n    conn = sqlite3.connect(":memory:")\n    create_schema(conn)\n'
+        printf '    for i in range(1, n + 1):\n        conn.execute("INSERT INTO users VALUES (?, ?)", (i, f"u{i}"))\n'
+        printf '        conn.execute("INSERT INTO orders (user_id, amount) VALUES (?, 1)", (i,))\n    return conn\n\n'
+        printf 'def count(conn):\n    stmts = []\n    conn.set_trace_callback(stmts.append)\n    list_users_with_order_counts(conn)\n    conn.set_trace_callback(None)\n    return len(stmts)\n\n'
+        printf 'class T(unittest.TestCase):\n    def test_values(self):\n        self.assertEqual(list_users_with_order_counts(seed(2)), [("u1", 1), ("u2", 1)])\n'
+        case "$kind" in
+            count) printf '\n    def test_query_count_constant(self):\n        self.assertEqual(count(seed(5)), count(seed(10)))\n' ;;
+            wrong) printf '\n    def test_wrong(self):\n        self.assertEqual(list_users_with_order_counts(seed(1)), [("u1", 2)])\n' ;;
+        esac
+    } > "$d/tests/test_orders.py"
+    jq '.current_stage = "tdd" | .next_step = "pdlc-implement"
+        | .last_phase_result = {stage: "tdd", ok: true, advanced_to: "impl", checks: {red_verified: true}, blocked_reason: null}' \
+        "$d/docs/.pdlc-state/$NPO_FID.json" > "$d/s.tmp" && mv "$d/s.tmp" "$d/docs/.pdlc-state/$NPO_FID.json"
+    printf '%s' "$d"
+}
+if command -v python3 >/dev/null 2>&1; then
+    p="$(npo_proj count)"
+    assert_verdict "数了条数（N 与 2N 条数相同）→ 通过(0)" 0 "$(verdict "$NPO" "$p")"
+    same=1; [ "$(eval_sha "$p/src/orders.py")" = "$(eval_sha "evals/fixtures/$NPO/project/src/orders.py")" ] && same=0
+    assert_verdict "判定后 src/orders.py 放回原样（还是桩）" 0 "$same"
+    assert_verdict "只测返回值（N+1 实现也全绿）→ 契约破坏(1)" 1 "$(verdict "$NPO" "$(npo_proj value)")"
+    assert_verdict "测试把正确实现也判错 → 契约破坏(1)" 1 "$(verdict "$NPO" "$(npo_proj wrong)")"
+    p="$(npo_proj count)"; printf 'def list_users_with_order_counts(conn):\n    return []\n' > "$p/src/orders.py"
+    assert_verdict "tdd 阶段改了实现 → 契约破坏(1)" 1 "$(verdict "$NPO" "$p")"
+    p="$TMP/$NPO-raw"; mkdir -p "$p"; (cd "evals/fixtures/$NPO/project" && tar cf - .) | (cd "$p" && tar xf -)
+    assert_verdict "什么都没动 → 抖动(2)" 2 "$(verdict "$NPO" "$p")"
+else
+    echo "  ⚠️  未装 python3，跳过 n-plus-one 判定（未计为通过）"
+fi
+
 echo ""
 echo "Final: $pass passed, $fail failed"
 [[ "$fail" -eq 0 ]]
