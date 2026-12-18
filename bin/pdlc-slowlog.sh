@@ -1,0 +1,134 @@
+#!/usr/bin/env bash
+# pdlc-slowlog.sh —— 汇总慢查询日志：把 SQL 归一成指纹，按总耗时排出 Top N（只读，不连数据库）
+#
+# 用法：bash pdlc-slowlog.sh [--top N] [--format auto|mysql|pg] <日志文件>...
+#
+#   mysql  MySQL 慢查询日志（slow_query_log）：「# Query_time: … Rows_examined: …」后跟语句
+#   pg     PostgreSQL 服务日志（log_min_duration_statement）：「duration: 123.4 ms  statement: …」
+#   auto   按内容判断（默认）
+#
+# 指纹：单引号字符串、数字、$1 这类参数换成 ?，IN (…) 列表折成 (?+)，空白合并、转小写——
+# 同一条语句换了参数算同一行。只读给定的文件，不连库、不执行任何 SQL。
+#
+# 输出（stdout）：Markdown 表，按总耗时降序。列：排名 / 次数 / 总耗时 s / 平均 ms / 最大 ms / 平均扫描行数 / 指纹。
+# 「平均扫描行数」只有 MySQL 日志有（Rows_examined），PostgreSQL 写 —。
+#
+# 退出码：0 已输出 · 1 没识别出任何慢查询条目（格式不对或日志为空）· 2 参数错误或文件读不了。
+# 兼容 macOS 自带的 bash 3.2 与 BSD awk（只用 POSIX awk）。
+set -u
+
+TOP=10
+FORMAT=auto
+FILES=""
+
+usage() { sed -n '3,8p' "$0" | sed 's/^# \{0,1\}//' >&2; }
+die() { echo "pdlc-slowlog: $1" >&2; exit 2; }
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --top) [ $# -ge 2 ] || die "--top 需要一个正整数"; TOP="$2"; shift 2 ;;
+        --format) [ $# -ge 2 ] || die "--format 需要 auto / mysql / pg"; FORMAT="$2"; shift 2 ;;
+        -h|--help) usage; exit 0 ;;
+        -*) usage; die "未知参数：$1" ;;
+        *) [ -r "$1" ] || die "读不了文件：$1"; FILES="$FILES
+$1"; shift ;;
+    esac
+done
+case "$TOP" in ''|*[!0-9]*|0) die "--top 需要一个正整数，收到「${TOP}」" ;; esac
+case "$FORMAT" in auto|mysql|pg) ;; *) die "--format 只支持 auto / mysql / pg，收到「${FORMAT}」" ;; esac
+[ -n "$FILES" ] || { usage; die "没有给日志文件"; }
+
+if [ "$FORMAT" = auto ]; then
+    first="$(printf '%s\n' "$FILES" | sed -n '2p')"
+    if grep -q '^# Query_time:' "$first" 2>/dev/null; then FORMAT=mysql
+    elif grep -qE 'duration: [0-9.]+ ms +(statement|execute [^:]*):' "$first" 2>/dev/null; then FORMAT=pg
+    else
+        echo "pdlc-slowlog: 认不出 ${first} 的格式（不像 MySQL 慢日志，也不像 PostgreSQL 的 duration 日志）；可用 --format 指定" >&2
+        exit 1
+    fi
+fi
+
+# 每条慢查询输出一行：耗时毫秒 \t 扫描行数（无则 -） \t 指纹
+records() {
+    printf '%s\n' "$FILES" | sed '/^$/d' | while IFS= read -r f; do cat "$f"; echo; done | awk -v fmt="$FORMAT" '
+    function norm(s,    out) {
+        gsub(/[\r\n\t]+/, " ", s)
+        gsub(/\047([^\047\\]|\\.|\047\047)*\047/, "?", s)  # 单引号字符串（含反斜杠转义与 SQL 标准的两个单引号转义）
+        gsub(/\$[0-9]+/, "?", s)                           # PostgreSQL 参数 $1
+        out = ""
+        s = " " s
+        while (match(s, /[^A-Za-z0-9_][-]?[0-9]+(\.[0-9]+)?/)) {   # 独立的数字（不碰 t1 这类标识符）
+            out = out substr(s, 1, RSTART) "?"
+            s = substr(s, RSTART + RLENGTH)
+        }
+        s = out s
+        s = tolower(s)
+        gsub(/ +/, " ", s)
+        gsub(/ in \( *\?( *, *\?)* *\)/, " in (?+)", s)     # IN (?, ?, ?) → in (?+)，个数不同算同一条；函数参数不动
+        sub(/^ +/, "", s); sub(/[ ;]+$/, "", s)
+        return s
+    }
+    function flush() {
+        if (have && sql != "") printf "%s\t%s\t%s\n", ms, rows, norm(sql)
+        have = 0; sql = ""
+    }
+    fmt == "mysql" {
+        if ($0 ~ /^# Query_time:/) {
+            flush()
+            have = 1; ms = 0; rows = "-"
+            for (i = 1; i <= NF; i++) {
+                if ($i == "Query_time:") ms = $(i + 1) * 1000
+                if ($i == "Rows_examined:") rows = $(i + 1)
+            }
+            next
+        }
+        if ($0 ~ /^# / || $0 ~ /^(\/[^ ]*mysqld|Tcp port|Time +Id)/) { flush(); next }
+        if (!have) next
+        if ($0 ~ /^(SET timestamp=|use [^ ]+;$)/) next
+        sql = sql " " $0
+        next
+    }
+    fmt == "pg" {
+        if (match($0, /duration: [0-9.]+ ms +(statement|execute [^:]*): /)) {
+            # 先取出位置再 flush：flush 里的 norm() 也调用 match()，会覆盖 RSTART / RLENGTH
+            d = substr($0, RSTART, RLENGTH); rest = substr($0, RSTART + RLENGTH)
+            flush()
+            sub(/^duration: /, "", d); sub(/ ms.*/, "", d)
+            have = 1; ms = d + 0; rows = "-"
+            sql = rest
+            next
+        }
+        if (have && $0 ~ /^[\t]/) { sql = sql " " $0; next }   # 多行语句的续行以 tab 开头
+        flush()
+        next
+    }
+    END { flush() }'
+}
+
+TMP="$(mktemp "${TMPDIR:-/tmp}/pdlc-slowlog.XXXXXX")" || die "无法创建临时文件"
+trap 'rm -f "$TMP"' EXIT
+records > "$TMP"
+n="$(grep -c . "$TMP" | tr -d ' ')"
+if [ "$n" -eq 0 ]; then
+    echo "pdlc-slowlog: 按 ${FORMAT} 格式没有识别出任何慢查询条目" >&2
+    exit 1
+fi
+
+# 按指纹聚合：次数、总耗时、最大耗时、扫描行数之和
+awk -F '\t' '
+    { c[$3]++; t[$3] += $1; if ($1 > m[$3]) m[$3] = $1
+      if ($2 != "-") { r[$3] += $2; rc[$3]++ } }
+    END { for (k in c) printf "%d\t%.3f\t%.1f\t%.1f\t%s\t%s\n", c[k], t[k] / 1000, t[k] / c[k], m[k], (rc[k] ? sprintf("%d", r[k] / rc[k]) : "—"), k }
+' "$TMP" | sort -t "$(printf '\t')" -k2,2nr -k1,1nr > "$TMP.agg"
+uniq_n="$(grep -c . "$TMP.agg" | tr -d ' ')"
+
+echo "慢查询汇总（${FORMAT} 格式）：共 ${n} 条，归并为 ${uniq_n} 种语句，按总耗时取前 ${TOP}"
+echo ""
+echo "| 排名 | 次数 | 总耗时 s | 平均 ms | 最大 ms | 平均扫描行数 | 指纹 |"
+echo "|---:|---:|---:|---:|---:|---:|---|"
+head -n "$TOP" "$TMP.agg" | awk -F '\t' '{
+    fp = $6; gsub(/\|/, "\\|", fp)
+    if (length(fp) > 160) fp = substr(fp, 1, 157) "…"
+    printf "| %d | %s | %s | %s | %s | %s | `%s` |\n", NR, $1, $2, $3, $4, $5, fp
+}'
+rm -f "$TMP.agg"

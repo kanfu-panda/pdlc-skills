@@ -377,7 +377,7 @@ bin/pdlc-loop.sh <功能ID>... --platform custom \
 
 ```
 docs/00_standards/coding/                                   # 编码规范（被 prd/implement/tdd/code-gen/onboard 读取，可选）
-docs/00_standards/test-commands.yml                        # check 命令唯一真源（unit/coverage/lint/e2e），被各阶段的状态推进脚本与循环驱动读取
+docs/00_standards/test-commands.yml                        # check 命令唯一真源（unit/coverage/lint/e2e，可选的性能预算 perf），被各阶段的状态推进脚本与循环驱动读取
 docs/00_standards/pdlc-hooks.yml                           # Claude Code 护栏开关（/pdlc-settings hooks 写入；没有它 = 护栏关闭，可选）
 docs/01_requirements/prd/                                   # PRD
 docs/02_design/{api,database,architecture,ui-ux}/           # 技术设计
@@ -549,6 +549,13 @@ bin/pdlc-loop.sh --status
 | Go | 包一层 driver（如 sqlhooks）、sqlmock |
 | Rust | sqlx 的 `tracing` 查询事件、diesel 2.2+ 的 `Instrumentation` |
 | 都不方便 | 测试库开语句日志（MySQL `general_log`，PostgreSQL `log_statement = 'all'`）后计数 |
+
+**性能预算（可选）**：项目已有超出预算就退出非 0 的性能测试时，填进 `test-commands.yml` 的 `perf`（如带 `thresholds` 的 k6 脚本、
+JMH / `go test -bench` + benchstat / criterion / pytest-benchmark 加比对）。评审与 `/pdlc-quality` 会跑它，结果写成 `perf_pass`；
+没填是 `null`，不影响推进。预算清单写在 `quality-targets.yml` 的 `perf.budgets`，`/pdlc-quality` 会拿 PRD 里的性能数字对账——写了数字没进预算的会提示。
+
+**老项目的慢查询**：`/pdlc-adopt scan --slow-log <日志>` 读 MySQL 慢查询日志或 PostgreSQL 的 duration 日志（只读，不连库），
+按总耗时排出 Top 10，再对到代码位置与缺的索引。
 
 ---
 

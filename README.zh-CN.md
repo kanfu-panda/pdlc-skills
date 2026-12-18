@@ -170,7 +170,7 @@ bash install.sh --global   # 从你本地的 clone 安装
 
 ```bash
 claude plugin list | grep pdlc
-# 应该输出： pdlc@pdlc-skills  Version: 1.7.20（或更新）  Status: ✔ enabled
+# 应该输出： pdlc@pdlc-skills  Version: 1.7.21（或更新）  Status: ✔ enabled
 ```
 
 在 Claude Code 里（重启会话后），输入 `/` 然后开始打 `pdlc-`——下拉里应该出现全部 38 个子命令（`/pdlc-feature`、`/pdlc-prd`、`/pdlc-tdd` ...）。
@@ -256,7 +256,7 @@ skill 按描述触发：用自然语言驱动（`用 pdlc 写个 PRD：<一句�
 
 量不到的一律如实报「**未测量**」，**绝不当作通过**。设计：[ADR 0005](./docs/decisions/0005-testing-and-quality-capability.md)。
 
-**性能要证据，不靠打勾。** N+1 和缺索引总是漏掉，是因为「没有 N+1」原来是模型读完代码自己勾上的。现在每个阶段都留下可核对的东西：PRD 把性能写成数字；设计列出每条查询的条件与排序列、预计行数、用到的索引和条数；`/pdlc-tdd` 为列表、批量路径写 **SQL 条数断言**（N 行和 2N 行各跑一次，SQL 条数不变），N+1 会让 `unit` 变红、状态机推进不了。不绑定数据库或 ORM——Hibernate Statistics、datasource-proxy、Django `assertNumQueries`、SQLAlchemy 事件、sqlx tracing、语句日志都行。设计：[ADR 0010](./docs/decisions/0010-performance-evidence-contract.md)。
+**性能要证据，不靠打勾。** N+1 和缺索引总是漏掉，是因为「没有 N+1」原来是模型读完代码自己勾上的。现在每个阶段都留下可核对的东西：PRD 把性能写成数字；设计列出每条查询的条件与排序列、预计行数、用到的索引和条数；`/pdlc-tdd` 为列表、批量路径写 **SQL 条数断言**（N 行和 2N 行各跑一次，SQL 条数不变），N+1 会让 `unit` 变红、状态机推进不了。可选的 `perf` 命令（超出预算就退出非 0 的压测或基准测试）在评审和 `/pdlc-quality` 里跑；`/pdlc-adopt scan --slow-log <日志>` 把 MySQL 慢查询日志或 PostgreSQL 的 duration 日志按总耗时排出 Top N——只读，不连库。不绑定数据库或 ORM——Hibernate Statistics、datasource-proxy、Django `assertNumQueries`、SQLAlchemy 事件、sqlx tracing、语句日志都行。设计：[ADR 0010](./docs/decisions/0010-performance-evidence-contract.md)。
 
 ### 与 Claude Code 内置的 `/code-review`、`/ship` 怎么配合
 
@@ -330,7 +330,7 @@ skill 按描述触发：用自然语言驱动（`用 pdlc 写个 PRD：<一句�
 
 ```
 docs/00_standards/coding/            ← 编码规范（被 prd/implement/tdd/code-gen/onboard 读取，可选）
-docs/00_standards/test-commands.yml  ← check 命令唯一真源（unit/coverage/lint/e2e），被各阶段的状态推进脚本与循环驱动读取
+docs/00_standards/test-commands.yml  ← check 命令唯一真源（unit/coverage/lint/e2e，可选的性能预算 perf），被各阶段的状态推进脚本与循环驱动读取
 docs/00_standards/pdlc-hooks.yml     ← Claude Code 护栏开关（/pdlc-settings hooks 写入；没有它 = 护栏关闭，可选）
 docs/01_requirements/prd/            ← PRD
 docs/02_design/{api,database,architecture,ui-ux}/   ← 技术设计

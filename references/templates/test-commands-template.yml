@@ -14,3 +14,10 @@ unit:     "<单元测试命令>"     # 例：cargo test / ./gradlew test / pnpm 
 coverage: "<覆盖率命令>"       # 例：cargo llvm-cov --fail-under-lines 85（达标线写死在 --fail-under）
 lint:     "<lint 命令>"        # 例：cargo clippy -- -D warnings / npx eslint .
 e2e:      "<e2e 命令>"         # 例：cargo test --test e2e / pnpm exec playwright test（可选）
+
+# 性能预算（可选，review 与 /pdlc-quality 跑）：超出预算时退出码非 0。预算写死在命令或它读的脚本里，和 coverage 一样。
+# 没有现成的性能测试就留空——留空记为「无法判定」（null），不影响推进；别写一条永远通过的命令凑数。
+# 例：k6 run perf/order-list.js（脚本里写 thresholds: { http_req_duration: ['p(95)<300'] }，超了 k6 退出非 0）
+#     Java：JMH 跑完用脚本比对基线 · Go：go test -bench + benchstat 比对 · Rust：cargo bench（criterion）+ 比对脚本
+#     Python：pytest-benchmark --benchmark-compare-fail=mean:10%
+perf:     ""

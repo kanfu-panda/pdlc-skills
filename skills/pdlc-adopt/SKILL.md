@@ -1,7 +1,7 @@
 ---
 name: pdlc-adopt
 description: 已有代码、还没有 PDLC 文档的老项目接入——只读扫描后逆向生成基线文档并做健康检查，不改代码；空目录新项目用 /pdlc-bootstrap
-argument-hint: "[项目目录]"
+argument-hint: "<scan | init> [项目目录] [--slow-log <慢查询日志>...]"
 allowed-tools: Read, Write, Edit, Glob, Grep, Bash
 layer: 3
 stage: lifecycle
@@ -137,6 +137,31 @@ terminal_state: null
 - 缺少 API 文档注解
 - 测试覆盖率不足
 
+### 第六步：慢查询 Top N（给了 `--slow-log` 时）
+
+线上哪些语句最费时间，静态扫代码看不出来，要看日志。用户用 `--slow-log <文件>`（可多个）给了日志时，运行：
+
+```bash
+bash <本 skill 目录>/scripts/pdlc-slowlog.sh --top 10 <日志文件>...
+```
+
+`scripts/pdlc-slowlog.sh` 只读给定的文件，不连数据库、不执行 SQL。它认 MySQL 慢查询日志（`slow_query_log`）和
+PostgreSQL 的 duration 日志（`log_min_duration_statement`），把语句归成指纹（常量换成 `?`），按总耗时排序，输出 Markdown 表。
+退出码 `1` = 认不出格式，在报告里如实写「日志格式无法识别」，不要写成「没有慢查询」。
+
+拿到表后逐条补两列，写进报告的「四、慢查询 Top N」：
+
+- **代码位置**：按表名、条件列在代码里找出发出这条语句的地方（`文件:行`）；找不到写「未定位」
+- **可能原因**：对照第三步提取的索引——条件列或排序列没有索引、平均扫描行数远大于返回行数、同一语句次数特别多（多为 N+1）
+  只写看得到依据的原因，看不出就写「需 EXPLAIN 确认」
+
+总耗时排前三、且看得出原因的，同时记进健康检查的 🟠 严重级。
+
+没给日志时，在报告里提示怎么取：MySQL 开 `slow_query_log` 并设 `long_query_time`；PostgreSQL 设 `log_min_duration_statement`，
+或在库上执行
+`SELECT calls, round(total_exec_time) AS total_ms, round(mean_exec_time) AS mean_ms, rows, query FROM pg_stat_statements ORDER BY total_exec_time DESC LIMIT 10;`
+把结果贴回来（这一条要用户自己去库上执行，本命令不连库）。
+
 ### 输出格式
 
 ```
@@ -182,6 +207,9 @@ terminal_state: null
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 统计：🔴 2 | 🟠 3 | 🟡 5 | 🔵 4 | 总计 14 个问题
+
+## 四、慢查询 Top N
+（给了 --slow-log 时按 scripts/pdlc-slowlog.sh 的表补「代码位置」「可能原因」；没给写「未提供」并附取日志的方法）
 
 💡 建议：先修复 🔴 阻断级问题，再运行 /pdlc-adopt init 生成基线文档。
 ```

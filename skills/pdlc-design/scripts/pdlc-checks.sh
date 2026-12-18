@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # pdlc-checks.sh —— 按 test-commands.yml 真跑 check 命令，把退出码按三态映射成状态机的 checks JSON
 #
-# 用法：bash pdlc-checks.sh [--only unit,coverage,lint,e2e] [--red] [项目根目录]   （项目根缺省为当前目录）
+# 用法：bash pdlc-checks.sh [--only unit,coverage,lint,e2e,perf] [--red] [项目根目录]   （项目根缺省为当前目录）
 #
-#   默认        跑全部四项，stdout 输出 {"tests_pass":…,"coverage_pass":…,"lint_clean":…,"e2e_pass":…}
+#   默认        跑全部五项，stdout 输出 {"tests_pass":…,"coverage_pass":…,"lint_clean":…,"e2e_pass":…,"perf_pass":…}
 #   --only      只跑列出的项（本阶段需要哪几项就列哪几项），输出只含对应的键，顺序固定
 #   --red       tdd 红灯验证：只跑 unit，输出 {"red_verified":…}——方向与 tests_pass 相反，失败才是要的结果
 #
@@ -22,7 +22,7 @@
 # 不依赖 jq。兼容 macOS 自带的 bash 3.2（不用 mapfile / 关联数组）。
 set -u
 
-ALL_ITEMS="unit coverage lint e2e"
+ALL_ITEMS="unit coverage lint e2e perf"
 ONLY=""
 RED=0
 ROOT="."
@@ -79,6 +79,7 @@ key_of() {
         coverage) echo coverage_pass ;;
         lint) echo lint_clean ;;
         e2e) echo e2e_pass ;;
+        perf) echo perf_pass ;;
     esac
 }
 
@@ -90,9 +91,14 @@ for item in $ITEMS; do
     key="$(key_of "$item")"
     log="$LOG_DIR/$item.log"
     case "$cmd" in
-        ""|"<"*">")
+        "")
+            # 留空 = 项目没配这一项（e2e、perf 都是可选的），不是配置过期，不报「疑似过期」
             val=null
-            echo "· ${item}: 未配置命令（空或仍是模板占位）→ ${key}=null（无法判定）" >&2
+            echo "· ${item}: 未配置（留空）→ ${key}=null（无法判定）" >&2
+            ;;
+        "<"*">")
+            val=null
+            echo "· ${item}: 仍是模板占位 ${cmd} → ${key}=null（无法判定）" >&2
             stale="$stale $item"
             ;;
         *)
@@ -113,7 +119,7 @@ for item in $ITEMS; do
 done
 
 if [ -n "$stale" ]; then
-    echo "⚠️ test-commands.yml 疑似过期：${stale# } 跑不了（126/127/空命令），判为「无法判定」而不是「没通过」。补救：/pdlc-test-setup --refresh" >&2
+    echo "⚠️ test-commands.yml 疑似过期：${stale# } 跑不了（126/127 或仍是模板占位），判为「无法判定」而不是「没通过」。补救：/pdlc-test-setup --refresh" >&2
 fi
 if [ "$RED" = 1 ] && [ "$json" = '"red_verified":false' ]; then
     echo "⚠️ 意外全绿：新写的测试一条都没失败——测试没约束住待实现的行为（或代码早已存在），本阶段应阻塞交给人判断" >&2
