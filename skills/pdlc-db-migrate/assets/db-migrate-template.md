@@ -15,6 +15,12 @@
 -- 描述: <变更描述>
 -- 作者: <作者>
 -- 日期: <YYYY-MM-DD>
+-- 安全评估（对照迁移安全清单）:
+--   涉及表与生产行数: <表>≈<行数 | 未知（按大表处理）>
+--   命中项: <如「加列」「建索引」；没有写「无」>
+--   处理: <如「显式 ALGORITHM=INSTANT」「CONCURRENTLY，本文件不放事务」「删列拆到下次发布」>
+--   回退: <对应 U 脚本 | 不可逆：<原因与出事时怎么办>>
+--   migration_lint: <命令 → 退出码 | 未配置>
 -- ==============================================
 
 -- ---------- 1. 新建表 ----------
@@ -32,20 +38,23 @@ CREATE TABLE <table_name> (
 
 -- ---------- 2. 修改表结构 ----------
 
--- 新增字段
-ALTER TABLE <table_name>
-    ADD COLUMN <column_name> <type> <nullable> <default> COMMENT '<说明>'
-    AFTER <existing_column>;
+-- 锁等待超时：拿不到锁就快速失败，不排在队头堵住其它读写（PostgreSQL：SET lock_timeout = '5s';）
+SET SESSION lock_wait_timeout = 5;
 
--- 修改字段
+-- 新增字段（加在末尾才能 INSTANT；写 AFTER 在 8.0.29 之前会退回重建表）
+ALTER TABLE <table_name>
+    ADD COLUMN <column_name> <type> <nullable> <default> COMMENT '<说明>',
+    ALGORITHM=INSTANT;
+
+-- 修改字段（多数情况会重建整张表；大表先看迁移安全清单，用在线工具或「加新列 → 回填 → 切换」）
 ALTER TABLE <table_name>
     MODIFY COLUMN <column_name> <new_type> <nullable> <default> COMMENT '<说明>';
 
 -- ---------- 3. 索引变更 ----------
 
--- 新增索引
-CREATE INDEX idx_<table>_<column> ON <table_name> (<column_name>);
-CREATE UNIQUE INDEX uk_<table>_<column> ON <table_name> (<column_name>);
+-- 新增索引（显式不锁写；做不到时直接报错。PostgreSQL 用 CREATE INDEX CONCURRENTLY，且该文件不能放在事务里）
+CREATE INDEX idx_<table>_<column> ON <table_name> (<column_name>) ALGORITHM=INPLACE LOCK=NONE;
+CREATE UNIQUE INDEX uk_<table>_<column> ON <table_name> (<column_name>) ALGORITHM=INPLACE LOCK=NONE;
 
 -- ---------- 4. 数据初始化 ----------
 

@@ -56,3 +56,23 @@ fixture 的设计**没有查询清单**、PRD **不提性能**。这是调出来
 - tdd、review、design 的调用开销各多几百 token（两个新片段）。
 - 条数断言抓的是 N+1，抓不住「单条查询本身慢」（缺索引、索引没走上）。那一半靠查询清单的设计评审，以及后续版本的 EXPLAIN 检查和 `perf` 检查项。
 - 项目确实没法在测试里计数时，允许在测试计划里写「未覆盖：<原因>」，评审记为严重级交给人——宁可明说没覆盖，不写永远绿的假测试。
+
+## 6. 后续补上的三块（v1.7.21、v1.7.22）
+
+条数断言之外，第 5 节留下的几处缺口按同一条原则补上——**插件只规定证据的形状，工具由项目自己接**：
+
+| 补什么 | 怎么接 | 只读 / 不连库 |
+|---|---|---|
+| 性能预算（v1.7.21） | `test-commands.yml` 可选的 `perf`，超预算退出非 0 → `perf_pass`；只在评审与 `/pdlc-quality` 跑 | 跑项目自己的压测 / 基准测试 |
+| 线上慢查询（v1.7.21） | `pdlc-slowlog.sh`：MySQL 慢日志 / PostgreSQL duration 日志按指纹归并、按总耗时排 Top N；`/pdlc-adopt --slow-log`、`/pdlc-perf` 用 | 只读给定的日志文件 |
+| 缺索引（v1.7.22） | `pdlc-explain.sh`：读 EXPLAIN JSON（MySQL v1 / v2、MariaDB、PostgreSQL），报出超过行数阈值（默认 1000）的全表扫描；`/pdlc-review`、`/pdlc-perf` 在有测试库时用 | 只读给定的 JSON 文件，SQL 由人或测试在库上执行 |
+| 迁移锁表（v1.7.22） | 迁移安全清单（`/pdlc-db-migrate` 生成时、`/pdlc-review` 评审时逐条对照）+ 可选的 `migration_lint` → `migration_safe` | 跑项目自己的迁移检查工具（squawk、`atlas migrate lint` 等） |
+
+第 3 节对 EXPLAIN 的顾虑这样处理：按行数阈值过滤小表，误报就少了；两种数据库的格式差异收在脚本里。用真实 PostgreSQL 17 跑出来的输出
+发现了一个必须处理的坑：**不带 ANALYZE 时，带过滤条件的 Seq Scan 的 `Plan Rows` 是过滤之后的行数**——20 万行的表照样显示 6 行，
+按阈值过滤会漏报。所以 PostgreSQL 用 ANALYZE 的（实际行数 + 被过滤行数）× 循环次数；没有 ANALYZE 又有过滤条件时判「无法判定」，
+不当作通过。MySQL 的 `rows_examined_per_scan` / `estimated_rows` 是扫描前的行数，没有这个问题。
+
+EXPLAIN 检查**不进**默认的检查项：它需要能连的库和导出 EXPLAIN 的步骤，各项目差别太大。想让它成为闸门的项目，可以在自己的测试里导出
+JSON 再调用脚本，接进 `unit` 或 `perf`。
+

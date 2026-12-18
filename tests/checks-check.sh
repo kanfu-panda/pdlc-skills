@@ -46,7 +46,7 @@ e2e:      ""')"
 run "$P"
 assert_rc  "能跑就退出 0（结果好坏不影响退出码）" 0
 assert_out "0→true、非 0→false、127 与空串→null；键名是状态机的不是 yml 的" \
-  '{"tests_pass":false,"coverage_pass":true,"lint_clean":null,"e2e_pass":null,"perf_pass":null}'
+  '{"tests_pass":false,"coverage_pass":true,"lint_clean":null,"e2e_pass":null,"perf_pass":null,"migration_safe":null}'
 assert_err "跑不了的项提示 yml 疑似过期" "疑似过期"
 assert_err "逐条回显退出码" "exit 127"
 
@@ -62,7 +62,7 @@ lint: exit 3   # 无引号也认
 coverage: \"<覆盖率命令>\"")"
 run "$P2"
 assert_out "单引号 / 无引号都能解析；没填的模板占位按跑不了处理；缺的项也是 null" \
-  '{"tests_pass":true,"coverage_pass":null,"lint_clean":false,"e2e_pass":null,"perf_pass":null}'
+  '{"tests_pass":true,"coverage_pass":null,"lint_clean":false,"e2e_pass":null,"perf_pass":null,"migration_safe":null}'
 
 echo "Test: perf（性能预算，可选项）"
 P5="$(new_proj 'unit: "exit 0"
@@ -72,6 +72,13 @@ assert_out "超出预算（退出非 0）→ perf_pass=false" '{"perf_pass":fals
 P6="$(new_proj 'unit: "exit 0"')"
 run --only unit,perf "$P6"
 assert_out "老的 yml 没有 perf 这一项 → perf_pass=null，不是 false" '{"tests_pass":true,"perf_pass":null}'
+echo "Test: migration_lint（迁移安全检查，可选项）"
+P7="$(new_proj 'unit: "exit 0"
+migration_lint: "exit 1"')"
+run --only migration_lint "$P7"
+assert_out "迁移检查报出危险操作（退出非 0）→ migration_safe=false" '{"migration_safe":false}'
+run --only unit,migration_lint "$P6"
+assert_out "没有 migration_lint 这一项 → migration_safe=null" '{"tests_pass":true,"migration_safe":null}'
 case "$ERR" in *疑似过期*) bad "留空或缺项只是没配，不报「疑似过期」" "stderr：${ERR}" ;; *) ok "留空或缺项只是没配，不报「疑似过期」" ;; esac
 
 echo "Test: 命令在项目根执行"

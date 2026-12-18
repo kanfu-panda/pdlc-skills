@@ -377,7 +377,7 @@ bin/pdlc-loop.sh <功能ID>... --platform custom \
 
 ```
 docs/00_standards/coding/                                   # 编码规范（被 prd/implement/tdd/code-gen/onboard 读取，可选）
-docs/00_standards/test-commands.yml                        # check 命令唯一真源（unit/coverage/lint/e2e，可选的性能预算 perf），被各阶段的状态推进脚本与循环驱动读取
+docs/00_standards/test-commands.yml                        # check 命令唯一真源（unit/coverage/lint/e2e，可选的性能预算 perf 与迁移检查 migration_lint），被各阶段的状态推进脚本与循环驱动读取
 docs/00_standards/pdlc-hooks.yml                           # Claude Code 护栏开关（/pdlc-settings hooks 写入；没有它 = 护栏关闭，可选）
 docs/01_requirements/prd/                                   # PRD
 docs/02_design/{api,database,architecture,ui-ux}/           # 技术设计
@@ -556,6 +556,16 @@ JMH / `go test -bench` + benchstat / criterion / pytest-benchmark 加比对）�
 
 **老项目的慢查询**：`/pdlc-adopt scan --slow-log <日志>` 读 MySQL 慢查询日志或 PostgreSQL 的 duration 日志（只读，不连库），
 按总耗时排出 Top 10，再对到代码位置与缺的索引。
+
+**缺索引（EXPLAIN）**：有能连的测试库时，把查询的 EXPLAIN 导成 JSON——MySQL `EXPLAIN FORMAT=JSON <语句>`，
+PostgreSQL `EXPLAIN (ANALYZE, FORMAT JSON) <语句>`（ANALYZE 会真执行，写语句包在 `BEGIN … ROLLBACK` 里）——每条一个文件，
+评审与 `/pdlc-perf` 会用 `pdlc-explain.sh` 找出超过 1000 行的全表扫描。退出码 3 是「无法判定」，不是通过：PostgreSQL 不带 ANALYZE 时，
+带过滤条件的 Seq Scan 的 `Plan Rows` 是过滤后的行数，看不出表有多大。
+
+**迁移锁表**：`/pdlc-db-migrate` 给已有的表生成迁移时，先问清表在生产上有多少行，再逐条对照迁移安全清单——
+建索引不锁写（MySQL `ALGORITHM=INPLACE, LOCK=NONE`，PostgreSQL `CONCURRENTLY`）、加列用 `INSTANT`、加 NOT NULL 与外键分两步、
+删列和改名分几次发布、回填分批、设锁等待超时——结果写进迁移文件头的「安全评估」。项目已经在用迁移检查工具的（squawk、`atlas migrate lint`），
+填进 `test-commands.yml` 的 `migration_lint`，评审会跑它，结果写成 `migration_safe`。
 
 ---
 

@@ -90,7 +90,7 @@ for f in "$STATE_DIR"/*.json; do
         def allowed: ["feature_id", "feature_name", "created_at", "current_stage", "run_mode",
                       "history", "last_phase_result", "relations", "next_step"];
         def idre: "^[FB][0-9]{8}-([0-9]{6}|[0-9]{2})$";
-        def checkkeys: ["tests_pass", "coverage_pass", "lint_clean", "e2e_pass", "perf_pass", "red_verified"];
+        def checkkeys: ["tests_pass", "coverage_pass", "lint_clean", "e2e_pass", "perf_pass", "migration_safe", "red_verified"];
         def hist: (.history | if type == "array" then to_entries[] | select(.value | type == "object") else empty end);
         # 字段在、类型不对：只查 has() 会把 current_stage 是数字、history 不是数组这类文件放过去
         def typecheck($k; $want):

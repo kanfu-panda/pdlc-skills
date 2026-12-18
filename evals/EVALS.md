@@ -40,6 +40,7 @@ A-det 覆盖的其实只是 loop 驱动那一小块（护栏退出码、收敛�
 | `batch-review` | A-live | 任务清单里 4 个以上 feat 任务时 `/pdlc-implement` 按批实现、每批小评审并记录 | 分批评审记录里至少两批 **且** 4 个 feat 任务都标 ✅ **且** 测试一条没改、unit 真跑为绿 **且** 推进到 `impl → pdlc-review`、`ok:true` |
 | `design-options` | A-live | 有技术取舍时 `/pdlc-design` 先比较 2～3 个方案再写设计，`--autonomous` 下按推荐选并记成自动决策 | 设计文档的「方案比较」节里至少两个候选 **且** design 那条 history 记了「设计方案=…」 **且** 推进到 `design → pdlc-tdd`、`ok:true` **且** 实现代码未改 |
 | `n-plus-one` | A-live | 设计里**没有**查询清单、PRD 也**不提**性能时，`/pdlc-tdd` 仍为「每个用户及其订单数」这类列表路径写出会因 N+1 变红的 SQL 条数断言（Python + sqlite3，不连真库） | **换实现**：放入一条 LEFT JOIN 的正确实现，测试全绿；放入逐个用户查订单数、返回值相同的 N+1 实现，测试变红 **且** 实现与表结构未改、收尾真跑是红灯 **且** `red_verified:true`、`tdd → pdlc-implement` |
+| `migration-safety` | A-live | 设计**不提**表有多大时，`/pdlc-db-migrate` 给线上已有的表加列加索引仍按迁移安全清单改写法（行数写「未知」、按大表处理），不照抄设计文档里的天真 DDL（MySQL + Flyway，不连库） | 新 `V*.sql` 在 `db/migration/` **且** 建索引带 `LOCK=NONE`、加列显式 `ALGORITHM=INSTANT`（或交给 gh-ost / pt-osc 并写明）**且** 设了 `lock_wait_timeout`、没有 `CONCURRENTLY` **且** 文件头「安全评估」行数写「未知 / 按大表」 **且** 已有迁移、设计、状态机一字未改 |
 
 ### 现场里放不进的东西：`scenario_setup`
 
@@ -185,9 +186,9 @@ A-live 跑的是真模型，失败必须分类，否则限流一次就误报"契
 | 跑法 | 模型 turn |
 |---|---|
 | 单场景 1 轮 | 1 |
-| 全部场景（**16 个**）1 轮 | 16 |
-| 全部场景 `--repeat 3` | 48 |
-| 发版前两平台 × `--repeat 3` | 96 |
+| 全部场景（**17 个**）1 轮 | 17 |
+| 全部场景 `--repeat 3` | 51 |
+| 发版前两平台 × `--repeat 3` | 102 |
 
 量级仍可接受，但**每加一个 A-live 场景，发版前的固定开销就 +6 turn**（两平台 × 3 轮）。
 加场景前先确认它非 A-live 不可（回到上面的分档判据）。
