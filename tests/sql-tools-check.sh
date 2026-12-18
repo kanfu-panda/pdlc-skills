@@ -90,6 +90,60 @@ out="$(slow "$TMP/pg17.log")"
 has "两条换了参数的 count(*) 归成一行" '| 1 | 2 | 0.009 | 4.5 | 5.1 | — | `select count(*) from orders where user_id = ? and status = ?` |' "$out"
 has "tab 续行拼回同一条语句，'' 转义的字符串换成 ?" '`select name from users where name = ?`' "$out"
 
+echo "Test: pdlc-slowlog.sh · MySQL 8.0 / MariaDB 11.8 实际输出"
+# 下面两段摘自 v1.7.22 时用官方 Docker 镜像真跑出来的慢日志（long_query_time=0），未经改写：
+# MySQL 8.0.46 开了 log_slow_extra（Query_time 行后面多一长串字段）；
+# MariaDB 11.8.10 开了 log_slow_verbosity=query_plan（Query_time 后还有 Rows_affected / Full_scan 等注释行）
+cat > "$TMP/mysql80.log" <<'EOF'
+# Time: 2026-12-18T02:52:39.562209Z
+# User@Host: root[root] @ localhost []  Id:    11
+# Query_time: 0.005293  Lock_time: 0.000002 Rows_sent: 1  Rows_examined: 50000 Thread_id: 11 Errno: 0 Killed: 0 Bytes_received: 73 Bytes_sent: 59 Read_first: 1 Read_last: 0 Read_key: 1 Read_next: 0 Read_prev: 0 Read_rnd: 0 Read_rnd_next: 50001 Sort_merge_passes: 0 Sort_range_count: 0 Sort_rows: 0 Sort_scan_count: 0 Created_tmp_disk_tables: 0 Created_tmp_tables: 0 Start: 2026-12-18T02:52:39.556916Z End: 2026-12-18T02:52:39.562209Z
+SET timestamp=1797562359;
+SELECT COUNT(*) FROM orders WHERE status = 'paid' AND amount > 500;
+# Time: 2026-12-18T02:52:39.567378Z
+# User@Host: root[root] @ localhost []  Id:    11
+# Query_time: 0.005044  Lock_time: 0.000001 Rows_sent: 1  Rows_examined: 50000 Thread_id: 11 Errno: 0 Killed: 0 Bytes_received: 72 Bytes_sent: 60 Read_first: 1 Read_last: 0 Read_key: 1 Read_next: 0 Read_prev: 0 Read_rnd: 0 Read_rnd_next: 50001 Sort_merge_passes: 0 Sort_range_count: 0 Sort_rows: 0 Sort_scan_count: 0 Created_tmp_disk_tables: 0 Created_tmp_tables: 0 Start: 2026-12-18T02:52:39.562334Z End: 2026-12-18T02:52:39.567378Z
+SET timestamp=1797562359;
+SELECT COUNT(*) FROM orders WHERE status = 'done' AND amount > 10;
+EOF
+cat > "$TMP/mariadb.log" <<'EOF'
+# User@Host: root[root] @ localhost []
+# Thread_id: 6  Schema: t  QC_hit: No
+# Query_time: 0.003758  Lock_time: 0.000039  Rows_sent: 1  Rows_examined: 50000
+# Rows_affected: 0  Bytes_sent: 68
+# Full_scan: Yes  Full_join: No  Tmp_table: No  Tmp_table_on_disk: No
+# Filesort: No  Filesort_on_disk: No  Merge_passes: 0  Priority_queue: No
+SET timestamp=1797562369;
+SELECT COUNT(*) FROM orders WHERE status = 'paid' AND amount > 500;
+# User@Host: root[root] @ localhost []
+# Thread_id: 6  Schema: t  QC_hit: No
+# Query_time: 0.003513  Lock_time: 0.000012  Rows_sent: 1  Rows_examined: 50000
+# Rows_affected: 0  Bytes_sent: 69
+# Full_scan: Yes  Full_join: No  Tmp_table: No  Tmp_table_on_disk: No
+# Filesort: No  Filesort_on_disk: No  Merge_passes: 0  Priority_queue: No
+SET timestamp=1797562369;
+SELECT COUNT(*) FROM orders WHERE status = 'done' AND amount > 10;
+EOF
+out="$(slow "$TMP/mysql80.log")"
+has "log_slow_extra 的长 Query_time 行照样取到耗时和扫描行数" '| 1 | 2 | 0.010 | 5.2 | 5.3 | 50000 | `select count(*) from orders where status = ? and amount > ?` |' "$out"
+out="$(slow "$TMP/mariadb.log")"; rc=$?
+eq "MariaDB 慢日志能解析 → 退出 0" 0 "$rc"
+has "Query_time 之后的 Rows_affected / Full_scan 注释行不吞掉语句" '| 1 | 2 | 0.007 | 3.6 | 3.8 | 50000 | `select count(*) from orders where status = ? and amount > ?` |' "$out"
+
+echo "Test: pdlc-slowlog.sh · 批量插入"
+cat > "$TMP/batch.log" <<'EOF'
+# Query_time: 0.200000  Lock_time: 0.000000 Rows_sent: 0  Rows_examined: 0
+INSERT INTO order_items (order_id, sku, qty) VALUES (1, 'a', 2), (1, 'b', 1), (1, 'c', 5);
+# Query_time: 0.100000  Lock_time: 0.000000 Rows_sent: 0  Rows_examined: 0
+INSERT INTO order_items (order_id, sku, qty) VALUES (2, 'x', 1)
+ON DUPLICATE KEY UPDATE qty = VALUES(qty);
+# Query_time: 0.300000  Lock_time: 0.000000 Rows_sent: 0  Rows_examined: 0
+INSERT INTO order_items (order_id, sku, qty) VALUES (3, 'y', 1),(3, 'z', 2);
+EOF
+out="$(slow "$TMP/batch.log")"
+has "VALUES 后的多组只留第一组：行数不同的批量插入算同一条" '| 1 | 2 | 0.500 | 250.0 | 300.0 | 0 | `insert into order_items (order_id, sku, qty) values (?, ?, ?)` |' "$out"
+has "VALUES 后面的子句不受影响" 'on duplicate key update qty = values(qty)' "$out"
+
 echo "Test: pdlc-slowlog.sh · 认不出与用错"
 printf 'hello\n' > "$TMP/junk.log"
 slow "$TMP/junk.log" >/dev/null; eq "认不出格式 → 退出 1（不是假装没有慢查询）" 1 "$?"
@@ -139,94 +193,62 @@ has "无法判定时告诉怎么补" "EXPLAIN (ANALYZE, FORMAT JSON)" "$out"
 hasnt "不能把过滤后的 6 行当成表行数报「小表」" "低于阈值" "$out"
 explain "$TMP/pg-seqscan.json" "$TMP/pga-seqscan.json" >/dev/null; eq "既有问题又有无法判定 → 以问题为准退出 1" 1 "$?"
 
-echo "Test: pdlc-explain.sh · MySQL / MariaDB（按官方文档的格式手写，本机无 MySQL）"
+echo "Test: pdlc-explain.sh · MySQL 8.0 / 8.4 / 9.7、MariaDB 11.8 实际输出"
+# 以下 JSON 是 v1.7.22 时用官方 Docker 镜像（orders 5 万行、cfg 3 行）真跑的输出，只用 jq -c 压成一行，内容未改
+#   my-v1        MySQL 8.0.46  EXPLAIN FORMAT=JSON
+#   my-v1-small  MySQL 8.0.46  EXPLAIN FORMAT=JSON，3 行的 cfg 全扫
+#   my-v2        MySQL 9.7.4   EXPLAIN FORMAT=JSON（9.x 默认 explain_json_format_version=2，没设也是 v2）
+#   my-v2an      MySQL 9.7.4   EXPLAIN ANALYZE FORMAT=JSON，join + GROUP BY（有 Table scan on <temporary>）
+#   my-v2-index  MySQL 8.4.13  explain_json_format_version=2，主键等值查询
+#   maria / maria-an  MariaDB 11.8.10  EXPLAIN FORMAT=JSON / ANALYZE FORMAT=JSON
 cat > "$TMP/my-v1.json" <<'EOF'
-{
-  "query_block": {
-    "select_id": 1,
-    "cost_info": { "query_cost": "20180.25" },
-    "ordering_operation": {
-      "using_filesort": true,
-      "table": {
-        "table_name": "orders",
-        "access_type": "ALL",
-        "rows_examined_per_scan": 199528,
-        "rows_produced_per_join": 19952,
-        "filtered": "10.00",
-        "used_columns": ["id", "user_id", "status", "created_at"],
-        "attached_condition": "(`shop`.`orders`.`user_id` = 42)"
-      }
-    }
-  }
-}
+{"query_block":{"select_id":1,"cost_info":{"query_cost":"5061.55"},"table":{"table_name":"orders","access_type":"ALL","rows_examined_per_scan":50213,"rows_produced_per_join":1673,"filtered":"3.33","cost_info":{"read_cost":"4894.19","eval_cost":"167.36","prefix_cost":"5061.55","data_read_per_join":"823K"},"used_columns":["id","user_id","status","amount","created_at","note"],"attached_condition":"((`t`.`orders`.`status` = 'paid') and (`t`.`orders`.`amount` > 500.00))"}}}
 EOF
-cat > "$TMP/my-v1-join.json" <<'EOF'
-{
-  "query_block": {
-    "select_id": 1,
-    "nested_loop": [
-      { "table": { "table_name": "users", "access_type": "ALL", "rows_examined_per_scan": 20, "filtered": "100.00" } },
-      { "table": { "table_name": "orders", "access_type": "ref", "possible_keys": ["idx_orders_user_created"],
-                   "key": "idx_orders_user_created", "ref": ["shop.users.id"], "rows_examined_per_scan": 10 } }
-    ]
-  }
-}
+cat > "$TMP/my-v1-small.json" <<'EOF'
+{"query_block":{"select_id":1,"cost_info":{"query_cost":"0.55"},"table":{"table_name":"cfg","access_type":"ALL","rows_examined_per_scan":3,"rows_produced_per_join":1,"filtered":"33.33","cost_info":{"read_cost":"0.45","eval_cost":"0.10","prefix_cost":"0.55","data_read_per_join":"88"},"used_columns":["k","v"],"attached_condition":"(`t`.`cfg`.`k` = 'a')"}}}
 EOF
 cat > "$TMP/my-v2.json" <<'EOF'
-{
-  "query": "/* select#1 */ select `shop`.`orders`.`id` AS `id` from `shop`.`orders` where (`shop`.`orders`.`user_id` = 42)",
-  "inputs": [
-    {
-      "operation": "Table scan on orders",
-      "table_name": "orders",
-      "access_type": "table",
-      "schema_name": "shop",
-      "used_columns": ["id", "user_id"],
-      "estimated_rows": 199528.0,
-      "estimated_total_cost": 20180.25
-    }
-  ],
-  "condition": "(orders.user_id = 42)",
-  "operation": "Filter: (orders.user_id = 42)",
-  "access_type": "filter",
-  "estimated_rows": 19952.8,
-  "estimated_total_cost": 20180.25,
-  "json_schema_version": "2.0"
-}
+{"query":"/* select#1 */ select `t`.`orders`.`id` AS `id`,`t`.`orders`.`user_id` AS `user_id`,`t`.`orders`.`status` AS `status`,`t`.`orders`.`amount` AS `amount`,`t`.`orders`.`created_at` AS `created_at`,`t`.`orders`.`note` AS `note` from `t`.`orders` where ((`t`.`orders`.`status` = 'paid') and (`t`.`orders`.`amount` > 500.00))","query_plan":{"inputs":[{"operation":"Table scan on orders","table_name":"orders","access_type":"table","schema_name":"t","used_columns":["id","user_id","status","amount","created_at","note"],"estimated_rows":48775.0,"estimated_total_cost":4917.75}],"condition":"((orders.`status` = 'paid') and (orders.amount > 500.00))","operation":"Filter: ((orders.`status` = 'paid') and (orders.amount > 500.00))","access_type":"filter","estimated_rows":1625.6707957014441,"filter_columns":["t.orders.`status`","t.orders.amount"],"estimated_total_cost":4917.75},"query_type":"select","json_schema_version":"2.0"}
+EOF
+cat > "$TMP/my-v2an.json" <<'EOF'
+{"query":"/* select#1 */ select `u`.`name` AS `name`,sum(`o`.`amount`) AS `SUM(o.amount)` from `t`.`users` `u` join `t`.`orders` `o` where ((`u`.`id` = `o`.`user_id`) and (`u`.`city` = 'sh')) group by `t`.`u`.`name`","query_plan":{"inputs":[{"inputs":[{"inputs":[{"inputs":[{"alias":"o","operation":"Table scan on o","table_name":"orders","access_type":"table","actual_rows":50000.0,"schema_name":"t","actual_loops":1,"used_columns":["id","user_id","amount"],"estimated_rows":48775.0,"actual_last_row_ms":4.289816999999999,"actual_first_row_ms":0.074458,"estimated_total_cost":4917.75}],"condition":"(o.user_id is not null)","operation":"Filter: (o.user_id is not null)","access_type":"filter","actual_rows":50000.0,"actual_loops":1,"estimated_rows":48775.0,"filter_columns":["o.user_id"],"actual_last_row_ms":5.934659,"actual_first_row_ms":0.075292,"estimated_total_cost":4917.75},{"inputs":[{"alias":"u","covering":false,"operation":"Single-row index lookup on u using PRIMARY (id = o.user_id)","index_name":"PRIMARY","table_name":"users","access_type":"index","actual_rows":1.0,"key_columns":["id"],"schema_name":"t","actual_loops":50000,"used_columns":["id","name","city"],"estimated_rows":1.0,"lookup_condition":"id = o.user_id","index_access_type":"index_lookup","lookup_references":["t.o.user_id"],"actual_last_row_ms":0.00034602742,"actual_first_row_ms":0.00032858252,"estimated_total_cost":0.2500004100461363}],"condition":"(u.city = 'sh')","operation":"Filter: (u.city = 'sh')","access_type":"filter","actual_rows":0.2,"actual_loops":50000,"estimated_rows":0.20000000298023224,"filter_columns":["u.city"],"actual_last_row_ms":0.00045870324,"actual_first_row_ms":0.00044870908,"estimated_total_cost":0.2500004100461363}],"join_type":"inner join","operation":"Nested loop inner join","access_type":"join","actual_rows":10000.0,"actual_loops":1,"estimated_rows":9755.000145360827,"join_algorithm":"nested_loop","actual_last_row_ms":32.309456,"actual_first_row_ms":0.16858399999999998,"estimated_total_cost":21989.0}],"operation":"Aggregate using temporary table","access_type":"temp_table_aggregate","actual_rows":600.0,"actual_loops":1,"actual_last_row_ms":34.350125000000006,"actual_first_row_ms":34.350125000000006}],"operation":"Table scan on <temporary>","table_name":"<temporary>","access_type":"table","actual_rows":600.0,"actual_loops":1,"actual_last_row_ms":34.384411,"actual_first_row_ms":34.3515},"query_type":"select","json_schema_version":"2.0"}
 EOF
 cat > "$TMP/my-v2-index.json" <<'EOF'
-{
-  "query": "/* select#1 */ select `shop`.`orders`.`id` AS `id` from `shop`.`orders` where (`shop`.`orders`.`user_id` = 42)",
-  "operation": "Covering index lookup on orders using idx_orders_user_created (user_id = 42)",
-  "table_name": "orders",
-  "access_type": "index",
-  "index_name": "idx_orders_user_created",
-  "estimated_rows": 10.0,
-  "json_schema_version": "2.0"
-}
+{"query":"/* select#1 */ select '42' AS `id`,'u42' AS `name`,'gz' AS `city` from `t`.`users` where true","operation":"Rows fetched before execution","query_type":"select","access_type":"rows_fetched_before_execution","estimated_rows":1.0,"estimated_total_cost":0.0,"estimated_first_row_cost":0.0}
 EOF
 cat > "$TMP/maria.json" <<'EOF'
-{
-  "query_block": {
-    "select_id": 1,
-    "table": { "table_name": "orders", "access_type": "ALL", "rows": 199528, "filtered": 100,
-               "attached_condition": "orders.user_id = 42" }
-  }
-}
+{"query_block":{"select_id":1,"cost":8.1269618,"nested_loop":[{"table":{"table_name":"orders","access_type":"ALL","loops":1,"rows":48953,"cost":8.1269618,"filtered":100,"attached_condition":"orders.`status` = 'paid' and orders.amount > 500"}}]}}
+EOF
+cat > "$TMP/maria-an.json" <<'EOF'
+{"query_optimization":{"r_total_time_ms":0.083260114},"query_block":{"select_id":1,"cost":84.69881435,"r_loops":1,"r_total_time_ms":19.80873605,"filesort":{"sort_key":"u.`name`","r_loops":1,"r_total_time_ms":0.096476667,"r_used_priority_queue":false,"r_output_rows":600,"r_buffer_size":"132KiB","r_sort_mode":"packed_sort_key,rowid","temporary_table":{"nested_loop":[{"table":{"table_name":"o","access_type":"ALL","loops":1,"r_loops":1,"rows":48953,"r_rows":50000,"cost":8.1269618,"r_table_time_ms":2.785899264,"r_other_time_ms":1.197995053,"r_engine_stats":{"pages_accessed":150},"filtered":100,"r_total_filtered":100,"attached_condition":"o.user_id is not null","r_filtered":100}},{"table":{"table_name":"u","access_type":"eq_ref","possible_keys":["PRIMARY","idx_city"],"key":"PRIMARY","key_length":"4","used_key_parts":["id"],"ref":["t.o.user_id"],"loops":48953,"r_loops":50000,"rows":1,"r_rows":1,"cost":43.79207492,"r_table_time_ms":11.87038239,"r_other_time_ms":3.835635446,"r_engine_stats":{"pages_accessed":100203},"filtered":20,"r_total_filtered":20,"attached_condition":"u.city = 'sh'","r_filtered":20}}]}}}}
 EOF
 out="$(explain "$TMP/my-v1.json")"; rc=$?
-eq "MySQL v1：access_type ALL、20 万行 → 退出 1" 1 "$rc"
-has "v1 用 rows_examined_per_scan、带上条件" '| my-v1.json | orders | 全表扫描 | 199528 | 估算 | `(`shop`.`orders`.`user_id` = 42)` |' "$out"
-out="$(explain "$TMP/my-v1-join.json")"; rc=$?
-eq "MySQL v1 嵌套循环：驱动表 20 行全扫、被驱动表走索引 → 退出 0" 0 "$rc"
-has "嵌套循环里的小表标明忽略" "users（20 行，低于阈值 1000）" "$out"
+eq "MySQL v1：access_type ALL、5 万行 → 退出 1" 1 "$rc"
+has "v1 用 rows_examined_per_scan，条件去掉反引号" "| my-v1.json | orders | 全表扫描 | 50213 | 估算 | \`((t.orders.status = 'paid') and (t.orders.amount > 500.00))\` |" "$out"
+out="$(explain "$TMP/my-v1-small.json")"; rc=$?
+eq "MySQL v1：3 行的小表全扫 → 退出 0" 0 "$rc"
+has "小表标明忽略" "cfg（3 行，低于阈值 1000）" "$out"
 out="$(explain "$TMP/my-v2.json")"; rc=$?
-eq "MySQL v2：operation 为 Table scan → 退出 1" 1 "$rc"
-has "v2 用 Table scan 节点的 estimated_rows（不是 Filter 节点过滤后的行数）" '| my-v2.json | orders | 全表扫描 | 199528 | 估算 |' "$out"
-explain "$TMP/my-v2-index.json" >/dev/null; eq "MySQL v2 索引查找 → 退出 0" 0 "$?"
+eq "MySQL 9.x 默认的 v2：Table scan → 退出 1" 1 "$rc"
+has "v2 用 Table scan 节点的 estimated_rows（不是 Filter 节点过滤后的行数），条件取自上一层 Filter" \
+  "| my-v2.json | orders | 全表扫描 | 48775 | 估算 | \`((orders.status = 'paid') and (orders.amount > 500.00))\` |" "$out"
+out="$(explain "$TMP/my-v2an.json")"; rc=$?
+eq "MySQL v2 ANALYZE：被驱动前的大表全扫 → 退出 1" 1 "$rc"
+has "ANALYZE 用 actual_rows × actual_loops" '| my-v2an.json | orders | 全表扫描 | 50000 | 实测 | `(o.user_id is not null)` |' "$out"
+hasnt "GROUP BY 的内部临时表 <temporary> 不算" "temporary" "$out"
+explain "$TMP/my-v2-index.json" >/dev/null; eq "MySQL v2 主键查找 → 退出 0" 0 "$?"
 out="$(explain "$TMP/maria.json")"; rc=$?
 eq "MariaDB：rows 字段 → 退出 1" 1 "$rc"
-has "MariaDB 的行数取 rows" '| maria.json | orders | 全表扫描 | 199528 | 估算 |' "$out"
+has "MariaDB 的行数取 rows" '| maria.json | orders | 全表扫描 | 48953 | 估算 |' "$out"
+out="$(explain "$TMP/maria-an.json")"
+has "MariaDB ANALYZE 用 r_rows × r_loops" '| maria-an.json | o | 全表扫描 | 50000 | 实测 | `o.user_id is not null` |' "$out"
+printf '{"query_plan":{"operation":"Table scan on t","table_name":"t","access_type":"table"}}\n' > "$TMP/my-norows.json"
+out="$(explain "$TMP/my-norows.json")"; rc=$?
+eq "MySQL 全表扫描但没有行数 → 无法判定 3" 3 "$rc"
+has "说明是没有行数" "EXPLAIN 里没有行数" "$out"
+hasnt "不套用 PostgreSQL 的提示" "PostgreSQL" "$out"
+printf '{"query_block":{"table":{"table_name":"t","access_type":"ALL","rows_examined_per_scan":5000,"attached_condition":"(a = 1) | (b = 2)"}}}\n' > "$TMP/my-pipe.json"
+has "条件里的 | 转义，不拆坏 Markdown 表格" '`(a = 1) \| (b = 2)`' "$(explain "$TMP/my-pipe.json")"
 
 echo "Test: pdlc-explain.sh · 认不出与用错"
 printf '{"hello": 1}\n' > "$TMP/junk.json"

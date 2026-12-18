@@ -4,8 +4,11 @@
 # 用法：pdlc-explain.sh [--min-rows N] <explain.json>...
 #
 # 每个文件放一条查询的 EXPLAIN JSON，认得三种：
-#   MySQL 5.7 / 8.x  EXPLAIN FORMAT=JSON（MariaDB 同构）  → 看 access_type = "ALL"，行数取 rows_examined_per_scan（MariaDB 是 rows）
-#   MySQL 8.3+       explain_json_format_version = 2      → 看 operation 以 "Table scan on" 开头的节点，行数取 estimated_rows
+#   MySQL 5.7 / 8.x  EXPLAIN FORMAT=JSON（MariaDB 同构）  → 看 access_type = "ALL"，行数取 rows_examined_per_scan
+#                    （MariaDB 是 rows；MariaDB 的 ANALYZE FORMAT=JSON 有 r_rows，取 r_rows × r_loops 实测）
+#   MySQL 8.3+       explain_json_format_version = 2（9.x 起默认就是 2）→ 看 operation 以 "Table scan on" 开头的节点，
+#                    行数取 estimated_rows；EXPLAIN ANALYZE FORMAT=JSON 有 actual_rows，取 actual_rows × actual_loops 实测
+# <temporary>、<derived2> 这类内部临时表的扫描不算（它们不是业务表，底下的真实表另有节点）。
 #   PostgreSQL       EXPLAIN (FORMAT JSON) / (ANALYZE, FORMAT JSON) → 看 "Node Type" = "Seq Scan"
 #
 # PostgreSQL 的坑：不带 ANALYZE 时，带过滤条件的 Seq Scan 的 "Plan Rows" 是**过滤之后**的预估行数，
@@ -44,11 +47,12 @@ for f in "${FILES[@]}"; do
 done
 
 # 每个全表扫描节点输出一行：表名、扫描行数（空 = 判断不了）、依据、条件，用 \x1f 分隔；认不出格式输出 FORMAT、原因
+# 条件去掉反引号、转义 |，免得弄乱 Markdown 表格
 # （不用 tab：IFS 是空白字符时 read 会把连续分隔符合并，空字段就丢了）
 # shellcheck disable=SC2016  # jq 程序里的 $r 是 jq 变量
 JQ='
 def num: if . == null then null else (. | tonumber? // null) end;
-def row(t; r; s; c): [t, (if r == null then "" else (r | round | tostring) end), s, (c // "" | gsub("[\n\t\u001f]"; " "))] | join("\u001f");
+def row(t; r; s; c): [t, (if r == null then "" else (r | round | tostring) end), s, (c // "" | gsub("[\n\t\u001f]"; " ") | gsub("`"; "") | gsub("\\|"; "\\|"))] | join("\u001f");
 if type == "array" and length > 0 and (.[0] | type) == "object" and (.[0] | has("Plan")) then
   [.[].Plan | .. | objects | select(."Node Type" == "Seq Scan")] | .[] |
   ( if has("Actual Rows") then
@@ -57,13 +61,21 @@ if type == "array" and length > 0 and (.[0] | type) == "object" and (.[0] | has(
     else {r: null, s: "PG 无 ANALYZE"} end ) as $r |
   row(."Relation Name" // "?"; $r.r; $r.s; .Filter)
 elif type == "object" and has("query_block") then
-  [.. | objects | select(has("table_name") and .access_type == "ALL")] | .[] |
-  row(.table_name; ((.rows_examined_per_scan // .rows) | num); "估算"; .attached_condition)
+  [.. | objects | select(has("table_name") and .access_type == "ALL" and ((.table_name | tostring) | startswith("<") | not))] | .[] |
+  ( if has("r_rows") then {r: (((.r_rows | num) // 0) * ((.r_loops | num) // 1)), s: "实测"}
+    else {r: ((.rows_examined_per_scan // .rows) | num), s: "估算"} end ) as $r |
+  row(.table_name; $r.r; (if $r.r == null then "无行数" else $r.s end); .attached_condition)
 elif type == "object" and ([.. | objects | select(has("operation"))] | length > 0) then
-  [.. | objects | select((.operation // "" | tostring) | startswith("Table scan on"))] | .[] |
-  ( if has("actual_rows") then {r: (((.actual_rows | num) // 0) * ((.actual_loops | num) // 1)), s: "实测"}
-    else {r: (.estimated_rows | num), s: "估算"} end ) as $r |
-  row(.table_name // ((.operation | ltrimstr("Table scan on ") | split(" ")[0])); $r.r; $r.s; null)
+  . as $root | [paths(type == "object")] | .[] | . as $p | ($root | getpath($p)) as $n |
+  select(($n.operation // "" | tostring) | startswith("Table scan on")) |
+  ($n.table_name // (($n.operation | ltrimstr("Table scan on ") | split(" ")[0]))) as $t |
+  select(($t | tostring) | startswith("<") | not) |
+  # 过滤条件挂在上一层的 Filter 节点（路径 …, "inputs", i）
+  (if ($p | length) >= 2 then ($root | getpath($p[:-2])) else null end) as $up |
+  (if ($up | type) == "object" and $up.access_type == "filter" then $up.condition else null end) as $c |
+  ( if ($n | has("actual_rows")) then {r: ((($n.actual_rows | num) // 0) * (($n.actual_loops | num) // 1)), s: "实测"}
+    else {r: ($n.estimated_rows | num), s: "估算"} end ) as $r |
+  row($t; $r.r; (if $r.r == null then "无行数" else $r.s end); $c)
 else
   ["FORMAT", "认不出的 JSON（不是 MySQL EXPLAIN FORMAT=JSON，也不是 PostgreSQL EXPLAIN (FORMAT JSON)）"] | join("\u001f")
 end
@@ -92,7 +104,11 @@ for f in "${FILES[@]}"; do
         fi
         if [ -z "$rows" ]; then
             unknown=$((unknown + 1))
-            notes="${notes}- ⚠️ ${name} 的 ${tbl}：PostgreSQL 不带 ANALYZE 且有过滤条件，Plan Rows 是过滤后的行数，看不出表有多大——改用 EXPLAIN (ANALYZE, FORMAT JSON) 再查"$'\n'
+            if [ "$src" = "PG 无 ANALYZE" ]; then
+                notes="${notes}- ⚠️ ${name} 的 ${tbl}：PostgreSQL 不带 ANALYZE 且有过滤条件，Plan Rows 是过滤后的行数，看不出表有多大——改用 EXPLAIN (ANALYZE, FORMAT JSON) 再查"$'\n'
+            else
+                notes="${notes}- ⚠️ ${name} 的 ${tbl}：全表扫描，但 EXPLAIN 里没有行数，看不出表有多大"$'\n'
+            fi
             continue
         fi
         if [ "$rows" -lt "$MIN" ]; then
