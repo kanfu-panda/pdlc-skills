@@ -51,7 +51,9 @@ terminal_state: null
    **找不到可重复的测量手段** → 只做分析、给方案，**不改代码**，报告里标「未测量」
 2. **测基线**：同一命令至少跑 3 次取中位数，记下环境（机器、数据量、并发数）
 3. **识别瓶颈**：有 profile / 慢查询日志 / 火焰图就以它为准，读代码推测只作补充，并注明是推测。
-   - 有慢查询日志：`bash <本 skill 目录>/scripts/pdlc-slowlog.sh --top 10 <日志>` 按总耗时排出 Top N（`scripts/pdlc-slowlog.sh` 认 MySQL 慢日志与 PostgreSQL duration 日志，只读、不连库）
+   - 有慢查询日志：`bash <本 skill 目录>/scripts/pdlc-slowlog.sh --top 10 <日志>` 按总耗时排出 Top N（`scripts/pdlc-slowlog.sh` 认 MySQL 慢日志与 PostgreSQL duration 日志，只读、不连库）；
+     要 EXPLAIN 其中某一名时，用 `--sample <排名>` 取出能直接执行的原句（PostgreSQL 的 `$1` 已代入日志里的参数值），不要自己往指纹的 `?` 里编值。
+     原句带真实参数值，报告里只写排名和指纹
    - 怀疑缺索引的查询：在能连的库上导出 EXPLAIN JSON（MySQL `EXPLAIN FORMAT=JSON …`，PostgreSQL `EXPLAIN (ANALYZE, FORMAT JSON) …`——ANALYZE 会真执行，写语句包在 `BEGIN … ROLLBACK` 里，
      每条一个文件），跑 `bash <本 skill 目录>/scripts/pdlc-explain.sh <文件>...` 找出大表全表扫描；加索引后再导一次、再跑一次，
      前后两次的输出都贴进报告。`scripts/pdlc-explain.sh` 退出 3 是「无法判定」，不是没问题

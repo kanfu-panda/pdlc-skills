@@ -58,7 +58,7 @@ cat > "$TMP/pg.log" <<'EOF'
 EOF
 
 echo "Test: pdlc-slowlog.sh · MySQL 慢查询日志"
-before="$(shasum -a 256 "$TMP/mysql.log" | awk '{print $1}')"
+before="$(cksum < "$TMP/mysql.log")"   # cksum 是 POSIX 自带的；shasum 在精简的 Linux 上没有，两边都空会让这条恒真
 out="$(slow "$TMP/mysql.log")"; rc=$?
 eq "能解析 → 退出 0" 0 "$rc"
 has "识别为 mysql 格式，3 条归并为 2 种" "mysql 格式）：共 3 条，归并为 2 种语句" "$out"
@@ -66,7 +66,7 @@ has "换了参数（含转义引号）的同一条语句归成一行：2 次、�
   '| 1 | 2 | 4.000 | 2000.0 | 2500.0 | 400000 | `select * from orders where user_id = ? and status = ? order by created_at desc limit ?` |' "$out"
 has "IN 列表折成 (?+)，表名 t1 里的数字不当常量" '`select name from t1 where id in (?+)`' "$out"
 hasnt "SET timestamp / use 不算进语句" "timestamp" "$out"
-eq "只读：日志一字未改" "$before" "$(shasum -a 256 "$TMP/mysql.log" | awk '{print $1}')"
+eq "只读：日志一字未改" "$before" "$(cksum < "$TMP/mysql.log")"
 
 echo "Test: pdlc-slowlog.sh · PostgreSQL duration 日志"
 out="$(slow --top 1 "$TMP/pg.log")"; rc=$?
@@ -175,6 +175,38 @@ cat > "$TMP/pg-comments.log" <<'EOF'
 EOF
 out="$(slow "$TMP/pg-comments.log")"
 has "PostgreSQL：尾随块注释与续行前的 -- 行注释都去掉，归成一行" '| 1 | 2 | 0.008 | 4.0 | 5.0 | — | `select id from orders where user_id = ?` |' "$out"
+
+echo "Test: pdlc-slowlog.sh · --sample 取能直接 EXPLAIN 的原句"
+# 形态照 PostgreSQL 17 + psycopg 3 真跑的日志（扩展协议）：每条查询依次写 parse / bind / execute 三行，
+# bind 与 execute 后各跟一行 DETAIL: Parameters；表名、值换成了通用的
+cat > "$TMP/pg-ext.log" <<'EOF'
+2026-12-18 17:11:41.898 UTC [70] LOG:  duration: 0.139 ms  parse <unnamed>: SELECT o.id, o.note FROM orders o
+	WHERE o.user_id = $1::BIGINT AND o.status = $2::VARCHAR AND o.note IS DISTINCT FROM $3 LIMIT $11
+2026-12-18 17:11:41.898 UTC [70] LOG:  duration: 0.235 ms  bind <unnamed>: SELECT o.id, o.note FROM orders o
+	WHERE o.user_id = $1::BIGINT AND o.status = $2::VARCHAR AND o.note IS DISTINCT FROM $3 LIMIT $11
+2026-12-18 17:11:41.898 UTC [70] DETAIL:  Parameters: $1 = '42', $2 = 'paid', $3 = 'x', $11 = '10'
+2026-12-18 17:11:41.899 UTC [70] LOG:  duration: 12.000 ms  execute <unnamed>: SELECT o.id, o.note FROM orders o
+	WHERE o.user_id = $1::BIGINT AND o.status = $2::VARCHAR AND o.note IS DISTINCT FROM $3 LIMIT $11
+2026-12-18 17:11:41.899 UTC [70] DETAIL:  Parameters: $1 = '42', $2 = 'paid', $3 = 'x', $11 = '10'
+2026-12-18 17:11:41.950 UTC [70] LOG:  duration: 30.000 ms  execute <unnamed>: SELECT o.id, o.note FROM orders o
+	WHERE o.user_id = $1::BIGINT AND o.status = $2::VARCHAR AND o.note IS DISTINCT FROM $3 LIMIT $11
+2026-12-18 17:11:41.950 UTC [70] DETAIL:  Parameters: $1 = '7', $2 = 'it''s, $9', $3 = NULL, $11 = '20'
+2026-12-18 17:11:42.000 UTC [70] LOG:  duration: 1.000 ms  statement: COMMIT
+EOF
+out="$(slow "$TMP/pg-ext.log")"
+has "扩展协议：parse / bind 不重复计数，只算两次 execute" '| 1 | 2 | 0.042 | 21.0 | 30.0 | — |' "$out"
+out="$(slow --sample 1 "$TMP/pg-ext.log")"; rc=$?
+eq "--sample 1 → 退出 0" 0 "$rc"
+eq "--sample：取耗时最长那次，\$n 换成 DETAIL 里的参数值（\$11 不当成 \$1、NULL 原样、值里的 \$9 不再替换），以分号结尾" \
+    "SELECT o.id, o.note FROM orders o WHERE o.user_id = '7'::BIGINT AND o.status = 'it''s, \$9'::VARCHAR AND o.note IS DISTINCT FROM NULL LIMIT '20';" "$out"
+out="$(slow --sample 1 "$TMP/mysql.log")"
+eq "--sample：MySQL 原句本身带值，去掉 use / SET timestamp，取 2.5 s 那次" \
+    "SELECT * FROM orders WHERE user_id = 42 AND status = 'paid' ORDER BY created_at DESC LIMIT 10;" "$out"
+out="$(slow --sample 2 "$TMP/pg.log")"
+hasnt "--sample 只输出一条语句，不带汇总表" "| 排名 |" "$out"
+slow --sample 9 "$TMP/pg-ext.log" >/dev/null; eq "--sample 超出语句种数 → 退出 1" 1 "$?"
+has "超出时说明一共几种" "只有 2 种" "$(cat "$TMP/err")"
+slow --sample x "$TMP/pg-ext.log" >/dev/null; eq "--sample 不是正整数 → 参数错误 2" 2 "$?"
 
 echo "Test: pdlc-slowlog.sh · 认不出与用错"
 printf 'hello\n' > "$TMP/junk.log"

@@ -139,7 +139,7 @@ put "$P" F20260801-09.json '{"feature_id":"F20260801-09","feature_name":"i",
  "last_phase_result":{"stage":"review","ok":true,"at":"2026-08-01T09:00:00+08:00"},
  "next_step":"pdlc-ship"}'
 
-snap() { (cd "$1" && find . -type f -exec shasum {} + | sort); }
+snap() { (cd "$1" && find . -type f -exec cksum {} + | sort); }   # cksum 是 POSIX 自带的，shasum 在精简的 Linux 上没有
 before="$(snap "$P")"
 lint "$P"
 after="$(snap "$P")"

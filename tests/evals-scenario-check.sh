@@ -34,7 +34,8 @@ trap 'rm -rf "$TMP"' EXIT
 # 让 assert_scenario 能脱离 run.sh 单独跑。
 NOTES=""
 eval_note() { NOTES="${NOTES}    · ${1}"$'\n'; }
-eval_sha() { shasum -a 256 "$1" 2>/dev/null | awk '{print $1}'; }
+# 与 run.sh 一样按平台挑哈希工具：只写 shasum 时，没有它的 Linux 上两边都是空串，比对恒真
+eval_sha() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1"; else shasum -a 256 "$1"; fi 2>/dev/null | awk '{print $1}'; }
 
 # 用给定的 last_phase_result 造一个项目目录，返回其路径
 make_proj() { # make_proj <场景目录名> <feature_id> <current_stage> <last_phase_result JSON>
