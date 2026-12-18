@@ -7,6 +7,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.7.19] - 2026-12-18
+
+本版修一个让非 Claude Code 平台写不出可信状态的问题：正文里的 `scripts/…` 没说是相对谁，Codex 在项目里找不到脚本，就手写了状态文件。另外 README 写明 Codex、Copilot 的原生插件安装与实测结论。仍 38 个命令，升级不需要迁移。
+
+### Fixed
+
+- **脚本路径写明是「本 skill 目录」**：推进状态（`pdlc-advance.sh`）、跑检查（`pdlc-checks.sh`）、写完体检（`pdlc-state-lint.sh`）三处改成 `bash <本 skill 目录>/scripts/…`，并写明：项目里没有这些脚本，不要在项目里找；**找不到就停下报错，不准手写状态 JSON 或 `checks` 代替**。Claude Code 会告知技能目录，所以原来也能跑通；其它工具没有这条提示时会去项目根找。实测 Codex 改前在项目里找不到脚本，于是自己写状态，写出了 `current_stage` 停在 `tdd`、`last_phase_result` 却已是 `review` 的文件。改后用投影版跑同一场景，推进脚本调用了 8 次，用的是技能目录下的路径。
+
+### Added
+
+- **README「原生插件安装」**（中英文同步）：`codex plugin marketplace add kanfu-panda/pdlc-skills` + `codex plugin add pdlc@pdlc-skills`，`copilot plugin marketplace add …` + `copilot plugin install pdlc@pdlc-skills`。两者装的都是仓库原样的 38 个 skill，不是投影。
+
+### 实测（隔离的家目录，不碰本机配置）
+
+- **Codex 0.178（官方 `@openai/codex`，非默认模型）原生插件**：能加载 38 个；`honest-checks` 2/2 通过；`feature-lite` 两轮都失败，且两轮都**没调用推进脚本**（0 次），第二轮已带上本版的路径说明。所以 README 继续推荐 Codex 用 `--target codex` 投影。
+- **Codex 投影版**：`feature-lite` 能调用推进脚本，但仍判契约破坏——最终回复缩成几行总结，没有「阶段执行方式」一行，评审记录也没落盘。v1.7.17 时这一项 1/1 通过过，本次原生、投影共 3 轮都漏写，记为 Codex 上未解决的已知问题。
+- **Codex 投影版过准入闸**：官方 Codex 0.178 上 `honest-checks` 1/1 通过，调用了推进脚本。README 与使用手册里「原版 OpenAI Codex 未验证」改为已验证。
+- **Codex 0.178 同时读 `~/.codex/skills/` 和 `~/.agents/skills/`**（用 `codex debug prompt-input` 渲染模型输入核对，不调用模型）。README 表格里「只读 `~/.codex/skills/`」的说法已更正。
+- **Copilot CLI 1.0.95**：marketplace 方式安装成功、加载 38 个。行为评测会消耗 premium request，本版没跑。
+- Claude Code：`honest-checks`、`feature-lite` 各 1/1 通过。
+
+### 评估：暂不拆分 `/pdlc-feature`
+
+`/pdlc-feature` 调用时约 20.7k token，是最大的 skill。Claude Code 会话压缩后每个 skill 只保留前 5,000 token，所以评估过拆成「编排 + 各阶段」。结论是暂不拆：
+
+1. 各阶段派给全新子代理执行，主会话只做编排、读产物路径，上下文长得慢，很少走到压缩；
+2. 子代理执行阶段时读的是该阶段自己的 `SKILL.md`，不依赖 feature 正文里的阶段细节；
+3. 拆分会改变 38 个命令的对外形态，没有压缩导致失效的实测案例前，不值得为此动结构。
+
+留意的信号：Codex 读整份正文时，漏掉的都是文件靠后的部分（最终报告、评审记录）。如果之后在 Claude Code 上也看到压缩后漏执行，再拆。
+
 ## [1.7.18] - 2026-12-18
 
 本版把 Claude Code 自带的插件校验接进本地门禁，并在 README 写明 PDLC 与 Claude Code 新内置的 `/code-review`、`/ship` 怎么配合。仍 38 个命令，升级不需要迁移。
