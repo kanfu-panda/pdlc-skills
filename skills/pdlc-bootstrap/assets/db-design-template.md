@@ -96,13 +96,24 @@
 
 ---
 
-## 5. 索引设计
+## 5. 查询清单与索引设计
+
+### 5.1 查询清单
+
+> 先列本功能要执行的每条查询，再按它设计索引。行数按上线一年后的量级估；条数「常数」= 不随返回行数增长。
+
+| 编号 | 触发场景 | 表 | 条件与排序列 | 预计行数 | 用到的索引 | 条数 |
+|------|----------|----|--------------|----------|------------|------|
+| Q1 | GET /orders 列表 | orders | `user_id =`、`ORDER BY created_at DESC` | 千万 | idx_orders_user_created | 常数：1 |
+| Q2 | 订单列表带出明细 | order_items | `order_id IN (…)` | 亿 | idx_order_items_order_id | 常数：1 |
+
+### 5.2 索引
 
 | 表名 | 索引名 | 类型 | 字段 | 用途 |
 |------|--------|------|------|------|
 | orders | pk_orders | 主键 | id | 主键 |
 | orders | uk_orders_order_no | 唯一 | order_no | 订单号唯一 |
-| orders | idx_orders_user_id | 普通 | user_id | 按用户查订单 |
+| orders | idx_orders_user_created | 联合 | user_id, created_at | Q1：按用户查订单、按时间倒序 |
 | orders | idx_orders_status_created | 联合 | status, created_at | 按状态+时间查询 |
 | order_items | idx_order_items_order_id | 普通 | order_id | 按订单查明细 |
 
@@ -142,7 +153,7 @@ CREATE TABLE orders (
     is_deleted TINYINT(1) NOT NULL DEFAULT 0,
     PRIMARY KEY (id),
     UNIQUE KEY uk_orders_order_no (order_no),
-    KEY idx_orders_user_id (user_id),
+    KEY idx_orders_user_created (user_id, created_at),
     KEY idx_orders_status_created (status, created_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='订单主表';
 ```

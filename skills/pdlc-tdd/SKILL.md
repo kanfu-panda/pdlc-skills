@@ -195,6 +195,11 @@ recommended_effort: medium
    - [ ] 并发场景：是否考虑了同时操作的冲突（如适用）
    - [ ] 幂等性：重复提交同一请求是否有对应测试（如适用）
 
+   **数据访问**（功能读写数据库时；完全不碰数据库才算不涉及）：
+   - [ ] 返回列表、批量处理、带出关联数据的每条路径，都有一条 SQL 条数断言测试（N 行与 2N 行条数相同，写法见下方「SQL 条数断言」）——
+     设计「查询清单」里标为「常数」的一定在内；**没有查询清单、PRD 没提性能也要写**
+   - [ ] 数不了的路径在测试计划「SQL 条数断言」表里写了「未覆盖：<原因>」，没有用永远绿的假测试凑数
+
    **测试质量**：
    - [ ] 测试方法命名是否清晰描述场景（如 `should_return_404_when_user_not_found`）
    - [ ] 每个测试是否只验证一个行为（单一断言原则）
@@ -204,6 +209,7 @@ recommended_effort: medium
    - 缺失的验收标准测试：自动补充对应的测试用例骨架
    - 缺失的边界条件测试：自动添加空值、超长输入、类型错误等测试
    - 缺失的异常场景测试：根据 API 错误码自动补充 401/403/404/409 等场景测试
+   - 缺失的 SQL 条数断言：按下方「SQL 条数断言」补上
    - 命名不规范的测试方法：自动重命名为描述性命名
    - 修复后在测试计划文档末尾追加审查记录：
      ```
@@ -211,6 +217,7 @@ recommended_effort: medium
      - 审查时间：<ISO 8601>
      - 对照 PRD 验收标准：X 条，已覆盖：X 条
      - 对照 API 接口：X 个，已覆盖：X 个
+     - 查询清单「常数」路径：X 条，有条数断言：X 条，未覆盖：X 条（不涉及数据库写「不涉及」）
      - 发现问题：X 项
      - 自动修复：X 项
      - 修复明细：
@@ -264,6 +271,42 @@ require them.
 - 单元测试覆盖率：覆盖率达标线**以项目配置为准**：优先取 `docs/00_standards/test-commands.yml` 的 coverage 命令阈值参数（那才是强制点，退出码即判定），其次 `quality-targets.yml`；两者都没有时按 >= 80% 兜底。
 
 目标功能: $ARGUMENTS
+
+<!-- @include templates/prompts/query-count.md（已内联于下方，无需另读） -->
+## SQL 条数断言（改动读写数据库时）
+
+N+1 在开发数据上看不出来：10 行数据多跑 10 条查询，测试照样绿，上线遇到 10 万行才慢。所以不靠评审时「看一眼有没有 N+1」，
+而是写一条**会因 N+1 变红**的测试。
+
+**哪些路径要写**：返回列表、批量处理、或要带出关联数据（如「订单列表带出商品名」）的路径——设计文档「查询清单」里标为「常数」的每一条都要有。
+**要不要写只看路径本身，不看设计或 PRD 有没有提**：没有查询清单（`--lite`、老项目的设计）、PRD 没写性能，照样要写——
+「设计未要求条数约束」不是不写的理由，没人提性能正是 N+1 漏掉的原因。tdd 阶段按接口判断（返回列表、批量就算），评审阶段按改动里的数据访问代码判断。
+只按主键取一行的路径不用写；「不涉及」只用于功能根本不读写数据库。
+
+**怎么写（与语言、数据库无关）**：
+
+1. 准备 N 行数据（如 N=5），调用被测路径，记下执行的 SQL 条数 `c1`
+2. 再准备到 2N 行，调用一次，记下 `c2`
+3. 断言 `c1 == c2`——条数不随数据量增长。能确定具体条数时，再断言等于设计写的条数（如 1 条或 2 条）
+
+断言的是**条数**，不是耗时：条数在任何机器上都稳定，耗时不稳定。
+
+**怎么数**：用项目已有的手段，没有再挑最轻的一种。常见做法（只是示例，以项目技术栈为准）：
+
+| 技术栈 | 计数手段 |
+|---|---|
+| Java · Hibernate / JPA | `Statistics.getPrepareStatementCount()`（开 `hibernate.generate_statistics`），或 datasource-proxy 的 `QueryCountHolder` |
+| Java · MyBatis / JDBC | datasource-proxy 包一层 `DataSource` 计数，或 MyBatis 拦截器 |
+| Python · Django | `assertNumQueries` / `CaptureQueriesContext` |
+| Python · SQLAlchemy | `event.listen(engine, "before_cursor_execute", …)` 计数 |
+| Go · database/sql | 包一层 driver（如 sqlhooks）计数，或 sqlmock 按条声明期望 |
+| Rust · sqlx / diesel | sqlx 用 `tracing` 订阅查询事件计数；diesel 2.2+ 用 `Instrumentation` |
+| Node · Prisma / knex | Prisma `$on('query')`；knex 的 `query` 事件 |
+| 都不方便 | 测试库开语句日志（MySQL `general_log`，PostgreSQL `log_statement = 'all'`），按行数统计 |
+
+**数不了时**：项目里确实没办法在测试中计数（如没有测试库）→ 不要写一个永远绿的假测试。在测试计划的「SQL 条数断言」表里
+把这条路径写成「未覆盖：<原因>」，评审会看到它。
+<!-- @include-end templates/prompts/query-count.md -->
 
 <!-- @include templates/prompts/check-commands.md（已内联于下方，无需另读） -->
 ## 跑 check 命令：退出码的三态语义

@@ -170,7 +170,7 @@ bash install.sh --global   # 从你本地的 clone 安装
 
 ```bash
 claude plugin list | grep pdlc
-# 应该输出： pdlc@pdlc-skills  Version: 1.7.19（或更新）  Status: ✔ enabled
+# 应该输出： pdlc@pdlc-skills  Version: 1.7.20（或更新）  Status: ✔ enabled
 ```
 
 在 Claude Code 里（重启会话后），输入 `/` 然后开始打 `pdlc-`——下拉里应该出现全部 38 个子命令（`/pdlc-feature`、`/pdlc-prd`、`/pdlc-tdd` ...）。
@@ -255,6 +255,8 @@ skill 按描述触发：用自然语言驱动（`用 pdlc 写个 PRD：<一句�
 2. **PRD 强制对账**——每次运行都拿 PRD 里的 P0/P1 流程与已声明的 `core_flows` 做 diff，**漂移即红灯**。清单过期才是真正危险的失效模式：矩阵全绿而现实有洞，把「我们不知道」打扮成「我们覆盖了」。
 
 量不到的一律如实报「**未测量**」，**绝不当作通过**。设计：[ADR 0005](./docs/decisions/0005-testing-and-quality-capability.md)。
+
+**性能要证据，不靠打勾。** N+1 和缺索引总是漏掉，是因为「没有 N+1」原来是模型读完代码自己勾上的。现在每个阶段都留下可核对的东西：PRD 把性能写成数字；设计列出每条查询的条件与排序列、预计行数、用到的索引和条数；`/pdlc-tdd` 为列表、批量路径写 **SQL 条数断言**（N 行和 2N 行各跑一次，SQL 条数不变），N+1 会让 `unit` 变红、状态机推进不了。不绑定数据库或 ORM——Hibernate Statistics、datasource-proxy、Django `assertNumQueries`、SQLAlchemy 事件、sqlx tracing、语句日志都行。设计：[ADR 0010](./docs/decisions/0010-performance-evidence-contract.md)。
 
 ### 与 Claude Code 内置的 `/code-review`、`/ship` 怎么配合
 
