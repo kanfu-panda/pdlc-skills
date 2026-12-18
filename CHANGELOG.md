@@ -7,6 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.7.21] - 2026-12-18
+
+本版补上性能证据的另外两块：可选的性能预算检查，以及老项目接入时的慢查询体检。仍 38 个命令，升级不需要迁移——老的 `test-commands.yml` 没有 `perf` 这一项，记为「无法判定」（`null`），不影响推进。
+
+### Added
+
+- **`test-commands.yml` 可选的 `perf` 项 → `perf_pass`**：填一条超出预算就退出非 0 的性能测试（带 `thresholds` 的 k6 脚本、JMH / `go test -bench` + benchstat / criterion / pytest-benchmark 加比对）。三态与其它项一致：0 → `true`，非 0 → `false`，留空或跑不了 → `null`。只在评审（`/pdlc-review` 收尾）和 `/pdlc-quality` 里跑，实现阶段不跑（性能测试通常慢）。`perf_pass=false` 时评审不推进。
+- **`quality-targets.yml` 的 `perf.budgets`**：声明性能预算。`/pdlc-quality` 新增「性能预算」一项：声明了预算、`perf` 却留空，判 ❌ 未测量，不当作通过；PRD 写了性能数字却不在预算里的，提示「数字写了，没人量」。质量报告（`.md` 与 `.html`）新增对应的行与卡片。
+- **`/pdlc-adopt scan --slow-log <日志>`**：新脚本 `pdlc-slowlog.sh` 读 MySQL 慢查询日志或 PostgreSQL 的 duration 日志（`log_min_duration_statement`），把语句归成指纹（字符串、数字、`$1` 换成 `?`，`IN (…)` 折叠），按总耗时排出 Top N。只读给定的文件，不连库、不执行 SQL；认不出格式退出 1，不会报成「没有慢查询」。adopt 再按表名与条件列补上代码位置和可能原因（缺索引、扫描行数远大于返回行数、次数特别多），报告新增「四、慢查询 Top N」。没给日志时提示怎么取，并给出 `pg_stat_statements` 的查询语句让用户自己去库上执行。
+- `/pdlc-test-setup`：`perf` 不按技术栈套模板，只有项目里已经有超预算会失败、能在本地独立跑完的性能测试才填，没有就留空并写明怎么补。
+
+### Fixed
+
+- **留空的检查项不再报「test-commands.yml 疑似过期」**：原来 `e2e` 留空时每次都会报这个警告，这次 `perf` 默认留空，老项目也没有这一项，几乎每次评审都会误报。现在只有跑不起来（126/127）和仍是模板占位 `<…>` 的才算过期；留空记「未配置」，值仍是 `null`。
+- **`/pdlc-test-setup --refresh` 原本为空的项要重新探、能跑就直接补上**：正文里「留空 / 删除 / 降阈值 / 替换一律走人工确认」的「留空」本意是「把有命令的项改成空」，但也能读成「空着的项改动要人确认」。这一版加了 `perf` 的「不要新写」说明后，Codex 在 `refresh-safety` 上把能跑的 `scripts/e2e.sh` 只写成建议、没补进 yml（v1.7.20 同场景通过）。改为明确写「把有命令的项改成空」，并写明空项每次都要在项目里找现成入口真跑一次，能跑就直接写入、报告里记一笔。
+
+### 实测
+
+- `pdlc-slowlog.sh` 用 PostgreSQL 17.10 临时集群（scratchpad 里新建、用完即删，不碰本机已有的库）真跑出的日志验证：17 条归并为 15 种语句，跨行语句、`'it''s'` 这类转义、换了参数的同一条语句都归对了。摘了几行原样放进测试。MySQL 慢日志按官方格式写的样例测试；本机没有 MySQL，没有用真实日志验证。
+- 写测试时抓到并修掉两个解析 bug：SQL 标准的 `''` 转义被拆成两个 `?`（同一条语句没能归并）；PostgreSQL `execute <unnamed>:` 那一行因为 `match()` 的位置被内部调用覆盖，整行连时间戳被当成了 SQL。
+- 行为评测见 PR 描述。
+
+### Tests
+
+- 新增 `tests/sql-tools-check.sh`（17 条，用 `/bin/bash` 3.2 跑），测试脚本 13 → 14 个。
+- `tests/checks-check.sh` 新增 3 条（15 → 18）：`perf` 超预算为 `false`、缺项为 `null`、留空不报过期；`tests/advance-check.sh` 新增 4 条（87 → 91）：评审跑五项、`perf` 红不推进、实现阶段不跑 `perf`。门禁共 997 条。
+
 ## [1.7.20] - 2026-12-18
 
 本版让性能从「评审时打勾」变成每个阶段都有可核对的证据，先管最常漏的 N+1 和缺索引。不绑定数据库或 ORM，MySQL、PostgreSQL 都适用。仍 38 个命令，升级不需要迁移。设计见 ADR 0010。

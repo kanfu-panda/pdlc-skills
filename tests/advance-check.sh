@@ -108,10 +108,21 @@ eq "lint 红 → 退出 3" 3 "$rc"
 echo 0 > "$P/.lint_rc"
 adv "$P" "$FID" --stage review --next pdlc-ship --autonomous --decision "非阻塞人工项=记录在案" --self-audit 9,0,1 >/dev/null; rc=$?
 eq "全绿 → 退出 0" 0 "$rc"
-eq "review 跑四项检查（e2e 为 null）" '["coverage_pass","e2e_pass","lint_clean","tests_pass"]' "$(st "$P" '.last_phase_result.checks | keys | tojson')"
+eq "review 跑五项检查（yml 没有 perf → perf_pass 为 null，照样推进）" '["coverage_pass","e2e_pass","lint_clean","perf_pass","tests_pass"]' "$(st "$P" '.last_phase_result.checks | keys | tojson')"
+eq "perf 没配置记 null" null "$(st "$P" .last_phase_result.checks.perf_pass)"
 eq "run_mode=autonomous" autonomous "$(st "$P" .run_mode)"
 eq "self_audit 记进 history" 1 "$(st "$P" .history[-1].self_audit.manual)"
 eq "评审通过不写 _done" review "$(st "$P" .current_stage)"
+
+echo "Test: review 的性能预算"
+R="$(mkproj)"
+printf 'perf: "exit 1"\n' >> "$R/docs/00_standards/test-commands.yml"
+adv "$R" "$FID" --stage requirements --next pdlc-design --name demo >/dev/null
+adv "$R" "$FID" --stage review --next pdlc-ship >/dev/null; rc=$?
+eq "perf 超出预算 → 退出 3、不推进" 3 "$rc"
+eq "perf_pass=false 记下" false "$(st "$R" .last_phase_result.checks.perf_pass)"
+adv "$R" "$FID" --stage impl --next pdlc-review >/dev/null; rc=$?
+eq "实现阶段不跑 perf（慢的检查只在评审跑）" false "$(st "$R" '.last_phase_result.checks | has("perf_pass")')"
 
 echo "Test: ship / deploy 的 --done"
 adv "$P" "$FID" --stage review --next pdlc-ship --done >/dev/null; rc=$?

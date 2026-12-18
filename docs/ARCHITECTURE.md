@@ -131,6 +131,7 @@ Two tiers, both run locally (no CI by default).
 - `tests/adapter-agent-skills-check.sh` — the Agent Skills projection conforms to the standard (names, description length, allowed top-level fields, string-only `metadata`, no leftover `@include` / `$ARGUMENTS` / Claude-only blocks) and `install.sh --target agents` installs to the right places; also runs the official `agentskills` validator when it is installed.
 - `tests/adapter-codex-check.sh` / `tests/adapter-codex-loop-run-check.sh` — the Codex entry point and its loop mapping / guardrails.
 - `tests/checks-check.sh` — `bin/pdlc-checks.sh`: exit code → `true` / `false` / `null`, state-machine key names (not the yml's), `--only`, `--red` for the TDD red light, and "can't run" (no yml) exits 2 with no JSON.
+- `tests/sql-tools-check.sh` — `bin/pdlc-slowlog.sh`: MySQL slow log and PostgreSQL duration log parsing, SQL fingerprints (literals, `$1`, `IN (…)`, SQL-standard `''` quotes), unrecognised format exits 1 instead of reporting "no slow queries", read-only; run under `/bin/bash` 3.2.
 - `tests/loop-driver-check.sh` — `bin/pdlc-loop.sh` with stubbed `claude` / `codex`: scheduling, `depends_on`, worktrees, guardrails, run record, `--status`, `--next`, and the `ok` / `checks` contradiction stop.
 - `tests/evals-runner-check.sh` / `tests/evals-scenario-check.sh` — the eval driver and scenario verdicts, with the model stubbed (no spend).
 
