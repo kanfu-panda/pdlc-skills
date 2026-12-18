@@ -7,7 +7,8 @@
 #   pg     PostgreSQL 服务日志（log_min_duration_statement）：「duration: 123.4 ms  statement: …」
 #   auto   按内容判断（默认）
 #
-# 指纹：单引号字符串、数字、$1 这类参数换成 ?，IN (…) 列表折成 (?+)，批量 VALUES 只留第一组，空白合并、转小写——
+# 指纹：去掉注释（/*+ 提示 */ 与 /*! */ 保留），单引号字符串、数字、$1 这类参数换成 ?，IN (…) 列表折成 (?+)，
+# 批量 VALUES 只留第一组，空白合并、转小写——
 # 同一条语句换了参数算同一行。只读给定的文件，不连库、不执行任何 SQL。
 #
 # 输出（stdout）：Markdown 表，按总耗时降序。列：排名 / 次数 / 总耗时 s / 平均 ms / 最大 ms / 平均扫描行数 / 指纹。
@@ -51,7 +52,36 @@ fi
 # 每条慢查询输出一行：耗时毫秒 \t 扫描行数（无则 -） \t 指纹
 records() {
     printf '%s\n' "$FILES" | sed '/^$/d' | while IFS= read -r f; do cat "$f"; echo; done | awk -v fmt="$FORMAT" '
+    # 去掉 /* … */ 块注释（Hibernate 的前置注释、sqlcommenter 每次不同的 traceparent）；
+    # /*+ 优化器提示 */ 和 /*! 版本注释 */ 会影响执行，保留
+    function nocomments(s,    out, i, j, c) {
+        out = ""
+        while ((i = index(s, "/*")) > 0) {
+            j = index(substr(s, i + 2), "*/")
+            if (j == 0) break
+            c = substr(s, i + 2, 1)
+            if (c == "+" || c == "!") out = out substr(s, 1, i + j + 2)
+            else out = out substr(s, 1, i - 1) " "
+            s = substr(s, i + j + 3)
+        }
+        return out s
+    }
+    # 去掉一行里的 -- 行注释（在拼成一条语句之前逐行处理）；-- 前面单引号成对才算，免得删掉字符串里的 --。
+    # MySQL 要求 -- 后跟空白才是注释（5--1 是减负数），PostgreSQL 不要求
+    function noline(l,    p, q, pre, t, nx) {
+        p = index(l, "--")
+        while (p > 0) {
+            pre = substr(l, 1, p - 1); t = pre; q = gsub(/\047/, "", t)
+            nx = substr(l, p + 2, 1)
+            if (q % 2 == 0 && (fmt == "pg" || nx == "" || nx == " " || nx == "\t")) return pre
+            t = index(substr(l, p + 2), "--")
+            if (t == 0) break
+            p = p + 1 + t
+        }
+        return l
+    }
     function norm(s,    out, head, tail) {
+        s = nocomments(s)
         gsub(/[\r\n\t]+/, " ", s)
         gsub(/\047([^\047\\]|\\.|\047\047)*\047/, "?", s)  # 单引号字符串（含反斜杠转义与 SQL 标准的两个单引号转义）
         gsub(/\$[0-9]+/, "?", s)                           # PostgreSQL 参数 $1
@@ -92,7 +122,7 @@ records() {
         if ($0 ~ /^# / || $0 ~ /^(\/[^ ]*mysqld|Tcp port|Time +Id)/) { flush(); next }
         if (!have) next
         if ($0 ~ /^(SET timestamp=|use [^ ]+;$)/) next
-        sql = sql " " $0
+        sql = sql " " noline($0)
         next
     }
     fmt == "pg" {
@@ -102,10 +132,10 @@ records() {
             flush()
             sub(/^duration: /, "", d); sub(/ ms.*/, "", d)
             have = 1; ms = d + 0; rows = "-"
-            sql = rest
+            sql = noline(rest)
             next
         }
-        if (have && $0 ~ /^[\t]/) { sql = sql " " $0; next }   # 多行语句的续行以 tab 开头
+        if (have && $0 ~ /^[\t]/) { sql = sql " " noline($0); next }   # 多行语句的续行以 tab 开头
         flush()
         next
     }

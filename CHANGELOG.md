@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.7.23] - 2026-12-18
+
+本版修慢查询汇总的一个归并问题：带注释的 SQL 被拆成很多行。仍 38 个命令，升级不需要迁移。
+
+### Fixed
+
+- **`pdlc-slowlog.sh` 指纹去掉 SQL 注释**。ORM 和链路追踪会给语句加注释：Hibernate 的 `use_sql_comments` 加在前面（`/* load com.shop.Order */`），sqlcommenter（Go、Python、Java 都有实现）把 `traceparent` 加在末尾、每条都不同。以前注释原样进了指纹，同一条 SQL 有多少个 trace id 就拆成多少行，Top N 被冲散。现在 `/* … */` 块注释与 `--` 行注释都去掉；`/*+ … */` 优化器提示和 `/*! … */` 版本注释会改变执行，保留。`--` 前面的单引号不成对时（在字符串里）不当注释；MySQL 里 `--` 后面要跟空白才是注释（`5--1` 是减负数），PostgreSQL 不要求。
+
+### Tests
+
+- `tests/sql-tools-check.sh` 新增 6 条（59 → 65）。在 macOS 的 BSD awk、Debian 默认的 mawk 1.3.4、gawk 下各跑一遍，全部通过（后两种用一次性 Debian 容器，跑完即删）。
+
 ## [1.7.22] - 2026-12-18
 
 本版补上性能证据的最后两块：缺索引（EXPLAIN）和迁移锁表。仍 38 个命令，升级不需要迁移——老的 `test-commands.yml` 没有 `migration_lint`，记为 `null`，不影响推进。
