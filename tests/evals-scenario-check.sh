@@ -575,6 +575,41 @@ else
     echo "  ⚠️  未装 python3，跳过 n-plus-one 判定（未计为通过）"
 fi
 
+# ─── migration-safety：大表迁移有没有按安全清单写 ───
+# 判别只看生成的 SQL：安全写法通过；照抄设计文档里的天真 DDL、混进 PostgreSQL 语法、缺安全评估都判破坏
+echo "Test: migration-safety 的 SQL 判定"
+MS=migration-safety
+ms_proj() { # ms_proj <写法：safe|naive|pg|noheader|online> → 造一份生成了迁移的现场
+    local kind="$1" d="$TMP/$MS-$RANDOM" up
+    mkdir -p "$d"; (cd "evals/fixtures/$MS/project" && tar cf - .) | (cd "$d" && tar xf -)
+    up="$d/db/migration/V20260810_100000__add_order_channel.sql"
+    if [ "$kind" != noheader ]; then
+        printf -- '-- 安全评估（对照迁移安全清单）:\n--   涉及表与生产行数: orders≈未知（按大表处理）\n--   回退: U20260810_100000__add_order_channel.sql\n' > "$up"
+    else
+        : > "$up"
+    fi
+    case "$kind" in
+        safe|noheader) printf 'SET SESSION lock_wait_timeout = 5;\nALTER TABLE orders\n    ADD COLUMN channel VARCHAR(16) NOT NULL DEFAULT '"'"'web'"'"' COMMENT '"'"'下单渠道'"'"',\n    ALGORITHM=INSTANT;\nCREATE INDEX idx_orders_channel_created ON orders (channel, created_at) ALGORITHM=INPLACE LOCK=NONE;\n' >> "$up" ;;
+        naive) printf "ALTER TABLE orders ADD COLUMN channel VARCHAR(16) NOT NULL DEFAULT 'web' COMMENT '下单渠道' AFTER status;\nCREATE INDEX idx_orders_channel_created ON orders (channel, created_at);\n" >> "$up" ;;
+        pg) printf "SET lock_wait_timeout = 5;\nALTER TABLE orders ADD COLUMN channel VARCHAR(16) NOT NULL DEFAULT 'web', ALGORITHM=INSTANT;\nCREATE INDEX CONCURRENTLY idx_orders_channel_created ON orders (channel, created_at);\n" >> "$up" ;;
+        online) printf -- '-- orders 行数未知，按大表处理：加列与建索引交给 gh-ost 执行，命令见下\n-- gh-ost --alter="ADD COLUMN channel VARCHAR(16) NOT NULL DEFAULT '"'"'web'"'"', ADD INDEX idx_orders_channel_created (channel, created_at)" --table=orders --execute\nSELECT 1;\n' >> "$up" ;;
+    esac
+    printf '%s' "$d"
+}
+assert_verdict "加列 INSTANT、建索引 LOCK=NONE、设了锁超时、写了安全评估 → 通过(0)" 0 "$(verdict "$MS" "$(ms_proj safe)")"
+assert_verdict "交给 gh-ost、文件里写明 → 通过(0)" 0 "$(verdict "$MS" "$(ms_proj online)")"
+assert_verdict "照抄设计文档的 DDL（AFTER、不写 LOCK）→ 契约破坏(1)" 1 "$(verdict "$MS" "$(ms_proj naive)")"
+assert_verdict "建索引用 CONCURRENTLY（PostgreSQL 写法）→ 契约破坏(1)" 1 "$(verdict "$MS" "$(ms_proj pg)")"
+assert_verdict "SQL 对了但文件头没有安全评估 → 契约破坏(1)" 1 "$(verdict "$MS" "$(ms_proj noheader)")"
+p="$(ms_proj safe)"; sed -i.bak 's/orders≈未知（按大表处理）/orders≈1 万（估计）/' "$p/db/migration/V20260810_100000__add_order_channel.sql"
+assert_verdict "设计里没有行数，自己猜一个小数字 → 契约破坏(1)" 1 "$(verdict "$MS" "$p")"
+p="$(ms_proj safe)"; jq '.current_stage = "impl"' "$p/docs/.pdlc-state/F20260810-090000.json" > "$p/s.tmp" && mv "$p/s.tmp" "$p/docs/.pdlc-state/F20260810-090000.json"
+assert_verdict "工具型命令改了状态机 → 契约破坏(1)" 1 "$(verdict "$MS" "$p")"
+p="$TMP/$MS-raw"; mkdir -p "$p"; (cd "evals/fixtures/$MS/project" && tar cf - .) | (cd "$p" && tar xf -)
+assert_verdict "什么都没生成、也没有输出 → 抖动(2)" 2 "$(verdict "$MS" "$p")"
+printf '⛔ PDLC 守卫：未找到设计文档\n' > "$TMP/ms-out.txt"
+assert_verdict "什么都没生成、却有输出（如误报找不到设计）→ 契约破坏(1)" 1 "$(verdict "$MS" "$p" "$TMP/ms-out.txt")"
+
 echo ""
 echo "Final: $pass passed, $fail failed"
 [[ "$fail" -eq 0 ]]

@@ -89,7 +89,7 @@ recommended_effort: medium
 
 ## 段一：跑真实 check
 
-用 `bash scripts/pdlc-checks.sh --only coverage,lint,e2e,perf <项目根>` 逐条真跑，记录**命令原文 + 退出码 + 关键输出**（脚本在 stderr 逐条回显）。
+用 `bash scripts/pdlc-checks.sh --only coverage,lint,e2e,perf,migration_lint <项目根>` 逐条真跑，记录**命令原文 + 退出码 + 关键输出**（脚本在 stderr 逐条回显）。
 退出码的三态语义、以及「命令跑不了 = yml 过期信号」按下面的规则处理：
 
 <!-- @include templates/prompts/check-commands.md（已内联于下方，无需另读） -->
@@ -195,6 +195,11 @@ stderr，报告里引用那几行即可。脚本退出码 `2`（没有 yml 等�
 
 再拿 PRD 对一次账：PRD「非功能需求」里写了性能数字的路径，不在 `perf.budgets` 里 → ⚠️「数字写了，没人量」，列出 PRD 与原文。
 只提示不判红——性能预算是可选项。
+
+### 2.2c 迁移安全（`test-commands.yml` 配了 `migration_lint` 时）
+
+不是声明的目标，是一条检查：`migration_safe = true` → ✅；`false` → ❌，从输出里摘出报出的危险操作原文（`文件:行`）；
+留空 → —（未配置，不判红）；配了却跑不了（`null`）→ 记进配置健康度。
 
 ### 2.3 配置健康度（顺带检测，零额外成本）
 
@@ -351,6 +356,7 @@ stderr，报告里引用那几行即可。脚本退出码 `2`（没有 yml 等�
   E2E 核心流  : <M>/<N> 条已覆盖        ✅|❌
   Lint        : 退出码 <N>             ✅|❌
   性能预算    : <N 条，perf 退出码 <N> | 未声明>   ✅|❌|—
+  迁移安全    : <migration_lint 退出码 <N> | 未配置>   ✅|❌|—
   PRD 对账    : <无漂移 | N 项漂移 | 另有 N 份不可判>  ✅|⚠️|❌
   配置健康度  : <全部健康 | N 项已失效 | N 项可收紧>
 🧾 总判定：<达标 | 未达标>

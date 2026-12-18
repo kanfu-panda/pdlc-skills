@@ -50,7 +50,12 @@ terminal_state: null
    项目已有的 benchmark / 压测脚本、`EXPLAIN ANALYZE`、Lighthouse CLI、`hyperfine`、`time` 等。
    **找不到可重复的测量手段** → 只做分析、给方案，**不改代码**，报告里标「未测量」
 2. **测基线**：同一命令至少跑 3 次取中位数，记下环境（机器、数据量、并发数）
-3. **识别瓶颈**：有 profile / 慢查询日志 / 火焰图就以它为准，读代码推测只作补充，并注明是推测
+3. **识别瓶颈**：有 profile / 慢查询日志 / 火焰图就以它为准，读代码推测只作补充，并注明是推测。
+   - 有慢查询日志：`bash <本 skill 目录>/scripts/pdlc-slowlog.sh --top 10 <日志>` 按总耗时排出 Top N（`scripts/pdlc-slowlog.sh` 认 MySQL 慢日志与 PostgreSQL duration 日志，只读、不连库）
+   - 怀疑缺索引的查询：在能连的库上导出 EXPLAIN JSON（MySQL `EXPLAIN FORMAT=JSON …`，PostgreSQL `EXPLAIN (ANALYZE, FORMAT JSON) …`——ANALYZE 会真执行，写语句包在 `BEGIN … ROLLBACK` 里，
+     每条一个文件），跑 `bash <本 skill 目录>/scripts/pdlc-explain.sh <文件>...` 找出大表全表扫描；加索引后再导一次、再跑一次，
+     前后两次的输出都贴进报告。`scripts/pdlc-explain.sh` 退出 3 是「无法判定」，不是没问题
+   - 加索引、改表结构要写成迁移，走 `/pdlc-db-migrate`（它会对照迁移安全清单，大表加索引不锁写）
 4. **一次只改一项**：按投入产出比排序，逐项实施
 5. **复测**：同一命令、同一环境、同样次数；**没有可测提升的改动回退**，不留「理论上更快」的改动
 6. **确认行为不变**：跑 `docs/00_standards/test-commands.yml` 的 `unit`，测试必须仍然通过

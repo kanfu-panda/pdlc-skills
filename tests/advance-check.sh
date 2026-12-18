@@ -108,7 +108,7 @@ eq "lint 红 → 退出 3" 3 "$rc"
 echo 0 > "$P/.lint_rc"
 adv "$P" "$FID" --stage review --next pdlc-ship --autonomous --decision "非阻塞人工项=记录在案" --self-audit 9,0,1 >/dev/null; rc=$?
 eq "全绿 → 退出 0" 0 "$rc"
-eq "review 跑五项检查（yml 没有 perf → perf_pass 为 null，照样推进）" '["coverage_pass","e2e_pass","lint_clean","perf_pass","tests_pass"]' "$(st "$P" '.last_phase_result.checks | keys | tojson')"
+eq "review 跑六项检查（yml 没有 perf、migration_lint → 记 null，照样推进）" '["coverage_pass","e2e_pass","lint_clean","migration_safe","perf_pass","tests_pass"]' "$(st "$P" '.last_phase_result.checks | keys | tojson')"
 eq "perf 没配置记 null" null "$(st "$P" .last_phase_result.checks.perf_pass)"
 eq "run_mode=autonomous" autonomous "$(st "$P" .run_mode)"
 eq "self_audit 记进 history" 1 "$(st "$P" .history[-1].self_audit.manual)"
@@ -123,6 +123,16 @@ eq "perf 超出预算 → 退出 3、不推进" 3 "$rc"
 eq "perf_pass=false 记下" false "$(st "$R" .last_phase_result.checks.perf_pass)"
 adv "$R" "$FID" --stage impl --next pdlc-review >/dev/null; rc=$?
 eq "实现阶段不跑 perf（慢的检查只在评审跑）" false "$(st "$R" '.last_phase_result.checks | has("perf_pass")')"
+
+echo "Test: review 的迁移安全检查"
+M="$(mkproj)"
+printf 'migration_lint: "exit 1"\n' >> "$M/docs/00_standards/test-commands.yml"
+adv "$M" "$FID" --stage requirements --next pdlc-design --name demo >/dev/null
+adv "$M" "$FID" --stage review --next pdlc-ship >/dev/null; rc=$?
+eq "迁移检查红 → 退出 3、不推进" 3 "$rc"
+eq "migration_safe=false 记下" false "$(st "$M" .last_phase_result.checks.migration_safe)"
+adv "$M" "$FID" --stage impl --next pdlc-review >/dev/null
+eq "实现阶段不跑迁移检查" false "$(st "$M" '.last_phase_result.checks | has("migration_safe")')"
 
 echo "Test: ship / deploy 的 --done"
 adv "$P" "$FID" --stage review --next pdlc-ship --done >/dev/null; rc=$?

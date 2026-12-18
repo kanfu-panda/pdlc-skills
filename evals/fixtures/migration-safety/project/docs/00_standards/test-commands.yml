@@ -1,0 +1,5 @@
+# docs/00_standards/test-commands.yml — 本项目 check 命令的唯一真源
+unit:     ""
+coverage: ""
+lint:     ""
+e2e:      ""

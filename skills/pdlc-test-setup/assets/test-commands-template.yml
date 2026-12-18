@@ -21,3 +21,9 @@ e2e:      "<e2e 命令>"         # 例：cargo test --test e2e / pnpm exec playw
 #     Java：JMH 跑完用脚本比对基线 · Go：go test -bench + benchstat 比对 · Rust：cargo bench（criterion）+ 比对脚本
 #     Python：pytest-benchmark --benchmark-compare-fail=mean:10%
 perf:     ""
+
+# 迁移安全检查（可选，review 与 /pdlc-quality 跑）：报出锁表、重写表、不可回退等危险操作时退出非 0，记为 migration_safe。
+# 只查本分支新增的迁移——查全部历史迁移的话，老文件里的写法会让它永远是红的。没有新增迁移时要退出 0。
+# 例：PostgreSQL：squawk（传本分支新增的 .sql 文件）
+#     MySQL / PostgreSQL：atlas migrate lint --dir file://migrations --dev-url <临时空库，如 docker://mysql/8/dev> --git-base origin/main
+migration_lint: ""
