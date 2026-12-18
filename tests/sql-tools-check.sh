@@ -144,6 +144,38 @@ out="$(slow "$TMP/batch.log")"
 has "VALUES 后的多组只留第一组：行数不同的批量插入算同一条" '| 1 | 2 | 0.500 | 250.0 | 300.0 | 0 | `insert into order_items (order_id, sku, qty) values (?, ?, ?)` |' "$out"
 has "VALUES 后面的子句不受影响" 'on duplicate key update qty = values(qty)' "$out"
 
+echo "Test: pdlc-slowlog.sh · SQL 注释"
+# ORM / 链路追踪会给每条 SQL 加注释：Hibernate use_sql_comments 加在前面，sqlcommenter（Go / Python / Java 都有）
+# 把 traceparent 加在末尾、每次都不同。注释不去掉，同一条语句会被拆成很多行。
+cat > "$TMP/comments.log" <<'EOF'
+# Query_time: 1.000000  Lock_time: 0.000000 Rows_sent: 1  Rows_examined: 1000
+/* load com.shop.Order */ select o.id from orders o where o.user_id = 1;
+# Query_time: 2.000000  Lock_time: 0.000000 Rows_sent: 1  Rows_examined: 1000
+select o.id from orders o where o.user_id = 2 /*traceparent='00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01',route='/orders'*/;
+# Query_time: 3.000000  Lock_time: 0.000000 Rows_sent: 1  Rows_examined: 1000
+select o.id from orders o where o.user_id = 3 /*traceparent='00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01',route='/orders'*/;
+# Query_time: 0.500000  Lock_time: 0.000000 Rows_sent: 1  Rows_examined: 10
+-- 来自批处理任务
+SELECT /*+ INDEX(orders idx_user) */ id FROM orders WHERE user_id = 9;
+# Query_time: 0.400000  Lock_time: 0.000000 Rows_sent: 1  Rows_examined: 10
+SELECT /*!40001 SQL_NO_CACHE */ note FROM orders WHERE note = 'a -- b';
+# Query_time: 0.300000  Lock_time: 0.000000 Rows_sent: 1  Rows_examined: 0
+SELECT 5--1, id FROM t2 WHERE id = 1;
+EOF
+out="$(slow --top 20 "$TMP/comments.log")"
+has "前置注释和每次不同的尾随注释都去掉，三条归成一行" '| 1 | 3 | 6.000 | 2000.0 | 3000.0 | 1000 | `select o.id from orders o where o.user_id = ?` |' "$out"
+hasnt "注释内容不进指纹" "traceparent" "$out"
+has "优化器提示 /*+ */ 保留（它会改变执行计划）；单独一行的 -- 注释去掉" '`select /*+ index(orders idx_user) */ id from orders where user_id = ?`' "$out"
+has "/*! */ 版本注释保留；字符串里的 -- 不当注释" '`select /*!? sql_no_cache */ note from orders where note = ?`' "$out"
+has "MySQL 的 5--1 是减负数、不是注释" '`select ?-?, id from t2 where id = ?`' "$out"
+cat > "$TMP/pg-comments.log" <<'EOF'
+2026-12-18 08:15:08.773 +08 [99010] LOG:  duration: 5.000 ms  statement: SELECT id FROM orders WHERE user_id = 42 /*traceparent='00-aa-bb-01'*/
+2026-12-18 08:15:08.777 +08 [99010] LOG:  duration: 3.000 ms  statement: SELECT id -- 取订单
+	FROM orders WHERE user_id = 7
+EOF
+out="$(slow "$TMP/pg-comments.log")"
+has "PostgreSQL：尾随块注释与续行前的 -- 行注释都去掉，归成一行" '| 1 | 2 | 0.008 | 4.0 | 5.0 | — | `select id from orders where user_id = ?` |' "$out"
+
 echo "Test: pdlc-slowlog.sh · 认不出与用错"
 printf 'hello\n' > "$TMP/junk.log"
 slow "$TMP/junk.log" >/dev/null; eq "认不出格式 → 退出 1（不是假装没有慢查询）" 1 "$?"
