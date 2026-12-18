@@ -201,7 +201,7 @@ recommended_effort: medium
 6. **修复后验证**：自动修复完成后，重新运行全部测试（命令取自 `docs/00_standards/test-commands.yml`），确认修复未引入新问题
    - 测试通过 → 评审完成
    - 测试失败 → 回滚修复，将问题标记为需人工处理
-   - **`checks` 不手写**：收尾的 `scripts/pdlc-advance.sh` 会跑 unit、coverage、lint、e2e 并写入（`e2e` 没配置时为 `null`，不影响 `ok`）；
+   - **`checks` 不手写**：收尾的 `scripts/pdlc-advance.sh` 会跑 unit、coverage、lint、e2e、perf 并写入（`e2e`、`perf` 没配置时为 `null`，不影响 `ok`）；
      退出码三态语义与「命令跑不了 = yml 过期信号」见下方 check 命令规则
 7. **收尾判定**（交互与 `--autonomous` 一致——「评审通过」只有一个定义）：
    - 「需人工处理/需人工确认」表中存在**阻塞级**项 → 不推进：`bash scripts/pdlc-advance.sh <功能ID> --stage review --next pdlc-ship --blocked "评审存在阻塞级待人工项" <项目根>`；
@@ -484,7 +484,7 @@ bash <本 skill 目录>/scripts/pdlc-advance.sh <功能ID> --stage <本阶段短
 
 - 脚本是本 skill 自带的 `scripts/pdlc-advance.sh`。阶段短名与下一跳就是本命令正文里「本命令的状态机取值」那两个值；带了 `--autonomous` 就照传
 - **检查由脚本自己跑**：它按阶段调用同目录的 `scripts/pdlc-checks.sh`（tdd 验红灯；impl / fix / refactor 跑 unit、coverage、lint；
-  review 再加 e2e；e2e 只跑 e2e；文档类阶段不跑），据此判 `ok`、整段写入 history 与 `last_phase_result`，
+  review 再加 e2e、perf；e2e 只跑 e2e；文档类阶段不跑），据此判 `ok`、整段写入 history 与 `last_phase_result`，
   写完调用 `scripts/pdlc-state-lint.sh` 体检。**不要**自己先写 `checks`，也不要挑检查项
 - tdd 阶段的 `--produced` 必须列出写的测试文件：脚本记下它们的指纹，之后 impl / refactor / review 推进时比对
 - 主动交还人类（命中人工点、评审有阻塞项、测试本身有矛盾等）→ 加 `--blocked "<原因>"`：脚本照跑检查、如实记录，但不推进，原因写进 `blocked_reason`
@@ -587,7 +587,7 @@ bash <本 skill 目录>/scripts/pdlc-advance.sh <功能ID> --stage <本阶段短
 顶层 `last_phase_result` 是循环判停的**唯一真源**，外层只需 `jq '.last_phase_result.ok'` 即可决定 继续 / 停止 / 交还人类。规则：
 
 1. **`checks` 只放真跑命令的退出码结果**（`scripts/pdlc-checks.sh` 的 stdout 原样），键名只能是 `tests_pass` / `coverage_pass` /
-   `lint_clean` / `e2e_pass`（tdd 段 `red_verified`），值只能是布尔或 `null`（无法判定）。不照抄 `test-commands.yml` 的 `unit` / `lint`，
+   `lint_clean` / `e2e_pass` / `perf_pass`（tdd 段 `red_verified`），值只能是布尔或 `null`（无法判定）。不照抄 `test-commands.yml` 的 `unit` / `lint`，
    不写 `"4 passed, 1 failed"` 这类摘要。没有检查可跑的阶段（文档类阶段、项目无 `test-commands.yml`）→ `checks: {}`，
    绝不因为「本阶段成功」就填 `true`——schema 示例里 `checks` 是空的，正是这个意思。
 2. **`self_audit` 单列**：只放自检未通过数，**仅供参考，不作循环判停依据**。

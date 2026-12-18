@@ -253,6 +253,10 @@
       <div class="k">Lint</div><div class="v">{{C3_VALUE}}</div>
       <div class="t">目标 {{C3_TARGET}}</div>
     </div>
+    <div class="card {{C5_CLASS}}">
+      <div class="k">性能预算</div><div class="v">{{C5_VALUE}}</div>
+      <div class="t">{{C5_TARGET}}</div>
+    </div>
     <div class="card {{C4_CLASS}}">
       <div class="k">PRD ↔ core_flows 对账</div><div class="v">{{C4_VALUE}}</div>
       <div class="t">{{C4_TARGET}}</div>
@@ -275,6 +279,10 @@
         <tr>
           <td>Lint</td><td class="num">{{C3_TARGET}}</td><td class="num">{{C3_VALUE}}</td>
           <td><span class="st {{C3_CLASS}}">{{C3_STATE}}</span></td>
+        </tr>
+        <tr>
+          <td>性能预算</td><td class="num">{{C5_TARGET}}</td><td class="num">{{C5_VALUE}}</td>
+          <td><span class="st {{C5_CLASS}}">{{C5_STATE}}</span></td>
         </tr>
         <tr>
           <td>PRD ↔ core_flows 对账</td><td>无漂移</td><td>{{C4_VALUE}}</td>
@@ -311,6 +319,10 @@
         <tr>
           <td>lint</td><td><code>{{EV_LINT_CMD}}</code></td>
           <td class="num">{{EV_LINT_RC}}</td><td>{{EV_LINT_OUT}}</td>
+        </tr>
+        <tr>
+          <td>perf</td><td><code>{{EV_PERF_CMD}}</code></td>
+          <td class="num">{{EV_PERF_RC}}</td><td>{{EV_PERF_OUT}}</td>
         </tr>
       </tbody>
     </table>

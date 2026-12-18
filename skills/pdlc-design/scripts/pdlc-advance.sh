@@ -14,7 +14,7 @@
 #   --self-audit P,F,M      自检通过 / 未通过 / 需人工 的条数（仅供参考，不影响 ok）
 #
 # 各阶段跑哪些检查由本脚本按阶段决定，调用方不能挑：
-#   tdd → 红灯验证（--red）· impl / fix / refactor → unit,coverage,lint · review → unit,coverage,lint,e2e
+#   tdd → 红灯验证（--red）· impl / fix / refactor → unit,coverage,lint · review → unit,coverage,lint,e2e,perf
 #   e2e → e2e · requirements / design / ship / deploy / feature → 不跑
 # 项目没有 docs/00_standards/test-commands.yml → checks 写 {}（无法客观判定，与旧规则一致，不当作失败）。
 #
@@ -105,7 +105,7 @@ if :; then
     case "$STAGE" in
         tdd)                ARGS="--red" ;;
         impl|fix|refactor)  ARGS="--only unit,coverage,lint" ;;
-        review)             ARGS="--only unit,coverage,lint,e2e" ;;
+        review)             ARGS="--only unit,coverage,lint,e2e,perf" ;;
         e2e)                ARGS="--only e2e" ;;
         *)                  ARGS="" ;;
     esac

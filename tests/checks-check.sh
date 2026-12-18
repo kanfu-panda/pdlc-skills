@@ -46,7 +46,7 @@ e2e:      ""')"
 run "$P"
 assert_rc  "能跑就退出 0（结果好坏不影响退出码）" 0
 assert_out "0→true、非 0→false、127 与空串→null；键名是状态机的不是 yml 的" \
-  '{"tests_pass":false,"coverage_pass":true,"lint_clean":null,"e2e_pass":null}'
+  '{"tests_pass":false,"coverage_pass":true,"lint_clean":null,"e2e_pass":null,"perf_pass":null}'
 assert_err "跑不了的项提示 yml 疑似过期" "疑似过期"
 assert_err "逐条回显退出码" "exit 127"
 
@@ -62,7 +62,17 @@ lint: exit 3   # 无引号也认
 coverage: \"<覆盖率命令>\"")"
 run "$P2"
 assert_out "单引号 / 无引号都能解析；没填的模板占位按跑不了处理；缺的项也是 null" \
-  '{"tests_pass":true,"coverage_pass":null,"lint_clean":false,"e2e_pass":null}'
+  '{"tests_pass":true,"coverage_pass":null,"lint_clean":false,"e2e_pass":null,"perf_pass":null}'
+
+echo "Test: perf（性能预算，可选项）"
+P5="$(new_proj 'unit: "exit 0"
+perf: "exit 1"')"
+run --only perf "$P5"
+assert_out "超出预算（退出非 0）→ perf_pass=false" '{"perf_pass":false}'
+P6="$(new_proj 'unit: "exit 0"')"
+run --only unit,perf "$P6"
+assert_out "老的 yml 没有 perf 这一项 → perf_pass=null，不是 false" '{"tests_pass":true,"perf_pass":null}'
+case "$ERR" in *疑似过期*) bad "留空或缺项只是没配，不报「疑似过期」" "stderr：${ERR}" ;; *) ok "留空或缺项只是没配，不报「疑似过期」" ;; esac
 
 echo "Test: 命令在项目根执行"
 P3="$(new_proj 'unit: "test -f marker"')"

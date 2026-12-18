@@ -35,3 +35,14 @@ e2e:
 lint:
   # zero-warnings：lint 命令退出码必须为 0
   policy: zero-warnings
+
+perf:
+  # 性能预算（可选）。和覆盖率一样，真正的强制点在 test-commands.yml 的 perf 命令里——
+  # 超出预算时它退出非 0，退出码就是判定；这里的清单用于报告展示与 PRD 对账。
+  # 声明了预算、perf 命令却留空 = 未测量，报告判红，不当作通过。
+  # 不需要性能预算的项目整段删掉即可。
+  budgets:
+    - id: order-list
+      desc: 订单列表接口
+      target: "P95 <= 300ms @ 50 并发，订单表 1000 万行"   # 与 PRD 性能需求里的数字一致
+      prd: docs/01_requirements/prd/F20260101-000000-order-prd.md

@@ -170,7 +170,7 @@ bash install.sh --global   # installs from your local clone
 
 ```bash
 claude plugin list | grep pdlc
-# expected: pdlc@pdlc-skills  Version: 1.7.20 (or newer)  Status: ✔ enabled
+# expected: pdlc@pdlc-skills  Version: 1.7.21 (or newer)  Status: ✔ enabled
 ```
 
 In Claude Code (after restarting the session), type `/` and start typing `pdlc-` — you should see all 38 sub-commands (`/pdlc-feature`, `/pdlc-prd`, `/pdlc-tdd`, ...) in autocomplete.
@@ -256,7 +256,7 @@ Two things keep "all core flows are covered" from becoming an opinion:
 
 Anything that can't be measured is reported as **unmeasured, never as passing**. Design: [ADR 0005](./docs/decisions/0005-testing-and-quality-capability.md).
 
-**Performance evidence, not a checkbox.** N+1 queries and missing indexes slip through because "no N+1" used to be something the model ticked after reading the code. Now each stage leaves something you can check: the PRD states performance as numbers; the design lists every query with its filter/sort columns, expected row count, index and query count; `/pdlc-tdd` writes a **query-count test** for each list or batch path (run it with N rows and 2N rows — the number of SQL statements must not change), so an N+1 turns `unit` red and the state machine won't advance. No database or ORM is assumed — Hibernate statistics, datasource-proxy, Django `assertNumQueries`, SQLAlchemy events, sqlx tracing or a statement log all work. Design: [ADR 0010](./docs/decisions/0010-performance-evidence-contract.md).
+**Performance evidence, not a checkbox.** N+1 queries and missing indexes slip through because "no N+1" used to be something the model ticked after reading the code. Now each stage leaves something you can check: the PRD states performance as numbers; the design lists every query with its filter/sort columns, expected row count, index and query count; `/pdlc-tdd` writes a **query-count test** for each list or batch path (run it with N rows and 2N rows — the number of SQL statements must not change), so an N+1 turns `unit` red and the state machine won't advance. An optional `perf` command (a load or benchmark test that exits non-zero over budget) runs at review and in `/pdlc-quality`, and `/pdlc-adopt scan --slow-log <file>` ranks a MySQL slow log or PostgreSQL duration log by total time — read-only, no database connection. No database or ORM is assumed — Hibernate statistics, datasource-proxy, Django `assertNumQueries`, SQLAlchemy events, sqlx tracing or a statement log all work. Design: [ADR 0010](./docs/decisions/0010-performance-evidence-contract.md).
 
 ### Alongside Claude Code's built-in `/code-review` and `/ship`
 
@@ -336,7 +336,7 @@ When a stage runs, it reads and writes these paths in your project:
 docs/ARCHITECTURE.md                                        # surface · whole-system overview (pdlc-arch, in-place)
 docs/GLOSSARY.md                                            # surface · project vocabulary
 docs/00_standards/                                          # surface · team conventions (pdlc-standard; read by prd / implement / tdd / code-gen / onboard)
-docs/00_standards/test-commands.yml                        # surface · single source of check commands (unit/coverage/lint/e2e) for tdd / implement / review + loop drivers
+docs/00_standards/test-commands.yml                        # surface · single source of check commands (unit/coverage/lint/e2e, optional perf budget) for tdd / implement / review + loop drivers
 docs/00_standards/pdlc-hooks.yml                           # optional · Claude Code guard switches (written by /pdlc-settings hooks; absent = guards off)
 ```
 
