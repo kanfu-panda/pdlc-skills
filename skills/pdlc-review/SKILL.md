@@ -127,7 +127,12 @@ recommended_effort: medium
 ### 性能检查
 - [ ] N+1：改动里返回列表、批量处理、循环取关联数据的每条路径，都有 SQL 条数断言测试且本次真跑通过——报告里写出测试位置（`文件:行`），
   不凭读代码判断「没有 N+1」。缺测试就按下方「SQL 条数断言」补上（自动修复）；测试计划里标「未覆盖」的，记为严重级需人工处理
-- [ ] 索引：改动新增或修改的查询都在设计「查询清单」里，且写了用到的索引或不需要的理由；清单外的新查询补进清单
+- [ ] 索引：改动新增或修改的查询都在设计「查询清单」里，且写了用到的索引或不需要的理由；清单外的新查询补进清单。
+  有能连的测试库时，把这些查询的 EXPLAIN 导成 JSON（MySQL `EXPLAIN FORMAT=JSON …`，PostgreSQL `EXPLAIN (ANALYZE, FORMAT JSON) …`——ANALYZE 会真执行，写语句包在 `BEGIN … ROLLBACK` 里，
+  每条一个文件），跑 `bash <本 skill 目录>/scripts/pdlc-explain.sh <文件>...`，退出码写进报告：0 通过，1 有大表全表扫描（按问题处理），
+  3 无法判定（**不是通过**，写明原因）。`scripts/pdlc-explain.sh` 只读这些文件、不连库；没有测试库就写「未跑 EXPLAIN：<原因>」
+- [ ] 迁移：改动里有数据库迁移文件时，逐个对照下方「迁移安全清单」，报告里写出每个文件命中了哪几行、怎么处理的；
+  配了 `migration_lint` 的，收尾检查会跑它（`migration_safe`），红了不能判评审通过
 - [ ] 列表接口是否有分页
 - [ ] 大数据量操作是否有批处理
 
@@ -201,7 +206,7 @@ recommended_effort: medium
 6. **修复后验证**：自动修复完成后，重新运行全部测试（命令取自 `docs/00_standards/test-commands.yml`），确认修复未引入新问题
    - 测试通过 → 评审完成
    - 测试失败 → 回滚修复，将问题标记为需人工处理
-   - **`checks` 不手写**：收尾的 `scripts/pdlc-advance.sh` 会跑 unit、coverage、lint、e2e、perf 并写入（`e2e`、`perf` 没配置时为 `null`，不影响 `ok`）；
+   - **`checks` 不手写**：收尾的 `scripts/pdlc-advance.sh` 会跑 unit、coverage、lint、e2e、perf、migration_lint 并写入（`e2e`、`perf`、`migration_lint` 没配置时为 `null`，不影响 `ok`）；
      退出码三态语义与「命令跑不了 = yml 过期信号」见下方 check 命令规则
 7. **收尾判定**（交互与 `--autonomous` 一致——「评审通过」只有一个定义）：
    - 「需人工处理/需人工确认」表中存在**阻塞级**项 → 不推进：`bash scripts/pdlc-advance.sh <功能ID> --stage review --next pdlc-ship --blocked "评审存在阻塞级待人工项" <项目根>`；
@@ -302,6 +307,36 @@ N+1 在开发数据上看不出来：10 行数据多跑 10 条查询，测试照
 - **预计行数**按上线一年后的量级估，不按开发库。PRD 的性能需求里有数据量就照它写
 - 只用 MySQL、PostgreSQL 都有的写法描述（列、条件、索引），具体 DDL 留给数据库设计与迁移
 <!-- @include-end templates/prompts/query-inventory.md -->
+
+<!-- @include templates/prompts/migration-safety.md（已内联于下方，无需另读） -->
+### 迁移安全清单（上线时会不会锁表、能不能回退）
+
+迁移在测试库上几秒跑完，不代表生产上也是几秒：同一条 `ALTER TABLE` 在几千万行的表上可能锁表几十分钟，
+期间读写全部排队。所以每个迁移文件都要逐条对照下表，**先估出涉及的表在生产上有多少行**（问用户，或看设计文档的
+查询清单；都没有就写「未知」，并按大表处理）。
+
+| 操作 | 风险 | MySQL（InnoDB） | PostgreSQL |
+|---|---|---|---|
+| 建索引 | 建索引期间阻塞写入 | 8.0 默认就是 INPLACE、允许并发写；**显式写上** `ALGORITHM=INPLACE, LOCK=NONE`，做不到时会直接报错，而不是悄悄锁表 | `CREATE INDEX CONCURRENTLY`（不能放在事务里，迁移工具要关掉该文件的事务） |
+| 加列 | 有的写法会重写整张表 | 8.0.12+ 加在末尾可 `ALGORITHM=INSTANT`，显式写上 | 11+ 默认值是常量或 `now()` 这类非 volatile 函数时不重写；`clock_timestamp()`、`gen_random_uuid()` 这类 volatile 函数会重写 |
+| 改列类型 / 长度 | 通常重写整张表 | 只有少数情况可 INPLACE（如 VARCHAR 在 255 字节内加长）；其余用 gh-ost / pt-online-schema-change | 多数改类型会重写；改成「加新列 → 回填 → 切换 → 删旧列」 |
+| 加 NOT NULL | 要扫全表核对 | 会重建表，按改列处理 | 先加 `CHECK (col IS NOT NULL) NOT VALID`，再 `VALIDATE CONSTRAINT`，最后 `SET NOT NULL`（12+ 会复用已验证的约束） |
+| 加外键 | 要扫全表核对 | 开着 `foreign_key_checks` 时只能 COPY，整表复制、期间阻塞写入；大表用在线工具 | `ADD CONSTRAINT … NOT VALID`，再单独 `VALIDATE CONSTRAINT` |
+| 删列 / 删表 | 旧代码还在读写，一上线就报错 | 两次发布：先发不再使用它的代码，下一次发布再删 | 同左 |
+| 改名（列 / 表） | 新旧代码在发布期间同时在跑，总有一方找不到 | 不直接改名：加新列 → 双写并回填 → 切换读 → 删旧列，分几次发布 | 同左 |
+| 回填 / 批量 UPDATE | 一条语句锁住大量行、撑大 undo / WAL | 按主键分批，每批几千行、单独提交 | 同左 |
+
+另外三条，与数据库无关：
+
+- **设锁等待超时**：迁移拿不到锁时应当很快失败重试，而不是排在队头把后面所有读写都堵住。
+  MySQL `SET SESSION lock_wait_timeout = 5;`，PostgreSQL `SET lock_timeout = '5s';`。
+- **每个迁移都要能回退**：要么有对应的回滚脚本，要么在文件头写明「不可逆」和原因（如删列丢数据），并给出出事时怎么办。
+- **数据迁移与结构迁移分开**：结构变更一个文件，回填数据另一个文件（或放进应用里的后台任务），出问题时能单独回退。
+
+项目在 `docs/00_standards/test-commands.yml` 配了 `migration_lint`（如 PostgreSQL 的 squawk，MySQL / PostgreSQL 都能用的
+`atlas migrate lint`）时，它的退出码就是这份清单的机械版：评审会跑它，结果写成 `migration_safe`。没配时只能靠上表人工逐条核对，
+核对结果写进产出（迁移文件头注释 / 评审记录），**写明每条命中了哪一行、怎么处理的**，不能只写「已检查」。
+<!-- @include-end templates/prompts/migration-safety.md -->
 
 ---
 
@@ -484,7 +519,7 @@ bash <本 skill 目录>/scripts/pdlc-advance.sh <功能ID> --stage <本阶段短
 
 - 脚本是本 skill 自带的 `scripts/pdlc-advance.sh`。阶段短名与下一跳就是本命令正文里「本命令的状态机取值」那两个值；带了 `--autonomous` 就照传
 - **检查由脚本自己跑**：它按阶段调用同目录的 `scripts/pdlc-checks.sh`（tdd 验红灯；impl / fix / refactor 跑 unit、coverage、lint；
-  review 再加 e2e、perf；e2e 只跑 e2e；文档类阶段不跑），据此判 `ok`、整段写入 history 与 `last_phase_result`，
+  review 再加 e2e、perf、migration_lint；e2e 只跑 e2e；文档类阶段不跑），据此判 `ok`、整段写入 history 与 `last_phase_result`，
   写完调用 `scripts/pdlc-state-lint.sh` 体检。**不要**自己先写 `checks`，也不要挑检查项
 - tdd 阶段的 `--produced` 必须列出写的测试文件：脚本记下它们的指纹，之后 impl / refactor / review 推进时比对
 - 主动交还人类（命中人工点、评审有阻塞项、测试本身有矛盾等）→ 加 `--blocked "<原因>"`：脚本照跑检查、如实记录，但不推进，原因写进 `blocked_reason`
@@ -587,7 +622,7 @@ bash <本 skill 目录>/scripts/pdlc-advance.sh <功能ID> --stage <本阶段短
 顶层 `last_phase_result` 是循环判停的**唯一真源**，外层只需 `jq '.last_phase_result.ok'` 即可决定 继续 / 停止 / 交还人类。规则：
 
 1. **`checks` 只放真跑命令的退出码结果**（`scripts/pdlc-checks.sh` 的 stdout 原样），键名只能是 `tests_pass` / `coverage_pass` /
-   `lint_clean` / `e2e_pass` / `perf_pass`（tdd 段 `red_verified`），值只能是布尔或 `null`（无法判定）。不照抄 `test-commands.yml` 的 `unit` / `lint`，
+   `lint_clean` / `e2e_pass` / `perf_pass` / `migration_safe`（tdd 段 `red_verified`），值只能是布尔或 `null`（无法判定）。不照抄 `test-commands.yml` 的 `unit` / `lint`，
    不写 `"4 passed, 1 failed"` 这类摘要。没有检查可跑的阶段（文档类阶段、项目无 `test-commands.yml`）→ `checks: {}`，
    绝不因为「本阶段成功」就填 `true`——schema 示例里 `checks` 是空的，正是这个意思。
 2. **`self_audit` 单列**：只放自检未通过数，**仅供参考，不作循环判停依据**。

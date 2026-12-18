@@ -28,7 +28,8 @@ pdlc-skills/
 │   ├── pdlc-checks.sh              ← runs test-commands.yml and prints the checks JSON (three-state); called by pdlc-advance.sh and by quality
 │   ├── pdlc-advance.sh             ← the only state-transition writer: runs the stage's checks itself, refuses to advance on red or when tdd's tests were changed, writes history + last_phase_result atomically (all 11 state-writing skills)
 │   ├── pdlc-guard.sh               ← opt-in Claude Code hooks (hooks/hooks.json): deny direct Write/Edit of state files; lint changed state files on Stop. No-op unless docs/00_standards/pdlc-hooks.yml turns them on
-│   ├── pdlc-slowlog.sh             ← read-only slow-query summary (MySQL slow log / PostgreSQL duration log → Top N by total time, SQL fingerprinted); /pdlc-adopt --slow-log
+│   ├── pdlc-slowlog.sh             ← read-only slow-query summary (MySQL slow log / PostgreSQL duration log → Top N by total time, SQL fingerprinted); /pdlc-adopt --slow-log, /pdlc-perf
+│   ├── pdlc-explain.sh             ← read-only EXPLAIN JSON check (MySQL v1/v2, MariaDB, PostgreSQL → full table scans above a row threshold; exit 3 = cannot judge); /pdlc-review, /pdlc-perf
 │   └── pdlc-loop.sh                ← multi-feature convergence driver (claude | codex | custom --cmd template, unverified; --parallel via worktrees, --status, --report = per-stage steps / blocks across runs for /pdlc-retro, --next = the one next-step mapping that /pdlc-loop-next and /pdlc-loop-run call)
 ├── hooks/
 │   └── hooks.json                  ← plugin hooks (PreToolUse Write|Edit, Stop) → bin/pdlc-guard.sh; registered whenever the plugin is enabled, so the opt-in lives in the script
@@ -58,7 +59,7 @@ pdlc-skills/
 │   ├── skills-selfcontained-check.sh ← skills self-contained + in sync with their sources
 │   ├── loop-driver-check.sh        ← bin/pdlc-loop.sh with stubbed claude / codex (no model spend)
 │   ├── advance-check.sh            ← bin/pdlc-advance.sh transitions / fingerprints / legacy compat + bin/pdlc-guard.sh hooks
-│   └── sql-tools-check.sh          ← bin/pdlc-slowlog.sh parsing / fingerprints / read-only (run under /bin/bash 3.2)
+│   └── sql-tools-check.sh          ← bin/pdlc-slowlog.sh + bin/pdlc-explain.sh parsing / thresholds / read-only (run under /bin/bash 3.2)
 └── VERSION                         ← canonical version (mirrored in plugin.json)
 ```
 
@@ -108,7 +109,7 @@ bash tests/checks-check.sh                   # bin/pdlc-checks.sh three-state ch
 bash tests/skills-selfcontained-check.sh     # skills self-contained + in sync with their sources
 bash tests/loop-driver-check.sh              # bin/pdlc-loop.sh: scheduling, worktrees, guardrails, --status (stubbed)
 bash tests/advance-check.sh                  # bin/pdlc-advance.sh state transitions + bin/pdlc-guard.sh opt-in hooks
-bash tests/sql-tools-check.sh                # bin/pdlc-slowlog.sh slow-log Top N (MySQL / PostgreSQL)
+bash tests/sql-tools-check.sh                # bin/pdlc-slowlog.sh slow-log Top N + bin/pdlc-explain.sh full-scan check (MySQL / PostgreSQL)
 
 # or the lot, stopping at the first red script
 for f in tests/*.sh; do echo "== $f"; bash "$f" || break; done
@@ -117,7 +118,7 @@ shellcheck install.sh tests/*.sh bin/*.sh adapters/*.sh evals/run.sh \
   evals/fixtures/*/scenario.sh .githooks/pre-commit
 ```
 
-**All fourteen count** — 997 assertions at the time of writing; run them for the current number rather
+**All fourteen count** — 1040 assertions at the time of writing; run them for the current number rather
 than trusting this one. The list above once named only two, which quietly documented a 221/304 gate;
 if you add a script under `tests/`, add it here too.
 
@@ -187,7 +188,7 @@ When the user invokes a `/pdlc-*` slash command in their project, the skill read
 
 - `docs/00_standards/coding/` — coding standards (read by `pdlc-prd` / `pdlc-implement` / `pdlc-tdd` / `pdlc-code-gen` / `pdlc-onboard`; optional)
 - `docs/00_standards/pdlc-hooks.yml` — opt-in switches for the Claude Code hooks (`state_write_guard`, `lint_on_stop`), written by `/pdlc-settings hooks on|off`; absent = hooks do nothing; template at `references/templates/pdlc-hooks-template.yml`; optional
-- `docs/00_standards/test-commands.yml` — single source of the project's objective `check` commands (`unit` / `coverage` / `lint` / `e2e` / optional `perf`, whose non-zero exit means over budget and which only review and quality run), read by `pdlc-tdd` / `pdlc-implement` / `pdlc-review` and the loop drivers so `last_phase_result.checks` come from real exit codes, not model self-audit; template at `references/templates/test-commands-template.yml`; optional
+- `docs/00_standards/test-commands.yml` — single source of the project's objective `check` commands (`unit` / `coverage` / `lint` / `e2e` / optional `perf`, whose non-zero exit means over budget, and optional `migration_lint` → `migration_safe`; those two only run at review and in quality), read by `pdlc-tdd` / `pdlc-implement` / `pdlc-review` and the loop drivers so `last_phase_result.checks` come from real exit codes, not model self-audit; template at `references/templates/test-commands-template.yml`; optional
 - `docs/01_requirements/prd/`
 - `docs/02_design/{api,database,architecture,ui-ux}/`
 - `docs/03_development/` — developer manuals (`pdlc-onboard` writes here)

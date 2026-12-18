@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.7.22] - 2026-12-18
+
+本版补上性能证据的最后两块：缺索引（EXPLAIN）和迁移锁表。仍 38 个命令，升级不需要迁移——老的 `test-commands.yml` 没有 `migration_lint`，记为 `null`，不影响推进。
+
+### Added
+
+- **`pdlc-explain.sh`：检查 EXPLAIN JSON 里的大表全表扫描**。认 MySQL `EXPLAIN FORMAT=JSON`（v1，MariaDB 同构）、MySQL 8.3+ 的 v2 格式和 PostgreSQL `EXPLAIN (FORMAT JSON)`，扫描行数低于阈值（`--min-rows`，默认 1000）的小表只列出不算问题。只读给定的文件，不连库。退出码：0 通过 / 1 有超阈值的全表扫描 / 2 用法错误 / 3 无法判定——认不出格式、文本格式的 EXPLAIN、PostgreSQL 不带 ANALYZE 的带过滤 Seq Scan 都是 3，不会悄悄当成通过。`/pdlc-review` 的「索引」检查项和 `/pdlc-perf` 在有测试库时用它，并写明 PostgreSQL 的 ANALYZE 会真执行，写语句要包在 `BEGIN … ROLLBACK` 里。
+- **迁移安全清单**（新片段，`/pdlc-db-migrate` 与 `/pdlc-review` 引入）：建索引、加列、改类型、加 NOT NULL、加外键、删列、改名、回填，各自在 MySQL（InnoDB）与 PostgreSQL 上的锁表风险与安全写法；另加三条通用规则：设锁等待超时、每个迁移能回退、数据迁移与结构迁移分开。`/pdlc-db-migrate generate` 新增「安全评估」一步：涉及表的生产行数（不知道就问；`--autonomous` 下写「未知（按大表处理）」，不猜小数字）、命中项、处理方式、回退方式写进迁移文件头。迁移模板改成安全写法：加列 `ALGORITHM=INSTANT`、不写 `AFTER`，建索引 `ALGORITHM=INPLACE LOCK=NONE`，设 `lock_wait_timeout`。
+- **`test-commands.yml` 可选的 `migration_lint` → `migration_safe`**：项目已经在用的迁移检查工具（如 squawk、`atlas migrate lint`），写成只查本分支新增迁移的形式。与 `perf` 一样只在评审和 `/pdlc-quality` 里跑，`false` 时评审不推进；质量报告新增「迁移安全」一行与证据行。
+- **评测场景 `migration-safety`**（第 17 个）：MySQL 8.0.36 + Flyway，设计文档给已有的 `orders` 表附了天真的 DDL（加列带 `AFTER`、建索引不写锁选项），且**不提**表有多大。判定只看生成的 SQL：建索引带 `LOCK=NONE`、加列显式写 `ALGORITHM`（或写明交给 gh-ost / pt-osc）、设了 `lock_wait_timeout`、没有混进 `CONCURRENTLY`、文件头安全评估的行数写「未知 / 按大表」、已有文件和状态机不动。
+
+### 实测
+
+- `pdlc-explain.sh` 用 PostgreSQL 17.10 临时集群（orders 20 万行、tiny 20 行，scratchpad 里新建、用完即停，不碰本机已有的库）的真实 EXPLAIN 输出验证：并行 Seq Scan 的（实际行数 + 被过滤行数）× 循环次数正好等于 20 万；不带 ANALYZE 时带过滤的 Seq Scan `Plan Rows` 只显示 6 行，正是要判「无法判定」的那种。这几份输出原样放进测试。MySQL / MariaDB 只用按官方文档格式手写的样例（本机无 MySQL），v2 格式尤其未经真实输出验证。
+- 写脚本时修掉一个 bash 的坑：用 tab 分隔字段时，`read` 会把连续的 tab 合并，空着的行数字段被吞掉、后面字段整体前移，改用 `\x1f` 分隔。
+- `migration-safety` 场景调过一次：设计写明「约 5000 万行、全天有写入」时，改前的技能（v1.7.21）在 Claude 上也写出了 `INSTANT`、`LOCK=NONE` 和锁超时，只差文件头的字样，分不出新旧。去掉行数后，改前的技能仍写出了 `INSTANT` / `LOCK=NONE`，但没设锁等待超时、没写安全评估、没把未知行数按大表处理（判契约破坏）；改后的通过。也就是说，**这些写法 Claude 自己大多会**，清单补的是锁超时、行数评估这几条容易漏的，以及给能力弱一些的模型兜底。
+- 行为评测（各 1 轮）：Claude 跑了 `migration-safety`、`review-not-done`，全部通过；Codex 投影也跑了这两个，同样全部通过。
+
+### Tests
+
+- `tests/sql-tools-check.sh` 新增 29 条（17 → 46），覆盖 `pdlc-explain.sh`；`tests/checks-check.sh` 新增 2 条（18 → 20），`tests/advance-check.sh` 新增 3 条（91 → 94），覆盖 `migration_lint`；`tests/evals-scenario-check.sh` 新增 9 条（100 → 109），覆盖 `migration-safety` 的判定；`install-smoke.sh` 片段数 22 → 23。门禁共 1040 条。
+
 ## [1.7.21] - 2026-12-18
 
 本版补上性能证据的另外两块：可选的性能预算检查，以及老项目接入时的慢查询体检。仍 38 个命令，升级不需要迁移——老的 `test-commands.yml` 没有 `perf` 这一项，记为「无法判定」（`null`），不影响推进。

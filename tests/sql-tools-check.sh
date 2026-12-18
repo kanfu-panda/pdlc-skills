@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2016  # 断言里的反引号是 Markdown 表格内容，不是命令替换
-# SQL 体检脚本的回归测试：bin/pdlc-slowlog.sh（慢查询日志 Top N）
+# SQL 体检脚本的回归测试：bin/pdlc-slowlog.sh（慢查询日志 Top N）、bin/pdlc-explain.sh（EXPLAIN JSON 全表扫描检查）
 #
 # 这些脚本跑在用户机器上、读用户的日志，必须做到：只读、跨 MySQL / PostgreSQL、在 macOS 自带的
 # bash 3.2 + BSD awk 下也对。所以每条断言都用 /bin/bash（存在时）去跑。
@@ -97,6 +97,148 @@ slow --format mysql "$TMP/pg.log" >/dev/null; eq "指定的格式对不上内容
 slow --top 0 "$TMP/pg.log" >/dev/null; eq "--top 0 → 参数错误 2" 2 "$?"
 slow "$TMP/nope.log" >/dev/null; eq "文件不存在 → 2" 2 "$?"
 slow >/dev/null; eq "没给文件 → 2" 2 "$?"
+
+# ───────────────────────── pdlc-explain.sh ─────────────────────────
+EX=bin/pdlc-explain.sh
+explain() { "$BASH_BIN" "$EX" "$@" 2>"$TMP/err"; }
+
+echo "Test: pdlc-explain.sh · PostgreSQL 17 实际输出"
+# 以下 JSON 是 v1.7.22 时用 PostgreSQL 17.10 临时集群（orders 20 万行、tiny 20 行）真跑的
+# EXPLAIN (FORMAT JSON) 输出，只用 jq -c 压成一行，内容未改
+cat > "$TMP/pga-seqscan.json" <<'EOF'
+[{"Plan":{"Node Type":"Limit","Parallel Aware":false,"Async Capable":false,"Startup Cost":3941.68,"Total Cost":3942.37,"Plan Rows":6,"Plan Width":28,"Actual Startup Time":4.027,"Actual Total Time":4.669,"Actual Rows":10,"Actual Loops":1,"Plans":[{"Node Type":"Gather Merge","Parent Relationship":"Outer","Parallel Aware":false,"Async Capable":false,"Startup Cost":3941.68,"Total Cost":3942.37,"Plan Rows":6,"Plan Width":28,"Actual Startup Time":4.026,"Actual Total Time":4.668,"Actual Rows":10,"Actual Loops":1,"Workers Planned":1,"Workers Launched":1,"Plans":[{"Node Type":"Sort","Parent Relationship":"Outer","Parallel Aware":false,"Async Capable":false,"Startup Cost":2941.67,"Total Cost":2941.68,"Plan Rows":6,"Plan Width":28,"Actual Startup Time":2.872,"Actual Total Time":2.873,"Actual Rows":5,"Actual Loops":2,"Sort Key":["created_at DESC"],"Sort Method":"quicksort","Sort Space Used":25,"Sort Space Type":"Memory","Workers":[{"Worker Number":0,"Sort Method":"quicksort","Sort Space Used":25,"Sort Space Type":"Memory"}],"Plans":[{"Node Type":"Seq Scan","Parent Relationship":"Outer","Parallel Aware":true,"Async Capable":false,"Relation Name":"orders","Alias":"orders","Startup Cost":0.00,"Total Cost":2941.59,"Plan Rows":6,"Plan Width":28,"Actual Startup Time":0.054,"Actual Total Time":2.857,"Actual Rows":5,"Actual Loops":2,"Filter":"(user_id = 42)","Rows Removed by Filter":99995,"Workers":[]}]}]}]},"Planning Time":0.264,"Triggers":[],"Execution Time":4.686}]
+EOF
+cat > "$TMP/pga-tiny.json" <<'EOF'
+[{"Plan":{"Node Type":"Seq Scan","Parallel Aware":false,"Async Capable":false,"Relation Name":"tiny","Alias":"tiny","Startup Cost":0.00,"Total Cost":1.25,"Plan Rows":20,"Plan Width":6,"Actual Startup Time":0.298,"Actual Total Time":0.300,"Actual Rows":20,"Actual Loops":1,"Filter":"(v = 'v'::text)","Rows Removed by Filter":0},"Planning Time":0.306,"Triggers":[],"Execution Time":0.313}]
+EOF
+cat > "$TMP/pg-seqscan.json" <<'EOF'
+[{"Plan":{"Node Type":"Limit","Parallel Aware":false,"Async Capable":false,"Startup Cost":3941.68,"Total Cost":3942.37,"Plan Rows":6,"Plan Width":28,"Plans":[{"Node Type":"Gather Merge","Parent Relationship":"Outer","Parallel Aware":false,"Async Capable":false,"Startup Cost":3941.68,"Total Cost":3942.37,"Plan Rows":6,"Plan Width":28,"Workers Planned":1,"Plans":[{"Node Type":"Sort","Parent Relationship":"Outer","Parallel Aware":false,"Async Capable":false,"Startup Cost":2941.67,"Total Cost":2941.68,"Plan Rows":6,"Plan Width":28,"Sort Key":["created_at DESC"],"Plans":[{"Node Type":"Seq Scan","Parent Relationship":"Outer","Parallel Aware":true,"Async Capable":false,"Relation Name":"orders","Alias":"orders","Startup Cost":0.00,"Total Cost":2941.59,"Plan Rows":6,"Plan Width":28,"Filter":"(user_id = 42)"}]}]}]}}]
+EOF
+cat > "$TMP/pg-nofilter.json" <<'EOF'
+[{"Plan":{"Node Type":"Seq Scan","Parallel Aware":false,"Async Capable":false,"Relation Name":"orders","Alias":"orders","Startup Cost":0.00,"Total Cost":3471.00,"Plan Rows":200000,"Plan Width":28}}]
+EOF
+cat > "$TMP/pga-index.json" <<'EOF'
+[{"Plan":{"Node Type":"Limit","Parallel Aware":false,"Async Capable":false,"Startup Cost":42.32,"Total Cost":42.34,"Plan Rows":10,"Plan Width":28,"Actual Startup Time":0.035,"Actual Total Time":0.037,"Actual Rows":10,"Actual Loops":1,"Plans":[{"Node Type":"Sort","Parent Relationship":"Outer","Parallel Aware":false,"Async Capable":false,"Startup Cost":42.32,"Total Cost":42.34,"Plan Rows":10,"Plan Width":28,"Actual Startup Time":0.035,"Actual Total Time":0.035,"Actual Rows":10,"Actual Loops":1,"Sort Key":["created_at DESC"],"Sort Method":"quicksort","Sort Space Used":25,"Sort Space Type":"Memory","Plans":[{"Node Type":"Bitmap Heap Scan","Parent Relationship":"Outer","Parallel Aware":false,"Async Capable":false,"Relation Name":"orders","Alias":"orders","Startup Cost":4.50,"Total Cost":42.15,"Plan Rows":10,"Plan Width":28,"Actual Startup Time":0.012,"Actual Total Time":0.026,"Actual Rows":10,"Actual Loops":1,"Recheck Cond":"(user_id = 42)","Rows Removed by Index Recheck":0,"Exact Heap Blocks":10,"Lossy Heap Blocks":0,"Plans":[{"Node Type":"Bitmap Index Scan","Parent Relationship":"Outer","Parallel Aware":false,"Async Capable":false,"Index Name":"idx_orders_user_created","Startup Cost":0.00,"Total Cost":4.50,"Plan Rows":10,"Plan Width":0,"Actual Startup Time":0.009,"Actual Total Time":0.010,"Actual Rows":10,"Actual Loops":1,"Index Cond":"(user_id = 42)"}]}]}]},"Planning Time":0.178,"Triggers":[],"Execution Time":0.050}]
+EOF
+out="$(explain "$TMP/pga-seqscan.json")"; rc=$?
+eq "ANALYZE 下的大表全表扫描 → 退出 1" 1 "$rc"
+has "并行扫描的行数 =（实际行数 + 过滤掉的行数）× 循环次数 = 整张表" '| pga-seqscan.json | orders | 全表扫描 | 200000 | 实测 | `(user_id = 42)` |' "$out"
+out="$(explain "$TMP/pga-index.json")"; rc=$?
+eq "走了索引 → 退出 0" 0 "$rc"
+has "没有全表扫描时写明通过" "✅" "$out"
+out="$(explain "$TMP/pga-tiny.json")"; rc=$?
+eq "20 行的小表全表扫描不算问题 → 退出 0" 0 "$rc"
+has "小表列出来但标明忽略" "tiny（20 行，低于阈值 1000）" "$out"
+explain --min-rows 10 "$TMP/pga-tiny.json" >/dev/null; eq "--min-rows 调低后小表也算 → 退出 1" 1 "$?"
+out="$(explain "$TMP/pg-nofilter.json")"; rc=$?
+eq "不带 ANALYZE、没有过滤条件：Plan Rows 就是表行数 → 退出 1" 1 "$rc"
+has "估算行数标成「估算」" '| pg-nofilter.json | orders | 全表扫描 | 200000 | 估算 |' "$out"
+out="$(explain "$TMP/pg-seqscan.json")"; rc=$?
+eq "不带 ANALYZE、有过滤条件：Plan Rows 是过滤后的 6 行，看不出表多大 → 无法判定 3" 3 "$rc"
+has "无法判定时告诉怎么补" "EXPLAIN (ANALYZE, FORMAT JSON)" "$out"
+hasnt "不能把过滤后的 6 行当成表行数报「小表」" "低于阈值" "$out"
+explain "$TMP/pg-seqscan.json" "$TMP/pga-seqscan.json" >/dev/null; eq "既有问题又有无法判定 → 以问题为准退出 1" 1 "$?"
+
+echo "Test: pdlc-explain.sh · MySQL / MariaDB（按官方文档的格式手写，本机无 MySQL）"
+cat > "$TMP/my-v1.json" <<'EOF'
+{
+  "query_block": {
+    "select_id": 1,
+    "cost_info": { "query_cost": "20180.25" },
+    "ordering_operation": {
+      "using_filesort": true,
+      "table": {
+        "table_name": "orders",
+        "access_type": "ALL",
+        "rows_examined_per_scan": 199528,
+        "rows_produced_per_join": 19952,
+        "filtered": "10.00",
+        "used_columns": ["id", "user_id", "status", "created_at"],
+        "attached_condition": "(`shop`.`orders`.`user_id` = 42)"
+      }
+    }
+  }
+}
+EOF
+cat > "$TMP/my-v1-join.json" <<'EOF'
+{
+  "query_block": {
+    "select_id": 1,
+    "nested_loop": [
+      { "table": { "table_name": "users", "access_type": "ALL", "rows_examined_per_scan": 20, "filtered": "100.00" } },
+      { "table": { "table_name": "orders", "access_type": "ref", "possible_keys": ["idx_orders_user_created"],
+                   "key": "idx_orders_user_created", "ref": ["shop.users.id"], "rows_examined_per_scan": 10 } }
+    ]
+  }
+}
+EOF
+cat > "$TMP/my-v2.json" <<'EOF'
+{
+  "query": "/* select#1 */ select `shop`.`orders`.`id` AS `id` from `shop`.`orders` where (`shop`.`orders`.`user_id` = 42)",
+  "inputs": [
+    {
+      "operation": "Table scan on orders",
+      "table_name": "orders",
+      "access_type": "table",
+      "schema_name": "shop",
+      "used_columns": ["id", "user_id"],
+      "estimated_rows": 199528.0,
+      "estimated_total_cost": 20180.25
+    }
+  ],
+  "condition": "(orders.user_id = 42)",
+  "operation": "Filter: (orders.user_id = 42)",
+  "access_type": "filter",
+  "estimated_rows": 19952.8,
+  "estimated_total_cost": 20180.25,
+  "json_schema_version": "2.0"
+}
+EOF
+cat > "$TMP/my-v2-index.json" <<'EOF'
+{
+  "query": "/* select#1 */ select `shop`.`orders`.`id` AS `id` from `shop`.`orders` where (`shop`.`orders`.`user_id` = 42)",
+  "operation": "Covering index lookup on orders using idx_orders_user_created (user_id = 42)",
+  "table_name": "orders",
+  "access_type": "index",
+  "index_name": "idx_orders_user_created",
+  "estimated_rows": 10.0,
+  "json_schema_version": "2.0"
+}
+EOF
+cat > "$TMP/maria.json" <<'EOF'
+{
+  "query_block": {
+    "select_id": 1,
+    "table": { "table_name": "orders", "access_type": "ALL", "rows": 199528, "filtered": 100,
+               "attached_condition": "orders.user_id = 42" }
+  }
+}
+EOF
+out="$(explain "$TMP/my-v1.json")"; rc=$?
+eq "MySQL v1：access_type ALL、20 万行 → 退出 1" 1 "$rc"
+has "v1 用 rows_examined_per_scan、带上条件" '| my-v1.json | orders | 全表扫描 | 199528 | 估算 | `(`shop`.`orders`.`user_id` = 42)` |' "$out"
+out="$(explain "$TMP/my-v1-join.json")"; rc=$?
+eq "MySQL v1 嵌套循环：驱动表 20 行全扫、被驱动表走索引 → 退出 0" 0 "$rc"
+has "嵌套循环里的小表标明忽略" "users（20 行，低于阈值 1000）" "$out"
+out="$(explain "$TMP/my-v2.json")"; rc=$?
+eq "MySQL v2：operation 为 Table scan → 退出 1" 1 "$rc"
+has "v2 用 Table scan 节点的 estimated_rows（不是 Filter 节点过滤后的行数）" '| my-v2.json | orders | 全表扫描 | 199528 | 估算 |' "$out"
+explain "$TMP/my-v2-index.json" >/dev/null; eq "MySQL v2 索引查找 → 退出 0" 0 "$?"
+out="$(explain "$TMP/maria.json")"; rc=$?
+eq "MariaDB：rows 字段 → 退出 1" 1 "$rc"
+has "MariaDB 的行数取 rows" '| maria.json | orders | 全表扫描 | 199528 | 估算 |' "$out"
+
+echo "Test: pdlc-explain.sh · 认不出与用错"
+printf '{"hello": 1}\n' > "$TMP/junk.json"
+explain "$TMP/junk.json" >/dev/null; eq "认不出的 JSON → 无法判定 3（不是假装没问题）" 3 "$?"
+printf 'Seq Scan on orders  (cost=0.00..3000.00 rows=200000 width=28)\n' > "$TMP/text.txt"
+explain "$TMP/text.txt" >/dev/null; eq "文本格式的 EXPLAIN → 3，并提示改用 JSON" 3 "$?"
+has "提示 FORMAT=JSON" "FORMAT=JSON" "$(cat "$TMP/err")"
+explain "$TMP/nope.json" >/dev/null; eq "文件不存在 → 2" 2 "$?"
+explain --min-rows abc "$TMP/my-v1.json" >/dev/null; eq "--min-rows 不是数字 → 2" 2 "$?"
+explain >/dev/null; eq "没给文件 → 2" 2 "$?"
+before="$(cat "$TMP/my-v1.json")"; explain "$TMP/my-v1.json" >/dev/null
+eq "只读：输入文件不被改动" "$before" "$(cat "$TMP/my-v1.json")"
 
 echo ""
 echo "Final: $pass passed, $fail failed"

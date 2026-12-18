@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # pdlc-checks.sh —— 按 test-commands.yml 真跑 check 命令，把退出码按三态映射成状态机的 checks JSON
 #
-# 用法：bash pdlc-checks.sh [--only unit,coverage,lint,e2e,perf] [--red] [项目根目录]   （项目根缺省为当前目录）
+# 用法：bash pdlc-checks.sh [--only unit,coverage,lint,e2e,perf,migration_lint] [--red] [项目根目录]   （项目根缺省为当前目录）
 #
-#   默认        跑全部五项，stdout 输出 {"tests_pass":…,"coverage_pass":…,"lint_clean":…,"e2e_pass":…,"perf_pass":…}
+#   默认        跑全部六项，stdout 输出 {"tests_pass":…,"coverage_pass":…,"lint_clean":…,"e2e_pass":…,"perf_pass":…,"migration_safe":…}
 #   --only      只跑列出的项（本阶段需要哪几项就列哪几项），输出只含对应的键，顺序固定
 #   --red       tdd 红灯验证：只跑 unit，输出 {"red_verified":…}——方向与 tests_pass 相反，失败才是要的结果
 #
@@ -22,7 +22,7 @@
 # 不依赖 jq。兼容 macOS 自带的 bash 3.2（不用 mapfile / 关联数组）。
 set -u
 
-ALL_ITEMS="unit coverage lint e2e perf"
+ALL_ITEMS="unit coverage lint e2e perf migration_lint"
 ONLY=""
 RED=0
 ROOT="."
@@ -80,6 +80,7 @@ key_of() {
         lint) echo lint_clean ;;
         e2e) echo e2e_pass ;;
         perf) echo perf_pass ;;
+        migration_lint) echo migration_safe ;;
     esac
 }
 
@@ -92,7 +93,7 @@ for item in $ITEMS; do
     log="$LOG_DIR/$item.log"
     case "$cmd" in
         "")
-            # 留空 = 项目没配这一项（e2e、perf 都是可选的），不是配置过期，不报「疑似过期」
+            # 留空 = 项目没配这一项（e2e、perf、migration_lint 都是可选的），不是配置过期，不报「疑似过期」
             val=null
             echo "· ${item}: 未配置（留空）→ ${key}=null（无法判定）" >&2
             ;;

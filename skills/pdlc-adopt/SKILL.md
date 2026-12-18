@@ -155,7 +155,9 @@ PostgreSQL 的 duration 日志（`log_min_duration_statement`），把语句归�
 - **可能原因**：对照第三步提取的索引——条件列或排序列没有索引、平均扫描行数远大于返回行数、同一语句次数特别多（多为 N+1）
   只写看得到依据的原因，看不出就写「需 EXPLAIN 确认」
 
-总耗时排前三、且看得出原因的，同时记进健康检查的 🟠 严重级。
+总耗时排前三、且看得出原因的，同时记进健康检查的 🟠 严重级。写「需 EXPLAIN 确认」的，在报告里给出下一步：
+在库上执行 `EXPLAIN FORMAT=JSON <语句>`（MySQL）或 `EXPLAIN (ANALYZE, FORMAT JSON) <语句>`（PostgreSQL，注意 ANALYZE 会真执行，
+写语句先放进事务再回滚），每条存成一个文件，交给 `/pdlc-perf` 分析。
 
 没给日志时，在报告里提示怎么取：MySQL 开 `slow_query_log` 并设 `long_query_time`；PostgreSQL 设 `log_min_duration_statement`，
 或在库上执行
