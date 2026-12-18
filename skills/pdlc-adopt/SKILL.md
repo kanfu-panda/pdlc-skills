@@ -156,8 +156,10 @@ PostgreSQL 的 duration 日志（`log_min_duration_statement`），把语句归�
   只写看得到依据的原因，看不出就写「需 EXPLAIN 确认」
 
 总耗时排前三、且看得出原因的，同时记进健康检查的 🟠 严重级。写「需 EXPLAIN 确认」的，在报告里给出下一步：
-在库上执行 `EXPLAIN FORMAT=JSON <语句>`（MySQL）或 `EXPLAIN (ANALYZE, FORMAT JSON) <语句>`（PostgreSQL，注意 ANALYZE 会真执行，
-写语句先放进事务再回滚），每条存成一个文件，交给 `/pdlc-perf` 分析。
+指纹里的 `?` 没法直接 EXPLAIN，先用 `bash <本 skill 目录>/scripts/pdlc-slowlog.sh --sample <排名> <日志文件>...` 取出这一名里
+耗时最长那次的原句（PostgreSQL 扩展协议的 `$1` 已换成日志里的参数值），再在库上执行 `EXPLAIN FORMAT=JSON <原句>`（MySQL）或
+`EXPLAIN (ANALYZE, FORMAT JSON) <原句>`（PostgreSQL，注意 ANALYZE 会真执行，写语句先放进事务再回滚），每条存成一个文件，交给 `/pdlc-perf` 分析。
+原句带真实参数值，可能含个人信息：报告里只写排名和指纹，不贴原句。
 
 没给日志时，在报告里提示怎么取：MySQL 开 `slow_query_log` 并设 `long_query_time`；PostgreSQL 设 `log_min_duration_statement`，
 或在库上执行

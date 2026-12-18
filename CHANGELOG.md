@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.7.24] - 2026-12-19
+
+本版来自一次真机试跑：拿一个 Python（SQLAlchemy 异步）+ PostgreSQL 17 的真实项目，开全量语句日志把后端测试跑一遍（约 99 万行日志、19 万条语句），再走「Top N → EXPLAIN」和「SQL 条数断言」两条链路。修了两处走不通或会失效的地方。仍 38 个命令，升级不需要迁移。
+
+### Added
+
+- **`pdlc-slowlog.sh --sample <排名>`：取出能直接 EXPLAIN 的原句**。以前 adopt / perf 让你对 Top N 里的语句跑 EXPLAIN，可表里只有指纹，常量都成了 `?`，没法执行，只能自己编值。现在 `--sample K` 输出第 K 名里耗时最长那一次的原句，以分号结尾。PostgreSQL 走扩展协议时（psycopg、asyncpg、JDBC、pgx 都是），日志里的原句是 `$1`，参数值在紧跟其后的 `DETAIL:  Parameters:` 行；现在会代入：`NULL` 原样，`''` 转义保留，`$11` 不会被当成 `$1`，值里出现的 `$9` 也不会被二次替换。MySQL 慢日志的原句本来就带值，去掉 `use` / `SET timestamp` 即可。原句含真实参数值，adopt / perf 写明报告里只写排名和指纹、不贴原句。超出语句种数时退出 1。
+
+### Fixed
+
+- **SQL 条数断言补一条「条数大于 0」**（`/pdlc-tdd`、`/pdlc-review` 共用的片段）。计数器挂错了对象时（被测代码用的是另一个连接池、引擎或 DataSource），两次都数到 0，`c1 == c2` 永远成立，测试永远是绿的。现在步骤里加上断言 `c1 > 0`；设计上就是 0 条查询的路径，同一测试文件里要另有一条用同一个计数器、断言数到大于 0 的用例。另写明计数器要挂在被测代码真正用的连接上（通过 HTTP 调接口时，应用往往用自己的连接池），SQLAlchemy 异步引擎要挂在 `sync_engine` 上（`AsyncEngine` 本身不支持事件，SQLAlchemy 2.0.45 实测会抛 `NotImplementedError`）。tdd 的自检清单与 review 的 N+1 检查项同步加上这一条。
+
+### Tests
+
+- `tests/sql-tools-check.sh` 新增 8 条（65 → 73）。扩展协议的测试样本照真实日志的形态写（parse / bind / execute 三行，bind 与 execute 后各跟一行 `DETAIL: Parameters`），表名和值换成了通用的。用真实日志验证过：`--sample` 取出的 ORM 查询原句里没有剩余的 `$n`，`EXPLAIN (ANALYZE, FORMAT JSON)` 直接执行，`pdlc-explain.sh` 正确判为索引扫描；20 个参数、含多个 `NULL` 的 INSERT 代入后 `EXPLAIN` 也能直接执行。
+
 ## [1.7.23] - 2026-12-18
 
 本版修慢查询汇总的一个归并问题：带注释的 SQL 被拆成很多行。仍 38 个命令，升级不需要迁移。
