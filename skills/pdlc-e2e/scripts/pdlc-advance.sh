@@ -221,7 +221,8 @@ jq -n \
     | .run_mode = $mode
     | if $ok then
         .history = ((.history // []) + [
-            {stage: $stage, done_at: $now, produced: $prod}
+            # checks 也留一份：last_phase_result 每阶段被覆盖，复盘要看当时那一阶段跑出了什么
+            {stage: $stage, done_at: $now, produced: $prod, checks: $checks}
             + (if $sa then {self_audit: {passed: $sa[0], failed: $sa[1], manual: $sa[2]}} else {} end)
             + (if ($dec | length) > 0 then {auto_decisions: $dec} else {} end)
             + (if $fp != null then {tests_fingerprint: $fp} else {} end)

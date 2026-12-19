@@ -167,6 +167,9 @@ recommended_effort: medium
 - 业务逻辑的正确性争议
 - 需要重大重构的性能问题
 
+没自动修复的问题分两张表写，**按严重程度分流，不靠感觉**：阻塞 / 严重 / 一般 → 「需人工处理」表；建议级 → 「改进建议」表。
+评审总结里的「需人工处理：X 项」只数前一张表——两张表混在一起，就会出现「需人工处理 0 项」底下却列着几条的报告，读的人不知道该信哪个。
+
 ## 评审报告生成
 
 > ⚠️ **必须创建文件，不可仅在对话中输出。**
@@ -189,7 +192,8 @@ recommended_effort: medium
   - 评审范围：<涉及的文件数和代码行数>
   - 问题总数：X 项（阻塞: X / 严重: X / 一般: X / 建议: X）
   - 自动修复：X 项
-  - 需人工处理：X 项
+  - 需人工处理：X 项（只数下面「需人工处理」表的行数）
+  - 改进建议：X 项（只记录，不计入需人工处理，不影响能否发布）
 
   ## 自动修复记录
   | # | 问题类型 | 文件 | 修复内容 |
@@ -197,9 +201,14 @@ recommended_effort: medium
   | 1 | lint | src/xxx.ts | 修复 XX 规则违规 |
 
   ## 需人工处理
-  | # | 严重程度 | 问题描述 | 建议方案 |
+  | # | 严重程度 | 问题描述 | 处理方案 |
   |---|---------|---------|---------|
-  | 1 | 阻塞 | XXX | 建议 XXX |
+  | 1 | 阻塞 | XXX | XXX |
+
+  ## 改进建议
+  | # | 问题描述 | 建议 | 何时值得做 |
+  |---|---------|------|-----------|
+  | 1 | XXX | XXX | <触发条件，如「单表到百万行」> |
 
   ## 评审检查项结论
   - [x] 设计一致性：通过
@@ -582,6 +591,7 @@ bash <本 skill 目录>/scripts/pdlc-advance.sh <功能ID> --stage <本阶段短
       "stage": "<阶段名>",
       "done_at": "<ISO 8601>",
       "produced": ["<相对路径 1>", "<相对路径 2>"],
+      "checks": {},
       "self_audit": { "passed": <N>, "failed": <N>, "manual": <N> },
       "auto_decisions": [
         { "point": "<autonomous 下自动前进的确认点>", "chose": "<所选默认>", "at": "<ISO 8601>" }
@@ -654,6 +664,7 @@ bash <本 skill 目录>/scripts/pdlc-advance.sh <功能ID> --stage <本阶段短
    `lint_clean` / `e2e_pass` / `perf_pass` / `migration_safe`（tdd 段 `red_verified`），值只能是布尔或 `null`（无法判定）。不照抄 `test-commands.yml` 的 `unit` / `lint`，
    不写 `"4 passed, 1 failed"` 这类摘要。没有检查可跑的阶段（文档类阶段、项目无 `test-commands.yml`）→ `checks: {}`，
    绝不因为「本阶段成功」就填 `true`——schema 示例里 `checks` 是空的，正是这个意思。
+   推进成功时，同一份 `checks` 也记进本阶段那条 `history`：`last_phase_result` 到下一阶段就被覆盖，复盘看各阶段当时的结果读 `history[].checks`。
 2. **`self_audit` 单列**：只放自检未通过数，**仅供参考，不作循环判停依据**。
 3. **`ok` 的定义**：没有命中 `blocked_reason`，且 tdd 段 `red_verified` 为 `true`、其它阶段没有任何检查为 `false`（`null` 不拦）→ `true`；否则 `false`。
 4. **命名空间**：`advanced_to` = **下一阶段的短名**，**不是命令名、也不是本阶段的 `current_stage`**。三者关系：`stage`=本阶段短名、`current_stage`=本阶段完成后的当前短名、`advanced_to`=下一阶段短名、`next_step`=下一跳命令名。
