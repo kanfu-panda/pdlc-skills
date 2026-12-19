@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.7.32] - 2026-12-19
+
+上一版的关联诊断只管多表关联；团队常踩的还有列上套函数、依赖子查询、OR 跨列、前导通配、深分页这几类单表写法。这一版在 MySQL 8.4 与 PostgreSQL 17 上逐个复现、量了修前修后，把它们加进 EXPLAIN 检查。
+
 接着上一版的关联诊断，又在 MySQL 8.4.13 与 PostgreSQL 17.12 上建了一套实验库（users 20 万、orders 100 万、coupons 5 万且 user_id 无索引；PostgreSQL 另有 order_items 300 万、payments 200 万），把几种「看着没毛病、跑起来很慢」的写法逐个复现，修前修后都用真实执行耗时测了 3 次（MySQL 取 performance_schema 的语句耗时，PostgreSQL 取 psql `\timing`，下面写中间值）。没有一份计划是强制出来的。
 
 ### Added
