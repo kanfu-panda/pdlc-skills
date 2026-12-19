@@ -57,7 +57,7 @@ terminal_state: null
    - 怀疑缺索引的查询：在能连的库上导出 EXPLAIN JSON（MySQL `EXPLAIN FORMAT=JSON …`，PostgreSQL `EXPLAIN (ANALYZE, FORMAT JSON) …`——ANALYZE 会真执行，写语句包在 `BEGIN … ROLLBACK` 里，
      每条一个文件；MySQL 带关联的查询在 EXPLAIN 之后紧接着执行 `SHOW WARNINGS`，输出另存一个文件），跑 `bash <本 skill 目录>/scripts/pdlc-explain.sh <文件>...`
      找出大表全表扫描、整段扫描索引、大排序和 1739（关联列类型或字符集不一致）；多表关联还会给「关联诊断」，点名关联列缺索引、类型转换、可能扇出、
-     关联后才排序这几种原因和改法。改完后再导一次、再跑一次，前后两次的输出都贴进报告。`scripts/pdlc-explain.sh` 退出 3 是「无法判定」，不是没问题
+     关联后才排序这几种原因和改法；「写法诊断」点名列上套函数、前导通配 LIKE、OR 跨列、相关子查询、深分页、嵌套循环反复扫内层，并给出 MySQL 与 PostgreSQL 各自的改法。改完后再导一次、再跑一次，前后两次的输出都贴进报告。`scripts/pdlc-explain.sh` 退出 3 是「无法判定」，不是没问题
    - 慢在等锁（接口偶发超时、日志里有死锁、单跑 SQL 却很快）：在库上导出 `SHOW ENGINE INNODB STATUS\G`（MySQL），或取开了 `log_lock_waits` 的 PostgreSQL 服务器日志，
      跑 `bash <本 skill 目录>/scripts/pdlc-locks.sh <文件>...`。它列出死锁双方的语句与持有 / 等待的锁、ACTIVE 超过 10 秒的长事务（`--long-tx-sec` 可调）和锁等待，
      只在看得出依据时给建议（加锁顺序相反、条件列疑似没有索引导致锁范围过大、先查后插的间隙锁、事务里夹着外部调用、外键列没有索引、改表结构等表锁）。

@@ -29,7 +29,7 @@ pdlc-skills/
 │   ├── pdlc-advance.sh             ← the only state-transition writer: runs the stage's checks itself, refuses to advance on red or when tdd's tests were changed, writes history + last_phase_result atomically (all 11 state-writing skills)
 │   ├── pdlc-guard.sh               ← opt-in Claude Code hooks (hooks/hooks.json): deny direct Write/Edit of state files; lint changed state files on Stop. No-op unless docs/00_standards/pdlc-hooks.yml turns them on
 │   ├── pdlc-slowlog.sh             ← read-only slow-query summary (MySQL slow log / PostgreSQL duration log → Top N by total time, SQL fingerprinted); /pdlc-adopt --slow-log, /pdlc-perf
-│   ├── pdlc-explain.sh             ← read-only EXPLAIN JSON check (MySQL v1/v2, MariaDB, PostgreSQL → full table scans, whole-index scans and large sorts above row thresholds, plus join diagnostics — join column without index, type casts, fan-out, sort after join — and SHOW WARNINGS 1739; exit 3 = cannot judge); /pdlc-review, /pdlc-perf
+│   ├── pdlc-explain.sh             ← read-only EXPLAIN JSON check (MySQL v1/v2, MariaDB, PostgreSQL → full table scans, whole-index scans and large sorts above row thresholds, plus join diagnostics — join column without index, type casts, fan-out, sort after join — slow-pattern hints — function on a column, leading-wildcard LIKE, OR across columns, correlated subqueries, deep OFFSET, nested loop over a full scan — and SHOW WARNINGS 1739; exit 3 = cannot judge); /pdlc-review, /pdlc-perf
 │   ├── pdlc-locks.sh               ← read-only lock check (MySQL SHOW ENGINE INNODB STATUS / error-log deadlocks, PostgreSQL server log → deadlocks, long transactions, lock waits + the cause when it shows; exit 3 = cannot judge); /pdlc-adopt --locks, /pdlc-perf, /pdlc-review
 │   └── pdlc-loop.sh                ← multi-feature convergence driver (claude | codex | custom --cmd template, unverified; --parallel via worktrees, --status, --report = per-stage steps / blocks across runs for /pdlc-retro, --next = the one next-step mapping that /pdlc-loop-next and /pdlc-loop-run call)
 ├── hooks/
@@ -121,7 +121,7 @@ shellcheck install.sh tests/*.sh bin/*.sh adapters/*.sh evals/run.sh \
   evals/fixtures/*/scenario.sh .githooks/pre-commit
 ```
 
-**All fifteen count** — 1268 assertions at the time of writing; run them for the current number rather
+**All fifteen count** — 1323 assertions at the time of writing; run them for the current number rather
 than trusting this one. The list above once named only two, which quietly documented a 221/304 gate;
 if you add a script under `tests/`, add it here too.
 

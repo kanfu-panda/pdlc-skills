@@ -574,8 +574,15 @@ PostgreSQL `EXPLAIN (ANALYZE, FORMAT JSON) <语句>`（ANALYZE 会真执行，�
 被关联的大表整表读、条件只剩 MySQL 自动加的「关联列 is not null」而另一张表有自己的筛选条件（关联列缺索引）；关联列有索引却整段扫描
 （多半是两边类型或字符集不一致）；条件里出现 `cast(列 as …)` / `(列)::类型`（类型转换让索引失效）；聚合查询里按非唯一索引关联了两张以上的表（可能扇出，`SUM` 会被放大）；
 排序列不在驱动表上（关联之后才排序）。MySQL 的字符集不一致在 EXPLAIN 里看不出来，EXPLAIN 之后紧接着执行 `SHOW WARNINGS`，把输出另存一个文件一起交给脚本，
-报 1739 就是确认了，这一条计入退出码 1；其余诊断只是提示，不单独决定退出码。PostgreSQL 的计划分不出一对多还是多对一，扇出和「关联后才排序」只查 MySQL。
+报 1739 就是确认了，这一条计入退出码 1；其余诊断只是提示，不单独决定退出码。PostgreSQL 的计划分不出一对多还是多对一，关联诊断里的扇出和「关联后才排序」只查 MySQL（PostgreSQL 的扇出在带 ANALYZE 时由下面的写法诊断按实测行数判断）。
 设计阶段的「查询清单」也有对应的核对项（关联列同类型同字符集、被关联一侧有索引、不同时关联两张一对多子表再聚合、分页排序列来自主表、ORM 不同时抓取多个集合）。
+
+**慢写法**：还有一段「写法诊断」，从扫描节点的条件和计划结构点名几种看着没毛病、跑起来很慢的写法，MySQL 与 PostgreSQL 各给改法：
+列上套函数（`DATE(created_at) = …`——MySQL 计划里显示成 `cast(… as date)`——改写成区间，或建函数 / 表达式索引）；`LIKE '%x'`（MySQL 用倒序生成列或 FULLTEXT，PostgreSQL 用 pg_trgm）；
+`OR` 连了两列以上、落到全表扫描（两边都建索引，MySQL 会走 index_merge、PostgreSQL 会走 BitmapOr；已经走 index_merge 的不报）；
+外层每行执行一次的子查询（MySQL 的依赖子查询、PostgreSQL 的 SubPlan，改成先 `GROUP BY` 的派生表再关联）；`OFFSET` 达到 1 万（只有 MySQL v2 格式看得出，改游标分页）；
+PostgreSQL 嵌套循环的内层是全表扫描或关联条件里有 `OR`（外层每行扫一遍内层，常见于外层预估只有 1 行）；PostgreSQL 扇出（只在带 ANALYZE 时判断：同一个聚合下两次关联按同一组相等的键各自放大了行数）。
+函数、`LIKE` 出现在 Index Cond / Recheck Cond 里说明索引已经用上，不报。写法诊断同样只是提示，不单独决定退出码。
 
 **死锁、长事务与锁等待**：接口偶发超时、日志里有死锁，单跑 SQL 却很快时，多半卡在锁上。`pdlc-locks.sh` 只读、不连库，认三种现场：
 MySQL 的 `SHOW ENGINE INNODB STATUS\G`（最近一次死锁 + ACTIVE 超过 10 秒的事务与锁等待，`--long-tx-sec` 可调）、`innodb_print_all_deadlocks`
