@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.7.33] - 2026-12-19
+
+在一个临时的 Java + MySQL 项目上，第一次用外部循环驱动无人值守地跑完 tdd → implement → review（3 步、约 6 分钟），再接着走质量报告、发布和部署手册。一路发现 9 个插件问题，这一版修了其中 8 个。
+
 在临时的 Java 21 + Maven + MySQL 8.4 项目上（Maven 与 MySQL 都跑在 Docker 里）做一个「客户订单分页列表」功能，把收敛循环和发布、部署环节真跑了一遍：PRD、设计按 skill 正文执行，`bin/pdlc-loop.sh --platform claude` 驱动 tdd → implement → review，3 步收敛（tdd 3 分钟、implement 1 分钟、review 1 分钟）；再走 `/pdlc-quality` → `/pdlc-ship`（只打本地 tag）→ `/pdlc-deploy`。循环的护栏、状态推进与运行记录都没出错，一路踩到下面几处插件问题。
 
 ### Fixed
