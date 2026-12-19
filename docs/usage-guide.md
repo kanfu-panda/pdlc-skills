@@ -553,6 +553,8 @@ bin/pdlc-loop.sh --status
 **性能预算（可选）**：项目已有超出预算就退出非 0 的性能测试时，填进 `test-commands.yml` 的 `perf`（如带 `thresholds` 的 k6 脚本、
 JMH / `go test -bench` + benchstat / criterion / pytest-benchmark 加比对）。评审与 `/pdlc-quality` 会跑它，结果写成 `perf_pass`；
 没填是 `null`，不影响推进。预算清单写在 `quality-targets.yml` 的 `perf.budgets`，`/pdlc-quality` 会拿 PRD 里的性能数字对账——写了数字没进预算的会提示。
+质量报告的「性能预算明细」逐个场景列出实测、上次（上一份报告的同名场景）、余量与判定。压测和别的重活同时跑在一台机器上时，所有场景会一起慢上几倍：
+`perf_pass` 红了而没超预算的场景里一半以上比上次慢到 1.5 倍以上，超预算的行会标「疑似环境噪声」——只是标注，总判定不变，重不重测由签字的人定。
 
 **老项目的慢查询**：`/pdlc-adopt scan --slow-log <日志>` 读 MySQL 慢查询日志或 PostgreSQL 的 duration 日志（只读，不连库），
 按总耗时排出 Top 10，再对到代码位置与缺的索引。

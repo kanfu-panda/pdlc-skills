@@ -23,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`pdlc-explain.sh` 读 `SHOW WARNINGS` 的输出**（表格、制表符、`\G` 竖排都认）：字符集不一致在 EXPLAIN JSON 里没有痕迹，只有 `SHOW WARNINGS` 的 1739 会点名哪个索引因为哪一列的转换用不上。报 1739 计入退出码 1；只有 Note 1003 的输出不当成「认不出的文本」
 - **「查询清单」加多表关联核对项**（`/pdlc-design`、`/pdlc-db-design`、设计评审共用）：关联列同类型、同字符集与排序规则；被关联一侧有索引；不在一次查询里关联两张以上一对多子表再聚合；分页列表的排序列来自主表；ORM 不同时抓取两个以上集合（Hibernate `join fetch`、Django、SQLAlchemy、GORM 的批量加载写法都列了）
 - `/pdlc-review`、`/pdlc-perf`：带关联的 MySQL 查询在 EXPLAIN 之后紧接着导出 `SHOW WARNINGS`；关联诊断要逐条照抄进报告，写清怎么处理或为什么不处理
+- **性能门禁标出「疑似环境噪声」**（`/pdlc-quality`、`/pdlc-review`）。临时项目的第五次评审跑了 7 次压测，有 1 次两个场景同时到 53ms、超了 50ms 预算——那时同一台机器上正跑着全量测试，同一轮里无关的场景也慢了 2～4 倍。质量报告的「性能预算明细」加一列「上次」（上一份报告同名场景的实测；同日重跑取被覆盖的那份），perf 不通过时，没超预算的场景里一半以上（至少 2 个）比上次慢到 1.5 倍以上，超预算的行标「❌ 疑似环境噪声」并写明倍数，建议机器空闲时重测。只标注、不改判定，本命令也不自己重跑换结果；评审同样先做这个对比，不许为了变绿调阈值、预算或场景
 
 ### Fixed
 

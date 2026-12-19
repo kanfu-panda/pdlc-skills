@@ -341,9 +341,9 @@
   <p><b>2.1 性能预算明细</b> —— 总判定看 perf 的退出码；这张表把它拆开：每条预算量了什么、量到多少、离线多远（数字摘 perf 输出原文）</p>
   <div class="table-wrap">
     <table>
-      <thead><tr><th>预算</th><th>目标</th><th>测量场景</th><th>实测</th><th>余量</th><th>判定</th></tr></thead>
+      <thead><tr><th>预算</th><th>目标</th><th>测量场景</th><th>实测</th><th>上次</th><th>余量</th><th>判定</th></tr></thead>
       <tbody>
-        <!-- 每个场景一行；判定用 st-pass / st-fail，perf 输出没有逐条结果时用 st-warn「未逐条判定」；超预算的行加 class="row-fail" -->
+        <!-- 每个场景一行；「上次」摘上一份报告同名场景的实测，没有写「无基线」；判定用 st-pass / st-fail（疑似环境噪声仍是 st-fail，文字写「未达标 · 疑似环境噪声」），perf 输出没有逐条结果时用 st-warn「未逐条判定」；超预算的行加 class="row-fail" -->
         {{PERF_BUDGET_ROWS}}
       </tbody>
     </table>
@@ -351,6 +351,7 @@
   <p class="hint"><b>测量条件</b>：{{PERF_CONDITIONS}}</p>
   <p class="hint"><b>余量最小的一条</b>：{{PERF_TIGHTEST}}</p>
   <p class="hint"><b>没有覆盖的输入</b>：{{PERF_UNCOVERED}} —— perf 全绿只说明测了的场景在预算内。</p>
+  <p class="hint"><b>疑似环境噪声</b>：{{PERF_NOISE}}</p>
 </section>
 
 <section id="s3">
