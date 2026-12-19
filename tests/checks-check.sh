@@ -64,6 +64,18 @@ run "$P2"
 assert_out "单引号 / 无引号都能解析；没填的模板占位按跑不了处理；缺的项也是 null" \
   '{"tests_pass":true,"coverage_pass":null,"lint_clean":false,"e2e_pass":null,"perf_pass":null,"migration_safe":null}'
 
+echo "Test: 引号里的转义（YAML 允许，真机踩过：在第一个 \\\" 处被截断，半截命令语法错误被记成 false）"
+# shellcheck disable=SC2016  # $f 要原样写进 yml，由被测命令自己展开
+P3="$(new_proj 'unit: "f=\"a b\"; test \"$f\" = \"a b\""
+lint: '"'"'test '"'"''"'"'x'"'"''"'"' = x'"'"'
+coverage: "for f in one two; do test -n \"$f\" || exit 1; done   # 行尾注释"')"
+run --only unit,lint,coverage "$P3"
+assert_out "双引号里的 \\\" 还原成 \"、单引号里的 '' 还原成 '，命令完整执行" \
+  '{"tests_pass":true,"coverage_pass":true,"lint_clean":true}'
+P4="$(new_proj 'unit: "test \"a\\b\" = '"'"'a\b'"'"'"')"
+run --only unit "$P4"
+assert_out "双引号里的 \\\\ 还原成一个反斜杠" '{"tests_pass":true}'
+
 echo "Test: perf（性能预算，可选项）"
 P5="$(new_proj 'unit: "exit 0"
 perf: "exit 1"')"

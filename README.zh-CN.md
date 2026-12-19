@@ -73,34 +73,15 @@ curl -fsSL https://raw.githubusercontent.com/kanfu-panda/pdlc-skills/main/instal
 
 ## 一眼看效果
 
-![pdlc-skills 端到端演示](docs/assets/demo.gif)
+![两个功能交给循环无人值守跑：一个收敛到待发布，一个因需求与设计矛盾停下等人](docs/assets/demo.zh-CN.gif)
 
-一个典型端到端流程：
+两个功能的需求和设计已经写好，交给 `bin/pdlc-loop.sh` 并行跑。每一步都是一次全新的 `claude -p` 调用：
 
-```text
-$ # 在 Claude Code 里：
-$ /pdlc-feature 给用户登录加手机号验证
+- **A（满减券）**：写测试 → 实现 → 评审，三步收敛到「评审通过、待发布」。每一步过没过，看的是测试、覆盖率、lint 命令的退出码，最后那行 `checks` 就是证据
+- **B（积分抵扣）**：AI 在写测试前发现需求写的是「最多抵 50%」、设计写的是「可以整单抵扣」，没有自己挑一个，而是停下交给人
+- 发布永远由人做：收敛的功能停在 `/pdlc-ship` 之前
 
-→ 分配功能 ID F20260502-090000（user-auth-phone）
-→ 阶段一：生成 PRD
-   ✓ docs/01_requirements/prd/F20260502-090000-user-auth-phone-prd.md
-   ✓ 自检 8/8 通过
-→ 阶段二：技术设计
-   ✓ docs/02_design/api/F20260502-090000-user-auth-phone-api.md
-   ✓ docs/02_design/database/F20260502-090000-user-auth-phone-db.md
-→ 阶段三：TDD 红灯
-   ✓ 写了 14 条测试，全部预期失败
-→ 阶段四：实现
-   ✓ 14/14 测试转绿
-→ 阶段五：代码评审 + 自动修复
-   ✓ 自动修复 3 个 lint 问题
-   ✓ docs/07_reviews/code/F20260502-090000-user-auth-phone-review.md
-→ 阶段六：交接
-   📦 docs/.pdlc-state/F20260502-090000.json 已更新
-   👉 下一步：/pdlc-ship
-```
-
-上面每一个产物都是磁盘上的真实文件，可以 `git diff` 看 AI 真正做了什么。任何时候用 `/pdlc-status` 看每个功能的当前阶段。*（输出是示意图，Claude Code 实际输出是 markdown 流式响应。）*
+这是一次真实运行的输出，动图里按时间压缩回放（原本约 80 秒），本机路径换成了 `~/shop-demo`，并去掉了本地调试插件时才有的一行插件路径。
 
 ---
 

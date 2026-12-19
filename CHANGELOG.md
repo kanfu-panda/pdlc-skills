@@ -13,6 +13,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - 使用手册第 1 节的 PDLC 也补上英文全称
 - **README 把 Loop 工程（自主收敛）放到显眼处**：开头一段、「适合这些场景」、四条卖点、能力表和快速开始都写上「需求定了，让 AI 自己做完」；「自主收敛」一节挪到安装之后、质量闸门之前（原来排在很长的多平台一节后面），并改写成读者视角——它和 `/pdlc-feature` 的区别、什么时候用、单个 / 多个并行怎么跑、为什么敢放手（只看退出码、出问题就停、每步全新进程、worktree 隔离、不发布不提交不合并、可复盘）
 - README 顺带修正：「为什么需要 PDLC」删掉与开头重复的问题列表；`/pdlc-feature` 的说明原写「→ 发布」，实际停在评审、提示用 `/pdlc-ship` 发布；Copilot 原生安装「未跑准入闸」与表格里「通过」看似矛盾，注明通过的是 `npx skills add` / `--target agents` 装法；删掉一处重复的分隔线；契约目录块一处对齐
+- **README 演示动图重录**：原动图（英文）是 `/pdlc-feature` 六个阶段的文字示意，和紧跟着的示意输出重复，也看不出「按退出码判定」和 Loop 工程。新动图是一次真实的循环运行：两个功能交给 `bin/pdlc-loop.sh` 并行跑，一个三步收敛到待发布、最后用 `jq` 看 `checks`，另一个在写测试前发现需求与设计矛盾、停下交给人。中文 README 用中文注释版 `docs/assets/demo.zh-CN.gif`，英文 README 用英文注释版 `docs/assets/demo.gif`；原来那段 `/pdlc-feature` 示意输出删掉，改为说明动图里发生了什么
+
+### Fixed
+
+- **`pdlc-checks.sh` 读 `test-commands.yml` 时不认引号里的转义**：命令写成 `"for f in src/*.js; do node --check \"$f\" || exit 1; done"` 这种 YAML 合法的写法，会在第一个 `\"` 处被截断，半截命令语法错误（退出码 2）被记成 `lint_clean=false`，实现阶段因此被 fail-stop 拦下，而代码本身没有问题。录动图时在演示项目上真跑撞到。现在双引号里 `\"` → `"`、`\\` → `\`（其它反斜杠原样保留），单引号里 `''` → `'`，按 YAML 的规矩还原；`tests/checks-check.sh` 新增 2 条断言（转义前两条都是红的）
 
 ## [1.7.34] - 2026-12-20
 

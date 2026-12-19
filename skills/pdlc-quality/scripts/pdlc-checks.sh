@@ -59,14 +59,29 @@ else
 fi
 
 # 取某一项的命令：认 key: "…" / key: '…' / key: 裸值（裸值去掉行尾 # 注释）
+# 引号里按 YAML 的规矩还原转义：双引号里 \" → "、\\ → \（其它反斜杠原样保留），单引号里 '' → '。
+# 以前直接找下一个同类引号，命令里写了 \" 就在那里被截断，半截命令语法错误又被记成 false。
 cmd_of() {
     awk -v k="$1" '
         $0 ~ "^"k"[ \t]*:" {
             v = $0; sub("^"k"[ \t]*:[ \t]*", "", v)
             q = substr(v, 1, 1)
             if (q == "\"" || q == "\047") {
-                v = substr(v, 2); i = index(v, q)
-                if (i > 0) v = substr(v, 1, i - 1)
+                out = ""; n = length(v)
+                for (i = 2; i <= n; i++) {
+                    c = substr(v, i, 1)
+                    if (q == "\"" && c == "\\" && i < n) {
+                        d = substr(v, i + 1, 1)
+                        if (d == "\"" || d == "\\") { out = out d; i++; continue }
+                        out = out c; continue
+                    }
+                    if (c == q) {
+                        if (q == "\047" && substr(v, i + 1, 1) == "\047") { out = out c; i++; continue }
+                        break
+                    }
+                    out = out c
+                }
+                v = out
             } else {
                 sub(/[ \t]+#.*$/, "", v); sub(/[ \t]+$/, "", v)
             }
