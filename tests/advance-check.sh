@@ -172,6 +172,9 @@ eq "review 跑六项检查（yml 没有 perf、migration_lint → 记 null，照
 eq "perf 没配置记 null" null "$(st "$P" .last_phase_result.checks.perf_pass)"
 eq "run_mode=autonomous" autonomous "$(st "$P" .run_mode)"
 eq "self_audit 记进 history" 1 "$(st "$P" .history[-1].self_audit.manual)"
+eq "本阶段的 checks 同样记进 history" "$(st "$P" '.last_phase_result.checks | tojson')" "$(st "$P" '.history[-1].checks | tojson')"
+eq "review 之后仍能从 history 读到 tdd 当时的 red_verified" true "$(st "$P" '[.history[] | select(.stage == "tdd")] | last | .checks.red_verified')"
+eq "不跑检查的阶段在 history 里记 checks={}" "{}" "$(st "$P" '[.history[] | select(.stage == "requirements")] | last | .checks | tojson')"
 eq "评审通过不写 _done" review "$(st "$P" .current_stage)"
 
 echo "Test: review 的性能预算"

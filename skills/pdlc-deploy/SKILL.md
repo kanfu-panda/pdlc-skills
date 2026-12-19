@@ -61,7 +61,7 @@ terminal_state: deploy_done
 
 先按输入形态确定本次部署涉及的功能：
 
-- **版本号**（`v1.2.0` / `1.2.0`，`/pdlc-ship` 交接时给的就是它）→ **发布级部署**：读 `CHANGELOG.md` 里 `## [<版本>]` 段，
+- **版本号**（`v1.2.0` / `1.2.0`，`/pdlc-ship` 交接时给的就是它）→ **发布级部署**：读 `CHANGELOG.md` 里 `## [<版本>]` 段（`/pdlc-ship` 写的标题不带 `v`，如 `## [1.2.0] - <日期>`），
   收集其中的功能 / 缺陷 ID（`F…` / `B…`）；这些就是本次部署涉及的功能。
   段落不存在 → 停止并提示先跑 `/pdlc-ship`。段落里一个 ID 都没有（如只发了文档 / 依赖升级）→ 照常出发布级文档，跳过下面的评审记录查找
 - **功能ID**（`F…` / `B…`）→ 单个功能
@@ -98,6 +98,9 @@ terminal_state: deploy_done
 1. 阅读目标服务/应用的 README.md 和技术栈信息
 2. 阅读 `docs/02_design/architecture/` 下的架构设计文档（如有）
 3. 阅读评审记录，确认功能状态
+   - 发布级部署再读 `/pdlc-ship` 写的发布说明 `docs/05_deployment/releases/v<版本>-release-notes.md`（ship 记进了状态机 ship 阶段的 `produced`）。
+     它的「需要人跟进」汇总了评审里的需人工项、质量闸门的 override 与过期提示、没有实测的性能需求——其中和上线有关的（迁移、配置、容量、
+     要盯的指标）逐条写进手册的部署前检查清单，标明来自发布说明；文件不存在就在手册里写「无发布说明」，不要补写一份
 4. **【必须创建文件】** 在 `docs/05_deployment/guides/` 下创建部署手册
    - **使用模板**: 本 skill 目录下的 `assets/deploy-doc-template.md`（结构完整、章节齐全）
    - **文件名格式**：
@@ -193,7 +196,7 @@ require them.
 <!-- @include-end templates/prompts/output-language.md -->
 - 步骤要具体可执行，不要模糊描述
 - 包含回滚方案
-- 如需 Docker 部署，同时生成 Dockerfile 和 docker-compose.yml
+- 本命令只写手册，不生成部署文件：容器化部署需要的 Dockerfile、docker-compose.yml、K8s 清单等，项目里已有的写明路径；还没有的，在手册「部署前检查清单」里列出要补哪些文件、各自管什么，由人来建
 
 目标: $ARGUMENTS
 
@@ -255,6 +258,7 @@ bash <本 skill 目录>/scripts/pdlc-advance.sh <功能ID> --stage <本阶段短
       "stage": "<阶段名>",
       "done_at": "<ISO 8601>",
       "produced": ["<相对路径 1>", "<相对路径 2>"],
+      "checks": {},
       "self_audit": { "passed": <N>, "failed": <N>, "manual": <N> },
       "auto_decisions": [
         { "point": "<autonomous 下自动前进的确认点>", "chose": "<所选默认>", "at": "<ISO 8601>" }
@@ -327,6 +331,7 @@ bash <本 skill 目录>/scripts/pdlc-advance.sh <功能ID> --stage <本阶段短
    `lint_clean` / `e2e_pass` / `perf_pass` / `migration_safe`（tdd 段 `red_verified`），值只能是布尔或 `null`（无法判定）。不照抄 `test-commands.yml` 的 `unit` / `lint`，
    不写 `"4 passed, 1 failed"` 这类摘要。没有检查可跑的阶段（文档类阶段、项目无 `test-commands.yml`）→ `checks: {}`，
    绝不因为「本阶段成功」就填 `true`——schema 示例里 `checks` 是空的，正是这个意思。
+   推进成功时，同一份 `checks` 也记进本阶段那条 `history`：`last_phase_result` 到下一阶段就被覆盖，复盘看各阶段当时的结果读 `history[].checks`。
 2. **`self_audit` 单列**：只放自检未通过数，**仅供参考，不作循环判停依据**。
 3. **`ok` 的定义**：没有命中 `blocked_reason`，且 tdd 段 `red_verified` 为 `true`、其它阶段没有任何检查为 `false`（`null` 不拦）→ `true`；否则 `false`。
 4. **命名空间**：`advanced_to` = **下一阶段的短名**，**不是命令名、也不是本阶段的 `current_stage`**。三者关系：`stage`=本阶段短名、`current_stage`=本阶段完成后的当前短名、`advanced_to`=下一阶段短名、`next_step`=下一跳命令名。

@@ -64,7 +64,14 @@ terminal_state: ship_done
    #### 过期判定：按「改动了什么」分两档
 
    报告头部记着生成时的 `<!-- 仓库版本: <commit SHA> -->`（由 `/pdlc-quality` 落盘时写入）。
-   取该 SHA，跑 `git diff --name-only <SHA>..HEAD` 看这期间动了什么：
+   取该 SHA，看这期间动了什么——**报告自己所在的目录不算**：报告是在它记下的那个提交之后才落盘、提交的，
+   算进来的话，每份按规矩提交过的报告都会被判成「已过期」：
+
+   ```bash
+   git diff --name-only <SHA>..HEAD -- . ':(exclude)docs/07_reviews/quality/'
+   ```
+
+   输出为空 = 报告之后没有别的改动，未过期。否则按下表：
 
    | 这期间改动命中 | 判定 | 理由 |
    |---|---|---|
@@ -98,9 +105,8 @@ terminal_state: ship_done
 📦 发布前测试门检查：是否先跑全量单测 + E2E 测试？
 
 [选项 A] 跑测试（推荐）
-  → 后端：./gradlew test 或 mvn test
-  → 前端：pnpm test 或 npm test
-  → E2E：pnpm exec playwright test（如有）
+  → 有 docs/00_standards/test-commands.yml：bash <本 skill 目录>/scripts/pdlc-checks.sh --only unit,e2e <项目根>
+  → 没有：按技术栈跑（./gradlew test 或 mvn test · pnpm test 或 npm test · pnpm exec playwright test）
 
 [选项 B] 跳过测试 —— 仅适用于生产 hotfix
   → 理由：<请说明>
@@ -110,6 +116,10 @@ terminal_state: ship_done
 ```
 
 若选 B：本命令的参数必须含 `--skip-tests` 且有理由说明，否则中止。
+
+选 A 时，项目有 `test-commands.yml` 就用它：那是各阶段推进时跑的同一套命令（常常包了一层 Docker、环境变量或仓库里的脚本），
+随手换成 `mvn test` 之类，跑的就不是同一套检查，在本机也可能根本跑不起来。`tests_pass` / `e2e_pass` 有一项是 `false` → 测试门没过，
+停下交给人；`null`（留空、跑不了）照实写进发布说明，不算通过。
 
 ### 1.3 版本号处理
 
@@ -124,8 +134,10 @@ terminal_state: ship_done
 
 1. 取 §1.1 盘点出的**可发布**功能（含人工确认归入可发布的旧版终态写法）
 2. 分组：缺陷（`B` 开头的 ID）→ "修复"；history 里有 `refactor` 阶段的功能 → "重构"；其余 → "新增"
-3. 每条用"- <简要描述>（<feature-id>）"格式写入 CHANGELOG 的 `[未发布]` 段（开发各阶段可能已按同一格式为该功能追加过条目——`[未发布]` 段里已有同一 ID 的，不重复写）
-4. 把 `[未发布]` 改为 `[<new-version>] - <今日日期>`
+3. 每条用"- <简要描述>（<feature-id>）"格式写入 CHANGELOG 的未发布段——`## [未发布]` 或 `## [Unreleased]`，沿用文件里已有的写法；
+   没有 `CHANGELOG.md` 就新建。开发各阶段可能已按同一格式为该功能追加过条目：未发布段里已有同一 ID 的不重复写，
+   但它还没归进第 2 步的分组标题（「### 新增」等）时，挪到对应分组下
+4. 把未发布段的标题改为 `[<new-version>] - <今日日期>`
 
 ### 1.4.1 发布说明草稿（可直接作 PR 描述）
 
@@ -340,6 +352,7 @@ bash <本 skill 目录>/scripts/pdlc-advance.sh <功能ID> --stage <本阶段短
       "stage": "<阶段名>",
       "done_at": "<ISO 8601>",
       "produced": ["<相对路径 1>", "<相对路径 2>"],
+      "checks": {},
       "self_audit": { "passed": <N>, "failed": <N>, "manual": <N> },
       "auto_decisions": [
         { "point": "<autonomous 下自动前进的确认点>", "chose": "<所选默认>", "at": "<ISO 8601>" }
@@ -412,6 +425,7 @@ bash <本 skill 目录>/scripts/pdlc-advance.sh <功能ID> --stage <本阶段短
    `lint_clean` / `e2e_pass` / `perf_pass` / `migration_safe`（tdd 段 `red_verified`），值只能是布尔或 `null`（无法判定）。不照抄 `test-commands.yml` 的 `unit` / `lint`，
    不写 `"4 passed, 1 failed"` 这类摘要。没有检查可跑的阶段（文档类阶段、项目无 `test-commands.yml`）→ `checks: {}`，
    绝不因为「本阶段成功」就填 `true`——schema 示例里 `checks` 是空的，正是这个意思。
+   推进成功时，同一份 `checks` 也记进本阶段那条 `history`：`last_phase_result` 到下一阶段就被覆盖，复盘看各阶段当时的结果读 `history[].checks`。
 2. **`self_audit` 单列**：只放自检未通过数，**仅供参考，不作循环判停依据**。
 3. **`ok` 的定义**：没有命中 `blocked_reason`，且 tdd 段 `red_verified` 为 `true`、其它阶段没有任何检查为 `false`（`null` 不拦）→ `true`；否则 `false`。
 4. **命名空间**：`advanced_to` = **下一阶段的短名**，**不是命令名、也不是本阶段的 `current_stage`**。三者关系：`stage`=本阶段短名、`current_stage`=本阶段完成后的当前短名、`advanced_to`=下一阶段短名、`next_step`=下一跳命令名。
@@ -440,7 +454,7 @@ bash <本 skill 目录>/scripts/pdlc-advance.sh <功能ID> --stage <本阶段短
 6. **`run_mode`**：镜像本次调用是否带 `--autonomous`（带了写 `autonomous`，没带写 `interactive`）。
 <!-- @include-end templates/prompts/state-update.md -->
 
-**本阶段状态机更新**：对本次纳入发布的每个功能（§1.1 的可发布 + 人工确认归入的），各运行一次 `bash scripts/pdlc-advance.sh <功能ID> --stage ship --next pdlc-deploy --done --produced VERSION,CHANGELOG.md <项目根>`：脚本追加 ship 到 history，写 `current_stage: ship_done`、`next_step: pdlc-deploy`（发布阶段不跑检查，测试门已在 §1.2 由人决定）。`_done` 的含义是「已发布」，只由本命令与 `/pdlc-deploy` 写入。
+**本阶段状态机更新**：对本次纳入发布的每个功能（§1.1 的可发布 + 人工确认归入的），各运行一次 `bash scripts/pdlc-advance.sh <功能ID> --stage ship --next pdlc-deploy --done --produced VERSION,CHANGELOG.md,docs/05_deployment/releases/v<new-version>-release-notes.md <项目根>`：脚本追加 ship 到 history，写 `current_stage: ship_done`、`next_step: pdlc-deploy`（发布阶段不跑检查，测试门已在 §1.2 由人决定）。`_done` 的含义是「已发布」，只由本命令与 `/pdlc-deploy` 写入。
 - 人工确认为「已发布」的旧版终态写法：不追加 history、不改动，保持原样
 - 进行中的功能：不动
 

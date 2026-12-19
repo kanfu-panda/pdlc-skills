@@ -7,6 +7,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.7.33] - 2026-12-19
+
+在一个临时的 Java + MySQL 项目上，第一次用外部循环驱动无人值守地跑完 tdd → implement → review（3 步、约 6 分钟），再接着走质量报告、发布和部署手册。一路发现的插件问题这一版都修了。
+
+在临时的 Java 21 + Maven + MySQL 8.4 项目上（Maven 与 MySQL 都跑在 Docker 里）做一个「客户订单分页列表」功能，把收敛循环和发布、部署环节真跑了一遍：PRD、设计按 skill 正文执行，`bin/pdlc-loop.sh --platform claude` 驱动 tdd → implement → review，3 步收敛（tdd 3 分钟、implement 1 分钟、review 1 分钟）；再走 `/pdlc-quality` → `/pdlc-ship`（只打本地 tag）→ `/pdlc-deploy`。循环的护栏、状态推进与运行记录都没出错，一路踩到下面几处插件问题。
+
+### Fixed
+
+- **`pdlc-explain.sh` 把空文件报成「通过」**：评审时导出 EXPLAIN 的命令在 zsh 里变量没拆开，写出的是空文件，脚本却退出 0、打印 ✅——模型自己发现后重导才没带进评审记录。现在空文件（含只有空白的）记为无法判定、退出 3，并点明多半是导出命令没跑成。紧跟 EXPLAIN 的 `SHOW WARNINGS` 至少有一条 1003，也不会是空的
+- **`/pdlc-ship` 把按规矩提交的质量报告判成「已过期」**：报告记的是生成时的提交，报告自己随后才提交，`git diff <SHA>..HEAD` 必然命中报告文件本身，于是每份报告都要「建议重跑」。现在核对新鲜度时排除 `docs/07_reviews/quality/`，输出为空即未过期
+- **`/pdlc-ship` 的测试门写死 `mvn test` / `pnpm test`**：这个项目的检查命令包在 Docker 里，本机没有 Maven，照抄跑不起来；跑起来也不是各阶段推进时用的那一套。现在有 `test-commands.yml` 就跑 `scripts/pdlc-checks.sh --only unit,e2e`，`false` 不放行，`null` 照写进发布说明、不算通过
+- **`/pdlc-ship` 写 CHANGELOG 只认 `[未发布]`**：插件自己的 CHANGELOG 模板写的是 `[Unreleased]`；开发阶段已经写进未发布段、却没归进分组标题的条目怎么处理也没说。现在两种标题都认、沿用文件已有的写法，没有文件就新建，已有条目挪进「新增」等分组
+- **发布说明和部署手册接不上**：`/pdlc-ship` 推进状态时 `--produced` 没列发布说明，`/pdlc-deploy` 也不读它，「需要人跟进」里的上线事项（这次是新索引只写在建库脚本里、没有迁移文件）只有评审记录碰巧也写了才进得了手册。现在 ship 把发布说明记进 `produced`，发布级部署读它，把和上线有关的项逐条写进部署前检查清单；部署手册模板加了这一项，「关联需求：REQ-…」的旧编号改为功能ID；读 `## [<版本>]` 段时注明标题不带 `v`
+- **质量报告 HTML 模板缺「迁移安全」一行和「PRD 性能需求 ↔ 性能预算」一节**：Markdown 真源里有，HTML 视图没地方写，照模板填就丢了这两项。已补上
+- `/pdlc-quality`：Maven 带 `-q` 时覆盖率命令不打印数字，补一句「从覆盖率工具本次写出的报告文件里摘（如 `jacoco.csv`），写明文件」；`target/surefire-reports/` 会留着上一轮 coverage 命令跑出的其它测试类结果，补一句「只认本次 e2e 写出的结果文件」，免得映射腐烂被旧文件判成 ✅
+- **复盘看不到各阶段当时的检查结果**：`pdlc-advance.sh` 只把 `checks` 写进 `last_phase_result`，下一阶段一推进就被覆盖，review 之后已经读不到 implement 那一步跑出了什么。现在推进成功时，同一份 `checks` 也记进本阶段那条 `history`（不跑检查的阶段记 `{}`）；状态文件格式说明同步
+- **`/pdlc-deploy` 正文要求「如需 Docker 部署，同时生成 Dockerfile 和 docker-compose.yml」**：和它「只写部署手册、不执行部署」的定位冲突。删掉这句，改成项目里已有的部署文件写明路径、缺的在部署前检查清单里列出要补哪些，由人来建；部署手册模板的检查清单加了这一项
+- **评审记录写「需人工处理 0 项」，底下表格却列了 2 条**：报告格式里没自动修复的问题只有一张「需人工处理」表，建议级的也只能塞进去，计数却不算它们。现在拆成两张表：阻塞 / 严重 / 一般进「需人工处理」，建议级进「改进建议」（带「何时值得做」一列），总结里两个数分开写，「需人工处理」只数前一张；`/pdlc-feature` 阶段五的说明同步
+
+### Added
+
+- **`bin/pdlc-loop.sh` 新增环境变量 `PDLC_LOOP_PLUGIN_DIR`**：claude 子进程默认加载本机已安装的插件——这次驱动是仓库里的新版，子进程加载的却是已安装的旧版，两版差了两个版本，运行记录里看不出来（只能整体替换 `PDLC_LOOP_CLAUDE_FLAGS` 塞进 `--plugin-dir` 才跑成）。设了就给每一步加 `--plugin-dir`，启动时打印、`run.json` 记 `plugin_dir`；目录不是插件、或用在 codex / custom 平台时按用法错退出
+- **`--status` 写出正在跑的命令**：运行中原来只写这一步开始前的阶段（「design · 第 1 步」），读不出在跑 tdd。运行记录多一个 `skill` 字段，显示为「design → pdlc-tdd · 第 1 步」；旧记录照旧
+
+### Tests
+
+- `tests/install-smoke.sh` +7：HTML 模板的结论表逐行对上 Markdown 模板，且有「PRD 性能需求 ↔ 性能预算」一节
+- `tests/loop-driver-check.sh` +9：`PDLC_LOOP_PLUGIN_DIR`（默认不加、每步带上、启动提示、`run.json`、两种用法错）与 `skill` 字段、`--status` 的显示
+- `tests/sql-tools-check.sh` +4：空文件、只有空白的文件、一份正常一份空，都退出 3
+- `tests/advance-check.sh` +3：本阶段的 `checks` 记进 history、review 之后仍能读到 tdd 当时的 `red_verified`、不跑检查的阶段记 `{}`
+
 ## [1.7.32] - 2026-12-19
 
 上一版的关联诊断只管多表关联；团队常踩的还有列上套函数、依赖子查询、OR 跨列、前导通配、深分页这几类单表写法。这一版在 MySQL 8.4 与 PostgreSQL 17 上逐个复现、量了修前修后，把它们加进 EXPLAIN 检查。

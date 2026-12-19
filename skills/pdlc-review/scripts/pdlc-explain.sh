@@ -29,7 +29,7 @@
 # 退出码：0 没有超阈值的全表扫描、整段扫描索引和排序（且每个都判断得了）
 #         1 有超阈值的项
 #         2 用法错误 / 文件读不了
-#         3 无法判定（认不出格式、文本格式的 EXPLAIN、不带 ANALYZE 又有过滤条件）——不是「没问题」
+#         3 无法判定（空文件、认不出格式、文本格式的 EXPLAIN、不带 ANALYZE 又有过滤条件）——不是「没问题」
 # 依赖 jq；兼容 macOS 自带的 bash 3.2。
 set -u
 
@@ -351,6 +351,15 @@ npat=0
 pat() { pats="${pats}- 🐢 $1"$'\n'; npat=$((npat + 1)); }
 for f in "${FILES[@]}"; do
     name="$(basename "$f")"
+    # 空文件：jq 读空输入不报错、什么也不输出，会被当成「没有问题」。多半是导出 EXPLAIN 的命令没跑成
+    # （变量没展开、连错库、重定向写错），Java + MySQL 真机评审时就这样报过一次「通过」。
+    # 紧跟在 EXPLAIN 之后的 SHOW WARNINGS 至少有一条 1003，也不会是空的
+    if ! grep -q '[^[:space:]]' "$f"; then
+        unknown=$((unknown + 1))
+        echo "· ${name}：空文件——多半是导出 EXPLAIN 的命令没跑成，检查导出命令后重导" >&2
+        notes="${notes}- ⚠️ ${name}：空文件，无法判定（导出 EXPLAIN 的命令没跑成）"$'\n'
+        continue
+    fi
     if ! out="$(jq -r --argjson min "$MIN" "$JQ" "$f" 2>/dev/null)"; then
         if is_warnings "$f"; then
             # 竖排（\G）时 Code 和 Message 分在两行，只认 Message 原文
