@@ -206,6 +206,9 @@ run_driver "$P" --status
 expect_out "--status 汇总收敛数" "收敛 2"
 expect_out "--status 每个功能一行" "F20260924-110002"
 grep -q '预计\|ETA' <<< "$OUT" && bad "--status 不该给预计完成时间" "$OUT" || ok "--status 不给预计完成时间"
+rec="$P/docs/.pdlc-state/_loop/$(cat "$P/docs/.pdlc-state/_loop/latest")/F20260924-110002.json"
+[[ "$(jq -r '.skill // ""' "$rec")" == review ]] && ok "运行记录写下每一步正在跑的命令（skill）" \
+    || bad "运行记录没有 skill 字段" "$(cat "$rec")"
 
 # ═══ 退出码与护栏 ═══
 echo ""
@@ -244,6 +247,22 @@ line="$(grep '	start	' "$STUB_LOG" | head -1)"
 grep -qF -- '/pdlc-review F20260924-130001 --autonomous' <<< "$line" && ok "命令是 /pdlc-review <ID> --autonomous" || bad "命令形态不对" "$line"
 grep -qF -- '--max-budget-usd 3' <<< "$line" && ok "带上预算" || bad "没带预算" "$line"
 grep -qF -- '--model sonnet' <<< "$line" && ok "按 skill 推荐的模型" || bad "没按推荐模型" "$line"
+grep -qF -- '--plugin-dir' <<< "$line" && bad "没设 PDLC_LOOP_PLUGIN_DIR 却加了 --plugin-dir" "$line" || ok "默认加载已安装的插件（不加 --plugin-dir）"
+# PDLC_LOOP_PLUGIN_DIR：子进程加载指定目录的插件（Java + MySQL 真机跑时，驱动是仓库里的新版、子进程却加载已安装的旧版，记录里看不出来）
+mkdir -p "$ROOT/plug dir/.claude-plugin" && printf '{"name":"pdlc"}\n' > "$ROOT/plug dir/.claude-plugin/plugin.json"
+mkstate "$P" F20260924-130002 impl pdlc-review
+: > "$STUB_LOG"
+PDLC_LOOP_PLUGIN_DIR="$ROOT/plug dir" run_driver "$P" F20260924-130002 --platform claude --max-budget-usd 3
+expect_rc "设了插件目录照常收敛" 0
+expect_out "启动时写明加载哪份插件" "插件：$ROOT/plug dir（--plugin-dir）"
+line="$(grep '	start	' "$STUB_LOG" | head -1)"
+grep -qF -- "--plugin-dir $ROOT/plug dir" <<< "$line" && ok "每一步带 --plugin-dir <插件目录>" || bad "没带 --plugin-dir" "$line"
+rj="$P/docs/.pdlc-state/_loop/$(cat "$P/docs/.pdlc-state/_loop/latest")/run.json"
+[[ "$(jq -r '.plugin_dir' "$rj")" == "$ROOT/plug dir" ]] && ok "run.json 记下插件目录" || bad "run.json 没记插件目录" "$(cat "$rj")"
+PDLC_LOOP_PLUGIN_DIR="$ROOT" run_driver "$P" F20260924-130002 --platform claude --max-budget-usd 3
+expect_rc "插件目录缺 .claude-plugin/plugin.json → 64" 64
+PDLC_LOOP_PLUGIN_DIR="$ROOT/plug dir" run_driver "$P" F20260924-130002 --platform codex
+expect_rc "PDLC_LOOP_PLUGIN_DIR 用在 codex 平台 → 64" 64
 
 # ═══ depends_on ═══
 echo ""
@@ -367,6 +386,10 @@ run_driver "$P" --status
 expect_out "驱动进程已不在 → 提示可能被中断" "中断"
 expect_out "单步过久 → 提示看日志" "日志"
 expect_out "运行中的功能标出阶段" "impl"
+# 记录里有正在跑的命令（skill）时一并写出：只写开始前的阶段，读不出这一步在跑什么
+jq '.skill = "review"' "$R/F20260924-160001.json" > "$R/x.tmp" && mv "$R/x.tmp" "$R/F20260924-160001.json"
+run_driver "$P" --status
+expect_out "运行中的功能写出正在跑的命令" "impl → pdlc-review · 第 2 步"
 
 echo "Test: --next 只打印下一步（loop-next / loop-run 的唯一映射）"
 P="$ROOT/next"

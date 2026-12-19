@@ -285,6 +285,10 @@
           <td><span class="st {{C5_CLASS}}">{{C5_STATE}}</span></td>
         </tr>
         <tr>
+          <td>迁移安全</td><td class="num">{{C6_TARGET}}</td><td class="num">{{C6_VALUE}}</td>
+          <td><span class="st {{C6_CLASS}}">{{C6_STATE}}</span></td>
+        </tr>
+        <tr>
           <td>PRD ↔ core_flows 对账</td><td>无漂移</td><td>{{C4_VALUE}}</td>
           <td><span class="st {{C4_CLASS}}">{{C4_STATE}}</span></td>
         </tr>
@@ -399,6 +403,17 @@
     </table>
   </div>
   <p class="hint">无漂移<b>且无不可判项</b>时才写「无漂移 ✅」。有不可判项时写「无漂移，但另有 N 份 PRD 不可判 ⚠️」，<b>不得判为 ✅</b> —— 否则就是宣称「这些 PRD 的流程都覆盖了」，而事实是它们根本没进闸门视野。</p>
+
+  <p><b>5.1 PRD 性能需求 ↔ 性能预算</b> —— PRD 里写了性能数字的路径应当出现在 <code>perf.budgets</code> 里，否则数字写了，没人量</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>PRD</th><th>性能需求</th><th>对应预算</th><th>判定</th></tr></thead>
+      <tbody>
+        <!-- 每条 PRD 性能需求一行；没进预算的用 st-warn「没进预算」并加 class="row-warn"；没有 PRD 写性能数字时整表换成一句「无性能需求可对账」 -->
+        {{PERF_RECONCILE_ROWS}}
+      </tbody>
+    </table>
+  </div>
 </section>
 
 <section id="s6">

@@ -521,6 +521,7 @@ bin/pdlc-loop.sh --status
 | `--max-steps N` | 每个功能至多几步，默认 4（3 段 + 1 步余量） |
 | `--max-budget-usd X` | claude 平台每次调用的预算上限，真跑必填 |
 | `--dry-run` | 只打印决策，不调用模型、不写任何东西 |
+| 环境变量 `PDLC_LOOP_PLUGIN_DIR` | claude 平台每一步加 `--plugin-dir <目录>`，替换本机已安装的同名插件（验仓库克隆里未安装的改动时用）；不设就加载已安装的版本。启动时打印、`run.json` 记 `plugin_dir` |
 
 - **护栏**：步数上限；某步 `last_phase_result.ok` 不是 `true` 即停（fail-stop）；`current_stage` 没变即停（stuck-stop）；收敛 = `next_step` 为 `pdlc-ship`，**绝不调用 ship / deploy**
 - **依赖**：按状态机 `relations.depends_on` 排先后，依赖没收敛就不跑依赖方，成环的全部跳过。并行时依赖方在被依赖方的 worktree 里接着跑（看得到它的改动）

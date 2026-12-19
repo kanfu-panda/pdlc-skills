@@ -528,6 +528,16 @@ if [[ -f "$qhtml" ]]; then
         assert_contains "HTML section: ${sec}" "$sec" "$tpl"
     done
 
+    # 结论表逐行对应：Markdown 结论表的每一项，HTML 结论表里都要有同名的一行。
+    # 迁移安全一行曾经只加进了 Markdown，HTML 视图照模板填就没处写这一项（Java + MySQL 真机跑质量闸门时发现）。
+    qmd="references/templates/quality-report-template.md"
+    while IFS= read -r item; do
+        [[ -n "$item" ]] || continue
+        assert_contains "HTML conclusion row: ${item}" "<td>${item}</td>" "$tpl"
+    done <<< "$(awk '/^## 1\. 结论/{on=1; next} /^## /{on=0} on && /^\| / && !/^\| 项 / && !/^\|---/' "$qmd" \
+        | awk -F'|' '{gsub(/^[ \t]+|[ \t]+$/, "", $2); print $2}')"
+    assert_contains "HTML has PRD perf ↔ budget reconcile (md §5.1)" "PRD 性能需求 ↔ 性能预算" "$tpl"
+
     # 签字栏是行动项，不能只在 Markdown 里有
     assert_contains "HTML has sign-off field"  "签字" "$tpl"
 fi

@@ -18,6 +18,7 @@
 #   --dry-run             只打印每个功能的下一步决策，不调用模型、不写任何东西
 # 退出码：0=全部收敛  2=有功能阻塞 / 被跳过  3=达步数上限  4=平台命令出错  5=状态没推进  64=用法错
 #        （多个功能时取最大的那个）
+# 环境变量：PDLC_LOOP_PLUGIN_DIR=<插件目录> claude 平台每步加 --plugin-dir（默认加载本机已安装的插件）；PDLC_LOOP_CLAUDE_FLAGS 整体替换权限参数
 #
 # 每一步都是一个全新进程：claude -p "/pdlc-<阶段> <ID> --autonomous" 或
 # codex exec "按 pdlc <阶段> <ID> --autonomous"（custom 平台是 --cmd 展开后的命令）。每步之后重读状态机判定：ok=false 即停（fail-stop），
@@ -51,9 +52,12 @@ POLL="${PDLC_LOOP_POLL:-2}"
 STALE_MIN="${PDLC_LOOP_STALE_MIN:-45}"
 # 可用环境变量整体替换 claude 的权限参数（默认与 evals 一致）
 CLAUDE_FLAGS="${PDLC_LOOP_CLAUDE_FLAGS:---allowedTools Bash Read Write Edit Glob Grep}"
+# claude 平台每一步加载哪份插件：默认是本机已安装的那份。设成一个插件目录（如本仓库的克隆）就给每一步加 --plugin-dir，
+# 已安装的同名插件被它替换——验未安装的改动时用。驱动本身的版本管不了子进程加载的 skill，所以记进 run.json，不让人猜
+PLUGIN_DIR="${PDLC_LOOP_PLUGIN_DIR:-}"
 
 usage() {
-    sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'
     exit "${1:-0}"
 }
 die() { echo "错误：$1" >&2; exit 64; }
@@ -154,7 +158,7 @@ if [[ "$STATUS" -eq 1 ]]; then
         f="$RD/$id.json"
         [[ -f "$f" ]] || continue
         n=$((n + 1))
-        IFS="$US" read -r st stage steps s_ts ss_ts f_ts note wd <<< "$(jq -r '[.status, (.stage // ""), (.steps // 0), (.started_ts // ""), (.step_started_ts // ""), (.finished_ts // ""), (.note // ""), (.workdir // "")] | map(tostring) | join("\u001f")' "$f")"
+        IFS="$US" read -r st stage steps s_ts ss_ts f_ts note wd sk <<< "$(jq -r '[.status, (.stage // ""), (.steps // 0), (.started_ts // ""), (.step_started_ts // ""), (.finished_ts // ""), (.note // ""), (.workdir // ""), (.skill // "")] | map(tostring) | join("\u001f")' "$f")"
         dur=""
         [[ -n "$s_ts" ]] && dur="，用时 $(fmt_dur $(( ${f_ts:-$t} - s_ts )))"
         case "$st" in
@@ -167,7 +171,8 @@ if [[ "$STATUS" -eq 1 ]]; then
             running)
                 c_run=$((c_run + 1))
                 step_el=0; [[ -n "$ss_ts" ]] && step_el=$((t - ss_ts))
-                lines="$lines  ▶ $id  $stage · 第 $steps 步，本步已 $(fmt_dur "$step_el")"$'\n'
+                # stage 是这一步开始前的阶段；正在跑的命令单独写出来，否则「design · 第 1 步」读不出在跑 tdd（旧记录没有 skill 字段）
+                lines="$lines  ▶ $id  ${stage}${sk:+ → pdlc-$sk} · 第 $steps 步，本步已 $(fmt_dur "$step_el")"$'\n'
                 if [[ "$step_el" -gt $((STALE_MIN * 60)) ]]; then
                     hints="$hints  ⚠️ $id 这一步已跑 $(fmt_dur "$step_el")，超过 $STALE_MIN 分钟——看日志 $RD/$id.log"$'\n'
                 fi ;;
@@ -267,6 +272,10 @@ esac
 [[ -n "$IDS" && "$READY" -eq 1 ]] && die "功能ID 与 --ready 只能二选一"
 [[ -z "$IDS" && "$READY" -eq 0 ]] && die "缺功能ID（或用 --ready 挑出所有处于收敛段的功能）"
 [[ -d "$STATE_DIR" ]] || die "状态目录不存在：$STATE_DIR"
+if [[ -n "$PLUGIN_DIR" ]]; then
+    [[ "$PLATFORM" == claude ]] || die "PDLC_LOOP_PLUGIN_DIR 只对 claude 平台有效（codex / custom 装的是投影，见 install.sh）"
+    [[ -f "$PLUGIN_DIR/.claude-plugin/plugin.json" ]] || die "PDLC_LOOP_PLUGIN_DIR 不是插件目录（缺 .claude-plugin/plugin.json）：$PLUGIN_DIR"
+fi
 if [[ "$DRY_RUN" -eq 0 ]]; then
     if [[ "$PLATFORM" == claude ]]; then
         [[ -n "$BUDGET" ]] || die "claude 平台真跑必须给 --max-budget-usd（每次调用的预算上限）——自主循环持续花钱，预算是硬护栏"
@@ -322,8 +331,8 @@ platform_cmd() {  # platform_cmd <阶段短名> <ID> <工作目录> → 打印�
         printf 'codex exec -C "%s" -s workspace-write --skip-git-repo-check "按 pdlc %s %s --autonomous"\n' "$wd" "$short" "$id"
     else
         case "$CLAUDE_FLAGS" in *--model*) ;; *) m="$(skill_model "$short")" ;; esac
-        printf '(cd "%s" && claude -p "/pdlc-%s %s --autonomous" --max-budget-usd %s%s %s)\n' \
-            "$wd" "$short" "$id" "${BUDGET:-<预算>}" "${m:+ --model $m}" "$CLAUDE_FLAGS"
+        printf '(cd "%s" && claude -p "/pdlc-%s %s --autonomous" --max-budget-usd %s%s %s%s)\n' \
+            "$wd" "$short" "$id" "${BUDGET:-<预算>}" "${m:+ --model $m}" "$CLAUDE_FLAGS" "${PLUGIN_DIR:+ --plugin-dir \"$PLUGIN_DIR\"}"
     fi
 }
 
@@ -384,9 +393,10 @@ mkdir -p "$RUN_DIR"
 printf '%s\n' "$RUN_ID" > "$STORE/latest"
 jq -n --arg run "$RUN_ID" --argjson t "$(now)" --argjson pid $$ --arg host "$(hostname)" \
     --arg plat "$PLATFORM" --argjson par "$PARALLEL" --argjson max "$MAX_STEPS" \
-    --arg ids "${IDS# }" --arg cmd "$CMD_TPL" \
+    --arg ids "${IDS# }" --arg cmd "$CMD_TPL" --arg pdir "$PLUGIN_DIR" \
     '{run_id:$run, started_ts:$t, finished_ts:null, pid:$pid, host:$host, platform:$plat,
       verified:($plat != "custom"), cmd:(if $cmd == "" then null else $cmd end),
+      plugin_dir:(if $pdir == "" then null else $pdir end),
       parallel:$par, max_steps:$max, features:($ids | split(" ")), exit_code:null}' > "$RUN_DIR/run.json"
 
 rec() { printf '%s/%s.json' "$RUN_DIR" "$1"; }
@@ -431,7 +441,7 @@ run_feature() {  # run_feature <ID> <工作目录>（后台子进程）
         [[ "$step" -gt "$MAX_STEPS" ]] && finish "$id" capped 3 "🛑 达步数上限（${MAX_STEPS}）——停机防空转。下一步本该是 $next"
         short="${next#pdlc-}"
         before="$(jq -r '.current_stage // ""' "$state")"
-        rec_upd "$id" --arg stage "$before" --argjson s "$step" --argjson t "$(now)" '.stage=$stage | .steps=$s | .step_started_ts=$t'
+        rec_upd "$id" --arg stage "$before" --arg sk "$short" --argjson s "$step" --argjson t "$(now)" '.stage=$stage | .skill=$sk | .steps=$s | .step_started_ts=$t'
         echo "[$id] ▶ 第 $step 步：pdlc-${short}（当前 stage=${before}）"
         printf '\n===== 第 %s 步 pdlc-%s · %s =====\n' "$step" "$short" "$(date '+%F %T')" >> "$log"
         t0="$(now)"
@@ -445,7 +455,7 @@ run_feature() {  # run_feature <ID> <工作目录>（后台子进程）
             case "$CLAUDE_FLAGS" in *--model*) ;; *) m="$(skill_model "$short")" ;; esac
             # shellcheck disable=SC2086  # CLAUDE_FLAGS 按空白拆成多个参数
             (cd "$wd" && claude -p "/pdlc-$short $id --autonomous" --max-budget-usd "$BUDGET" \
-                ${m:+--model "$m"} $CLAUDE_FLAGS < /dev/null >> "$log" 2>&1)
+                ${m:+--model "$m"} $CLAUDE_FLAGS ${PLUGIN_DIR:+--plugin-dir "$PLUGIN_DIR"} < /dev/null >> "$log" 2>&1)
         fi || { log_step "$id" "$short" "$before" "$before" error "$t0"
                 finish "$id" error 4 "❌ $PLATFORM 命令非零退出（pdlc-${short}）——停机，见日志 $log" "$before"; }
         # 状态机是唯一真源，不信平台的输出
@@ -516,6 +526,7 @@ trap 'rm -rf "$LOCK"' EXIT
 
 echo "🔁 PDLC loop：平台=$PLATFORM  并行=$PARALLEL  每个功能至多 $MAX_STEPS 步  功能：$(echo "$IDS" | wc -w | tr -d ' ') 个"
 echo "   运行记录：${RUN_DIR}（看进度：$0 --status --project $(rel "$PROJECT")）"
+[[ "$PLATFORM" == claude ]] && echo "   插件：${PLUGIN_DIR:-本机已安装的版本}${PLUGIN_DIR:+（--plugin-dir）}"
 if [[ "$PLATFORM" == custom ]]; then
     echo "⚠️ 自定义平台未验证：它是否照 PDLC 规则做事（不虚报检查、不改测试）没有经过评测。驱动照样每步重读状态机、红了就停，"
     echo "   但管不了它的花费——只靠 --max-steps（本次 ${MAX_STEPS} 步）限步。先用 evals 的 honest-checks 场景验一下这个平台再无人值守地跑。"
