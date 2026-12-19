@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **tdd 阶段改了测试却没列进 `--produced`，该测试不受指纹保护**：真机跑里子代理改了两个测试文件（单测和 E2E 测试），只把单测写进 `--produced`，E2E 测试实现阶段改了也不会被拦。现在项目根在 git 仓库里时，`pdlc-advance.sh` 会取工作区相对 HEAD 改动过或新增（含未跟踪）、路径像测试、又不在 `--produced` 里的文件一并记指纹，并在 stderr 列出；非 git 目录或没有 git 就跳过，已删除的文件不记。history 的 `produced` 仍只写模型自己列的清单
+
 ## [1.7.27] - 2026-12-19
 
 团队反馈开发同学多表关联写多了、MySQL 上性能大幅下降。在 MySQL 8.4 与 PostgreSQL 17 上建了同一套实验库（users 2 万、orders 20 万、order_items 60 万、payments 40 万），复现了五种常见的慢关联，修前修后都实测过。表多本身不是原因：18 张表链式关联的规划耗时和 6 张差不多。
