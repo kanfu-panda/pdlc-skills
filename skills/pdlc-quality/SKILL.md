@@ -1,6 +1,6 @@
 ---
 name: pdlc-quality
-description: 质量闸门——跑真实 check、对照质量目标、出可核对报告，由人签字放行
+description: 上线前想确认覆盖率、核心流程 E2E、lint、性能预算是否达标时用——跑真实 check、对照质量目标、出可核对报告，由人签字放行
 argument-hint: "[--init] [--autonomous]"
 allowed-tools: Read, Write, Edit, Glob, Grep, Bash
 layer: 3

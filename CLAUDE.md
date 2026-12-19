@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Repository purpose
 
-pdlc-skills is a **Claude Code plugin**. It exposes 38 standardized "Product Development Life Cycle" stages as slash commands (`/pdlc-feature`, `/pdlc-prd`, `/pdlc-tdd`, ..., `/pdlc-onboard`) covering PRD → Design → TDD → Implement → Review → Ship → Deploy → Retro and 24 specialized tools.
+pdlc-skills is a **Claude Code plugin**. It exposes 39 standardized "Product Development Life Cycle" stages as slash commands (`/pdlc-feature`, `/pdlc-prd`, `/pdlc-tdd`, ..., `/pdlc-onboard`) covering PRD → Design → TDD → Implement → Review → Ship → Deploy → Retro and 24 specialized tools.
 
 The repo is **both a plugin and a single-plugin marketplace** (so `claude plugin marketplace add github:kanfu-panda/pdlc-skills` registers it directly).
 
@@ -17,11 +17,11 @@ pdlc-skills/
 ├── .claude-plugin/
 │   ├── plugin.json                 ← plugin manifest (name, version, author, ...)
 │   └── marketplace.json            ← marketplace manifest (so the repo is also a marketplace)
-├── skills/                         ← 38 sub-skills (each = one slash command); every folder is self-contained
+├── skills/                         ← 39 sub-skills (each = one slash command); every folder is self-contained
 │   ├── pdlc-feature/SKILL.md       → /pdlc-feature
 │   ├── pdlc-prd/SKILL.md           → /pdlc-prd     (+ assets/: synced template copies)
 │   ├── pdlc-status/SKILL.md        → /pdlc-status  (+ scripts/: synced pdlc-state-lint.sh)
-│   └── ... (38 dirs total)
+│   └── ... (39 dirs total)
 ├── bin/
 │   ├── pdlc-statusline.sh          ← optional statusline segment (scanned by /pdlc-settings)
 │   ├── pdlc-state-lint.sh          ← state-machine contract check: read side (/pdlc-status · /pdlc-retro · /pdlc-relate) + every state-writing stage after it writes
@@ -35,7 +35,7 @@ pdlc-skills/
 ├── hooks/
 │   └── hooks.json                  ← plugin hooks (PreToolUse Write|Edit, Stop) → bin/pdlc-guard.sh; registered whenever the plugin is enabled, so the opt-in lives in the script
 ├── adapters/
-│   ├── sync_skills.py              ← inlines fragments + copies templates/scripts into skills/ (rerun after editing any of them)
+│   ├── sync_skills.py              ← inlines fragments + copies templates/scripts into skills/, and refreshes the scenario map in docs/usage-guide.md (rerun after editing any of them)
 │   ├── build_agent_skills.py       ← Agent Skills standard projection for non-Claude tools (install.sh --target agents)
 │   ├── build_codex.py              ← same projection, default output dist/codex (install.sh --target codex)
 │   └── codex-loop-run.sh           ← Codex entry point: bin/pdlc-loop.sh --platform codex
@@ -69,7 +69,7 @@ pdlc-skills/
 
 Every sub-skill at `skills/pdlc-<name>/SKILL.md` becomes the slash command `/pdlc-<name>` in Claude Code. The `pdlc-` prefix is **part of the skill name**, not a namespace separator. We chose this over the colon namespace `/pdlc:<name>` for two reasons:
 
-1. Visual distinctiveness — typing `/pdlc-` filters cleanly to all 38 PDLC commands; suffix-only names (`/feature`, `/fix`) collide with built-in commands and other plugins.
+1. Visual distinctiveness — typing `/pdlc-` filters cleanly to all 39 PDLC commands; suffix-only names (`/feature`, `/fix`) collide with built-in commands and other plugins.
 2. Backwards compatibility — matches the v1 mental model of `/pdlc-feature`.
 
 The full plugin namespace is `pdlc:pdlc-<name>` formally, but Claude Code's autocomplete simplifies to `/pdlc-<name>` since the suffix is unique. Both invocations route to the same skill.
@@ -121,7 +121,7 @@ shellcheck install.sh tests/*.sh bin/*.sh adapters/*.sh evals/run.sh \
   evals/fixtures/*/scenario.sh .githooks/pre-commit
 ```
 
-**All fifteen count** — 1346 assertions at the time of writing; run them for the current number rather
+**All fifteen count** — 1355 assertions at the time of writing; run them for the current number rather
 than trusting this one. The list above once named only two, which quietly documented a 221/304 gate;
 if you add a script under `tests/`, add it here too.
 
@@ -162,9 +162,9 @@ Why build-time: when a skill fires, the model is handed the skill's base directo
 
 ## Layer structure
 
-Sub-skills are grouped by `layer:` in frontmatter (the 38 names below all carry the `pdlc-` prefix):
+Sub-skills are grouped by `layer:` in frontmatter (the 39 names below all carry the `pdlc-` prefix):
 
-- **Layer 1 (3)**: `pdlc-feature`, `pdlc-fix`, `pdlc-status` — one-sentence-driven entry points
+- **Layer 1 (4)**: `pdlc-feature`, `pdlc-fix`, `pdlc-status`, `pdlc-help` — one-sentence-driven entry points (`pdlc-help` turns "I want to …" into the command to run)
 - **Layer 2 (11)**: `pdlc-prd`, `pdlc-design`, `pdlc-tdd`, `pdlc-implement`, `pdlc-review`, `pdlc-e2e`, `pdlc-refactor`, `pdlc-ship`, `pdlc-deploy`, `pdlc-retro`, `pdlc-task` — single-stage fine control
 - **Layer 3 (24)**: specialized tools (`pdlc-ui-design`, `pdlc-db-design`, `pdlc-arch`, `pdlc-lint`, `pdlc-perf`, `pdlc-security`, `pdlc-test-setup`, `pdlc-quality`, `pdlc-code-gen`, `pdlc-add-service`, `pdlc-add-app`, `pdlc-api-mock`, `pdlc-db-migrate`, `pdlc-i18n`, `pdlc-changelog`, `pdlc-standard`, `pdlc-relate`, `pdlc-bootstrap`, `pdlc-adopt`, `pdlc-onboard`, `pdlc-ui-design-pro`, `pdlc-loop-next`, `pdlc-loop-run`, `pdlc-settings`)
 
@@ -191,6 +191,7 @@ When the user invokes a `/pdlc-*` slash command in their project, the skill read
 
 - `docs/00_standards/coding/` — coding standards (read by `pdlc-prd` / `pdlc-implement` / `pdlc-tdd` / `pdlc-code-gen` / `pdlc-onboard`; optional)
 - `docs/00_standards/pdlc-hooks.yml` — opt-in switches for the Claude Code hooks (`state_write_guard`, `lint_on_stop`), written by `/pdlc-settings hooks on|off`; absent = hooks do nothing; template at `references/templates/pdlc-hooks-template.yml`; optional
+- `CLAUDE.md` / `AGENTS.md` (project root) — `/pdlc-adopt note` writes a short "this project uses PDLC" block between `<!-- pdlc:project-note:start … -->` / `<!-- pdlc:project-note:end -->` markers (template `references/templates/project-note-template.md`); a rerun replaces only that block, `note off` removes it, nothing outside the markers is touched. `/pdlc-adopt init` and `/pdlc-bootstrap` offer it at the end and write only on consent; optional
 - `docs/00_standards/test-commands.yml` — single source of the project's objective `check` commands (`unit` / `coverage` / `lint` / `e2e` / optional `perf`, whose non-zero exit means over budget, and optional `migration_lint` → `migration_safe`; those two only run at review and in quality), read by `pdlc-tdd` / `pdlc-implement` / `pdlc-review` and the loop drivers so `last_phase_result.checks` come from real exit codes, not model self-audit; template at `references/templates/test-commands-template.yml`; optional
 - `docs/01_requirements/prd/`
 - `docs/02_design/{api,database,architecture,ui-ux}/`

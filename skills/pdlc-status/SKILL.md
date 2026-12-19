@@ -1,6 +1,6 @@
 ---
 name: pdlc-status
-description: 查看项目 PDLC 状态总览（读 docs/.pdlc-state/ 输出进度）
+description: 查看各功能走到哪一步、哪个卡住了、下一步该跑什么（读 docs/.pdlc-state/ 输出进度）
 argument-hint: "[feature-id | --all]"
 allowed-tools: Read, Glob, Bash
 layer: 1

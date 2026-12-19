@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.7.34] - 2026-12-20
+
+功能多了以后，用户不知道遇到什么事该用哪个命令，项目里的 AI 换个会话也不知道这里用 PDLC。这一版补上入口：新增 `/pdlc-help`，一句话说想做什么，它看过项目现状再推荐命令；一张按场景分组的速查表覆盖全部 39 个命令；`/pdlc-adopt note` 往项目的 `CLAUDE.md` / `AGENTS.md` 写一段用法说明；README 开头直接列出能做什么。
+
+### Added
+
+- **`/pdlc-help`（第 39 个命令，放在第一层）**：带一句想做的事（如「接口偶发超时，日志里有死锁」）时，先只读地看项目现状——有没有代码、接入过没有、`test-commands.yml` 在不在、哪些功能卡在哪——再从速查表里挑命令、排先后，前置条件没满足的先推荐前置命令；不带参数时列出现在最该做的 1～3 件事。只推荐表里有的命令和参数，不写文件、不替人执行。在临时 Java 项目上真跑：推荐先导出 `SHOW ENGINE INNODB STATUS\G`、再 `/pdlc-adopt scan --locks`，按原因分流到 `/pdlc-fix` 或 `/pdlc-perf`，工作区无改动
+- **场景速查表**：按「开始用、做功能修 bug、性能与数据库、质量与安全、发布与复盘、设计与工程、治理与设置」分组，每行写「我想… / 用这个 / 会得到什么」，覆盖全部命令。唯一真源是 `references/templates/prompts/scenario-map.md`：`/pdlc-help` 构建时内联，`adapters/sync_skills.py` 同时把它刷新进使用手册新加的 §1.5（手册里那段由标记包住，勿手改，`--check` 会报漂移）
+- **`/pdlc-adopt note` / `note off`**：往项目根已有的 `CLAUDE.md` / `AGENTS.md` 写一段「本项目用 PDLC」的说明（都没有时，Claude Code 里建 `CLAUDE.md`，其它工具里建 `AGENTS.md`），由起止标记包住，重跑只换这一段，`off` 整段移除，段外不动。`/pdlc-adopt init` 和 `/pdlc-bootstrap` 收尾时问一句，同意才写。模板是 `references/templates/project-note-template.md`。放在 adopt 而不是 `/pdlc-settings`，是因为后者只在 Claude Code 里有，而 Codex、Cursor 用户恰恰最需要 `AGENTS.md` 里这段。真跑：写入、重跑（标记仍只有 1 对）、移除后工作区与原来逐字一致
+
+### Changed
+
+- **README 中英两版**：开头讲完理念后新增「能用它做什么」（9 个场景，各写一句话命令和得到什么）和「快速开始」，演示动图随之上移；原来排在后面的「新手路径」并入快速开始；升级、卸载、查看版本等次要安装命令收进折叠块；「质量闸门」里性能那一整段拆成「写下来 / 测出来 / 查得到 / 锁也算 / 改得稳」五条；模板清单按实际补全（原写 11 个，实际 14 份文档模板、4 份配置模板和质量报告 HTML）；开发者文档里的测试脚本数 12 改为 15；目标项目契约加上 `CLAUDE.md` / `AGENTS.md` 的说明段
+- **4 个命令的 description 补上「什么时候用」**，AI 选命令只看这一行：`/pdlc-perf`（接口慢、慢查询、多表关联变慢、偶发超时或死锁时）、`/pdlc-status`（各功能走到哪一步、哪个卡住了、下一步该跑什么）、`/pdlc-quality`（上线前想确认覆盖率、核心流程 E2E、lint、性能预算是否达标时）、`/pdlc-test-setup`（还没有 `test-commands.yml`、或测试 / lint 命令变了时）
+- 命令总数 38 → 39、第一层 3 → 4、标准投影 36 → 37，同步到 CLAUDE.md、CONTRIBUTING、ARCHITECTURE、GLOSSARY、方法论文档、使用手册、`install.sh` 提示与适配器说明
+
+### Tests
+
+- `tests/skills-selfcontained-check.sh` +8：速查表覆盖全部命令、表里没有不存在的命令、使用手册的区块与片段逐字一致（不复用同步脚本，自己解析）、`/pdlc-help` 内联了速查表；说明段模板首尾是起止标记、adopt 与 bootstrap 都引用它、说明段指向 `/pdlc-help`。反向验证：删一行、塞一个不存在的命令、手改手册区块，对应断言都变红
+- 计数断言随命令数更新：`install-smoke`（39 个命令、14 份模板、24 个片段）、两个适配器测试与评测驱动测试（投影 37 个）
+
 ## [1.7.33] - 2026-12-19
 
 在一个临时的 Java + MySQL 项目上，第一次用外部循环驱动无人值守地跑完 tdd → implement → review（3 步、约 6 分钟），再接着走质量报告、发布和部署手册。一路发现的插件问题这一版都修了。

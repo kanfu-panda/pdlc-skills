@@ -233,6 +233,41 @@ for sk in pdlc-status pdlc-retro pdlc-relate; do
     else bad "$sk 自带可执行的体检脚本"; fi
 done
 
+# ─── 场景速查表（/pdlc-help 与使用手册共用一份）───
+echo "Test: 场景速查表"
+MAP=references/templates/prompts/scenario-map.md
+missing=""; for d in skills/pdlc-*/; do n="$(basename "$d")"; grep -qF "\`/$n" "$MAP" || missing="$missing $n"; done
+if [ -z "$missing" ]; then ok "速查表覆盖全部命令"; else bad "速查表覆盖全部命令（加了命令要补进速查表）" "缺:$missing"; fi
+unknown=""
+while IFS= read -r n; do [ -d "skills/${n#/}" ] || unknown="$unknown ${n#/}"; done < <(grep -o '/pdlc-[a-z0-9-]*' "$MAP" | sort -u)
+if [ -z "$unknown" ]; then ok "速查表里没有不存在的命令"; else bad "速查表里没有不存在的命令" "不存在:$unknown"; fi
+# 不复用同步脚本：自己取片段正文（去掉首行来源注释）和手册里两个标记之间的内容，逐字比较
+region_same="$(python3 - "$MAP" docs/usage-guide.md <<'PY'
+import re, sys
+frag = re.sub(r"^<!--.*?-->\n\n?", "", open(sys.argv[1], encoding="utf-8").read(), count=1, flags=re.S).rstrip("\n")
+doc = open(sys.argv[2], encoding="utf-8").read()
+m = re.search(r"<!-- scenario-map:start[^\n]*-->\n(.*?)\n<!-- scenario-map:end -->", doc, re.S)
+print("yes" if m and m.group(1) == frag else "no")
+PY
+)"
+if [ "$region_same" = yes ]; then ok "使用手册的速查表区块与片段逐字一致"
+else bad "使用手册的速查表区块与片段逐字一致（改了片段要重跑同步，区块不要手改）"; fi
+if grep -qF '<!-- @include templates/prompts/scenario-map.md' skills/pdlc-help/SKILL.md; then ok "pdlc-help 内联了速查表"
+else bad "pdlc-help 内联了速查表"; fi
+
+# ─── 项目 AI 说明段（/pdlc-adopt note 与 /pdlc-bootstrap 共用模板）───
+echo "Test: 项目 AI 说明段"
+NOTE=references/templates/project-note-template.md
+note_first="$(head -1 "$NOTE")"; note_last="$(tail -1 "$NOTE")"
+if [[ "$note_first" == "<!-- pdlc:project-note:start"* && "$note_last" == "<!-- pdlc:project-note:end -->" ]]; then
+    ok "说明段模板首尾是起止标记（重跑只换这一段、note off 能整段删）"
+else bad "说明段模板首尾是起止标记"; fi
+for sk in pdlc-adopt pdlc-bootstrap; do
+    if grep -qF "\`assets/project-note-template.md\`" "skills/$sk/SKILL.md"; then ok "$sk 引用说明段模板"
+    else bad "$sk 引用说明段模板"; fi
+done
+if grep -qF '/pdlc-help' "$NOTE"; then ok "说明段指向 /pdlc-help"; else bad "说明段指向 /pdlc-help"; fi
+
 echo ""
 echo "Final: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

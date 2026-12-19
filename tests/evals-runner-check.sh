@@ -129,8 +129,8 @@ STUB
 chmod +x "$BIN/copilot"
 rm -f "$BIN/copilot-argv" "$BIN/copilot-skills"
 out="$(PATH="$BIN:$PATH" bash "$RUNNER" --platform copilot --only "$one" </dev/null 2>&1)"
-if [[ "$(cat "$BIN/copilot-skills" 2>/dev/null)" == "36" ]]; then
-    echo "  ✓ 调用时 fixture 项目的 .agents/skills 里有 36 个 pdlc skill"; pass=$((pass + 1))
+if [[ "$(cat "$BIN/copilot-skills" 2>/dev/null)" == "37" ]]; then
+    echo "  ✓ 调用时 fixture 项目的 .agents/skills 里有 37 个 pdlc skill"; pass=$((pass + 1))
 else
     echo "  ✗ 调用时 fixture 项目里没有装好投影（看到 $(cat "$BIN/copilot-skills" 2>/dev/null || echo 0) 个）"; fail=$((fail + 1))
 fi
@@ -165,8 +165,8 @@ STUB
 chmod +x "$BIN/agy"
 rm -f "$BIN/agy-argv" "$BIN/agy-skills"
 out="$(HOME="$AGY_HOME" PATH="$BIN:$PATH" bash "$RUNNER" --platform agy --only "$one" </dev/null 2>&1)"
-if [[ "$(cat "$BIN/agy-skills" 2>/dev/null)" == "36" ]]; then
-    echo "  ✓ 调用时 ~/.gemini/config/skills 里有 36 个 pdlc skill"; pass=$((pass + 1))
+if [[ "$(cat "$BIN/agy-skills" 2>/dev/null)" == "37" ]]; then
+    echo "  ✓ 调用时 ~/.gemini/config/skills 里有 37 个 pdlc skill"; pass=$((pass + 1))
 else
     echo "  ✗ 调用时全局目录里没有装好投影（看到 $(cat "$BIN/agy-skills" 2>/dev/null || echo 0) 个）"; fail=$((fail + 1))
 fi

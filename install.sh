@@ -64,7 +64,7 @@ Usage:
   bash install.sh --target agents --dest DIR     ... into any skills directory (e.g. .cursor/skills)
   bash install.sh --target agents [...] --uninstall   Remove them again
 
-After install, restart Claude Code and type \`/pdlc-\`. You should see 38
+After install, restart Claude Code and type \`/pdlc-\`. You should see 39
 sub-commands like /pdlc-feature, /pdlc-prd, /pdlc-tdd, ...
 
 --target codex builds the adapter (see
@@ -84,7 +84,7 @@ Remote (no clone) install one-liners:
   curl -fsSL https://raw.githubusercontent.com/${GITHUB_OWNER}/${GITHUB_REPO}/main/install.sh | bash -s -- --global
   curl -fsSL https://raw.githubusercontent.com/${GITHUB_OWNER}/${GITHUB_REPO}/main/install.sh | bash -s -- --target agents
 
-Or with the generic Agent Skills installer (36 skills, any supported tool):
+Or with the generic Agent Skills installer (37 skills, any supported tool):
   npx skills add ${GITHUB_OWNER}/${GITHUB_REPO}
 
 Equivalent native commands:
@@ -432,7 +432,7 @@ case "$ACTION" in
     echo ""
     echo "✅ Done."
     echo ""
-    echo "Restart Claude Code, then type /pdlc- to see all 38 sub-commands."
+    echo "Restart Claude Code, then type /pdlc- to see all 39 sub-commands."
     echo ""
     echo "⭐ If pdlc helps you ship, a star helps others find it:"
     echo "   https://github.com/kanfu-panda/pdlc-skills"

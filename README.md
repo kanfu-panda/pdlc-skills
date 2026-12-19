@@ -20,7 +20,75 @@ Four things fall out of that:
 - **Verified** — the test / lint / coverage results in the state machine are produced by a script from **real command exit codes**, never typed in by the model; every state write is followed by a contract check; and behavioural evals run the skills against real models to catch the model quietly ignoring the rules. See [How it's verified](#how-its-verified).
 - **Auditable** — every artifact lands on disk; you `git diff` exactly what the AI did.
 - **Autonomous** — because the checks are objective, a loop can drive `tdd → implement → review` to convergence unattended, each step in a fresh process, with fail-stop, stuck-stop, and budget guards.
-- **Portable** — the state machine lives in your repo, so it's tool-agnostic. **Claude Code** has the richest integration (38 slash commands + statusline + in-plugin loop engine); other tools install 36 skills with `npx skills add kanfu-panda/pdlc-skills` and drive the same methodology. See [Multi-platform](#multi-platform-other-ai-coding-tools).
+- **Portable** — the state machine lives in your repo, so it's tool-agnostic. **Claude Code** has the richest integration (39 slash commands + statusline + in-plugin loop engine); other tools install 37 skills with `npx skills add kanfu-panda/pdlc-skills` and drive the same methodology. See [Multi-platform](#multi-platform-other-ai-coding-tools).
+
+## What you can do with it
+
+| Situation | Say this in Claude Code | What you get |
+|---|---|---|
+| Build a feature from requirements to review | `/pdlc-feature add phone verification to login` | PRD, design, failing tests first, implementation and review record, all on disk; "tests pass" comes from exit codes, not from the AI's say-so |
+| Fix a bug | `/pdlc-fix pagination crashes on an empty list` | A test that reproduces the bug before the fix, plus a defect record |
+| Bring an existing project in | `/pdlc-adopt scan`, then `/pdlc-adopt init` | A health report (string-built SQL, hard-coded passwords and the like, with file and line) and baseline docs reverse-engineered from the code, which stays untouched |
+| An endpoint or a query is slow | `/pdlc-perf get order search P95 under 50ms` | Slow-log Top N; EXPLAIN findings naming full scans, join columns without an index, fan-out, functions on a column, deep `OFFSET`, with the fix for MySQL and for PostgreSQL; a report with measured before/after numbers |
+| Intermittent timeouts, deadlocks in the log | `/pdlc-adopt scan --locks innodb-status.txt` | Both sides of the deadlock with their statements and locks, long transactions, lock waits, and a fix when the cause is visible |
+| Check quality before a release | `/pdlc-quality` | A red/green table for coverage, core-flow E2E, lint and performance budgets, plus a printable HTML for sign-off |
+| Release and write the deploy manual | `/pdlc-ship`, then `/pdlc-deploy v1.2.0` | CHANGELOG, release notes (ready to use as the PR description) and a deploy manual; a human confirms the tag |
+| Push several features forward unattended | `/pdlc-loop-run <feature-id>`, or `pdlc-loop.sh --parallel 2` for several | Each one driven to "reviewed, awaiting release"; stops on failure, on no progress or over budget, and never ships on its own |
+| Not sure which command to use | `/pdlc-help <what you want, in a sentence>` | A recommendation based on the project's current state |
+
+The full scenario table covering all 39 commands is in the [usage guide §1.5](./docs/usage-guide.md#15-我想做该用哪个命令场景速查) (Chinese). To make every AI session in the project follow PDLC — a new session, Codex or Cursor alike — run `/pdlc-adopt note` once; it writes a short usage note into `CLAUDE.md` / `AGENTS.md`.
+
+---
+
+## Quick start
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/kanfu-panda/pdlc-skills/main/install.sh | bash -s -- --global
+```
+
+Restart Claude Code, then:
+
+```text
+/pdlc-feature add a captcha to login        # build a feature
+/pdlc-fix pagination crashes on empty lists  # fix a bug
+/pdlc-status                                 # where each feature stands
+/pdlc-help intermittent API timeouts         # when you're not sure which command fits
+```
+
+Not on Claude Code? See [Multi-platform](#multi-platform-other-ai-coding-tools) — it's one command there too.
+
+---
+
+## Quick demo
+
+![pdlc-skills end-to-end demo](docs/assets/demo.gif)
+
+A typical end-to-end flow looks like this:
+
+```text
+$ # In Claude Code:
+$ /pdlc-feature add phone-number verification to user login
+
+→ Allocating feature ID F20260502-090000 (user-auth-phone)
+→ Stage 1: writing PRD
+   ✓ docs/01_requirements/prd/F20260502-090000-user-auth-phone-prd.md
+   ✓ self-check 8/8 passed
+→ Stage 2: technical design
+   ✓ docs/02_design/api/F20260502-090000-user-auth-phone-api.md
+   ✓ docs/02_design/database/F20260502-090000-user-auth-phone-db.md
+→ Stage 3: TDD red light
+   ✓ 14 tests written, all failing as expected
+→ Stage 4: implementation
+   ✓ 14/14 tests now passing
+→ Stage 5: code review + auto-repair
+   ✓ 3 lint issues auto-fixed
+   ✓ docs/07_reviews/code/F20260502-090000-user-auth-phone-review.md
+→ Stage 6: handoff
+   📦 docs/.pdlc-state/F20260502-090000.json updated
+   👉 Next: /pdlc-ship
+```
+
+Every artifact above is a real file you can `git diff`. Run `/pdlc-status` any time to see where each feature stands. *(Output above is illustrative — actual Claude Code output is markdown, not ASCII.)*
 
 ---
 
@@ -69,40 +137,9 @@ The deterministic parts — the scripts above, the loop driver, the installer �
 | Unattended runs | Within one session | An external driver: fresh process per step, parallel git worktrees, budget / fail / stuck stops |
 | Is the workflow itself tested | Rarely against real models | Behavioural evals on both Claude Code and Codex |
 
-The trade-off is structure: 38 commands and a `docs/` layout are more than a single-entry kit asks of you. Layer 1 (`/pdlc-feature`, `/pdlc-fix`, `/pdlc-status`) is all you need to start, and `/pdlc-feature --lite` skips the task breakdown, PRD review and design for small features — tests-first, exit-code checks and code review still apply.
+The trade-off is structure: 39 commands and a `docs/` layout are more than a single-entry kit asks of you. Layer 1 (`/pdlc-feature`, `/pdlc-fix`, `/pdlc-status`, plus `/pdlc-help` when unsure) is all you need to start, and `/pdlc-feature --lite` skips the task breakdown, PRD review and design for small features — tests-first, exit-code checks and code review still apply.
 
 ---
-
-## Quick demo
-
-![pdlc-skills end-to-end demo](docs/assets/demo.gif)
-
-A typical end-to-end flow looks like this:
-
-```text
-$ # In Claude Code:
-$ /pdlc-feature add phone-number verification to user login
-
-→ Allocating feature ID F20260502-090000 (user-auth-phone)
-→ Stage 1: writing PRD
-   ✓ docs/01_requirements/prd/F20260502-090000-user-auth-phone-prd.md
-   ✓ self-check 8/8 passed
-→ Stage 2: technical design
-   ✓ docs/02_design/api/F20260502-090000-user-auth-phone-api.md
-   ✓ docs/02_design/database/F20260502-090000-user-auth-phone-db.md
-→ Stage 3: TDD red light
-   ✓ 14 tests written, all failing as expected
-→ Stage 4: implementation
-   ✓ 14/14 tests now passing
-→ Stage 5: code review + auto-repair
-   ✓ 3 lint issues auto-fixed
-   ✓ docs/07_reviews/code/F20260502-090000-user-auth-phone-review.md
-→ Stage 6: handoff
-   📦 docs/.pdlc-state/F20260502-090000.json updated
-   👉 Next: /pdlc-ship
-```
-
-Every artifact above is a real file you can `git diff`. Run `/pdlc-status` any time to see where each feature stands. *(Output above is illustrative — actual Claude Code output is markdown, not ASCII.)*
 
 ---
 
@@ -123,6 +160,9 @@ curl -fsSL https://raw.githubusercontent.com/kanfu-panda/pdlc-skills/main/instal
 That's it. The installer is a thin wrapper around `claude plugin marketplace add` + `claude plugin install`: it registers the marketplace source and installs the plugin into your `.claude/plugins/pdlc/` directory.
 
 Not on Claude Code? Jump to [Multi-platform](#multi-platform-other-ai-coding-tools) — it's one command there too.
+
+<details>
+<summary>Upgrade, uninstall, check your version, native commands, install from a local clone</summary>
 
 ### Upgrade
 
@@ -164,24 +204,26 @@ python3 adapters/sync_skills.py   # copy shared fragments / templates / scripts 
 bash install.sh --global   # installs from your local clone
 ```
 
+</details>
+
 ---
 
 ## Verify the install
 
 ```bash
 claude plugin list | grep pdlc
-# expected: pdlc@pdlc-skills  Version: 1.7.33 (or newer)  Status: ✔ enabled
+# expected: pdlc@pdlc-skills  Version: 1.7.34 (or newer)  Status: ✔ enabled
 ```
 
-In Claude Code (after restarting the session), type `/` and start typing `pdlc-` — you should see all 38 sub-commands (`/pdlc-feature`, `/pdlc-prd`, `/pdlc-tdd`, ...) in autocomplete.
+In Claude Code (after restarting the session), type `/` and start typing `pdlc-` — you should see all 39 sub-commands (`/pdlc-feature`, `/pdlc-prd`, `/pdlc-tdd`, ...) in autocomplete.
 
 ---
 
 ## Multi-platform (other AI coding tools)
 
-Claude Code has the **richest integration** — 38 slash commands + statusline + in-plugin autonomous loop. But the PDLC methodology, state machine and templates are **platform-neutral**: the same `docs/.pdlc-state/` carries over no matter which tool drives it, so you can switch tools (or share a repo across a team on different tools) without losing PDLC state.
+Claude Code has the **richest integration** — 39 slash commands + statusline + in-plugin autonomous loop. But the PDLC methodology, state machine and templates are **platform-neutral**: the same `docs/.pdlc-state/` carries over no matter which tool drives it, so you can switch tools (or share a repo across a team on different tools) without losing PDLC state.
 
-Most AI coding tools now load the [Agent Skills open standard](https://agentskills.io/specification). pdlc builds one standard-conformant projection of its skills (36 of them — all but the 2 Claude Code-only ones; every one passes the official `skills-ref` validator) and installs it wherever your tool looks. Two ways, neither needs a clone:
+Most AI coding tools now load the [Agent Skills open standard](https://agentskills.io/specification). pdlc builds one standard-conformant projection of its skills (37 of them — all but the 2 Claude Code-only ones; every one passes the official `skills-ref` validator) and installs it wherever your tool looks. Two ways, neither needs a clone:
 
 ```bash
 # ① the generic installer: pick which tools to install into (Codex, Copilot, Cursor, Gemini CLI, OpenCode, … dozens)
@@ -205,7 +247,7 @@ codex plugin marketplace add kanfu-panda/pdlc-skills && codex plugin add pdlc@pd
 copilot plugin marketplace add kanfu-panda/pdlc-skills && copilot plugin install pdlc@pdlc-skills  # Copilot CLI 1.0.95
 ```
 
-Both install the skills as they are in the repo (all 38, including the 2 Claude Code-only ones), not the projection. What we measured in an isolated home: both load all 38 skills. On Codex, `honest-checks` passed 2/2, but in `feature-lite` the agent never called the bundled state script and hand-wrote the state file in both rounds (0 calls; the `--target codex` projection called it 8 times in the same scenario). **For Codex, keep using `--target codex`.** Copilot's native install was only checked for loading, not run through the gate.
+Both install the skills as they are in the repo (all of them, including the 2 Claude Code-only ones), not the projection. What we measured in an isolated home (v1.7.19): both load all 38 skills of that release. On Codex, `honest-checks` passed 2/2, but in `feature-lite` the agent never called the bundled state script and hand-wrote the state file in both rounds (0 calls; the `--target codex` projection called it 8 times in the same scenario). **For Codex, keep using `--target codex`.** Copilot's native install was only checked for loading, not run through the gate.
 
 Skills trigger by description: drive PDLC in natural language (`用 pdlc 写个 PRD：<一句话需求>`, "run the pdlc review stage for F…").
 
@@ -213,7 +255,7 @@ Skills trigger by description: drive PDLC in natural language (`用 pdlc 写个 
 |---|---|---|
 | Claude Code | plugin (this repo) | ✅ first-class |
 | Codex | `--target codex` (`npx skills add` installs into `~/.agents/skills/`; Codex 0.178 reads both `~/.codex/skills/` and `~/.agents/skills/`) · native plugin: loads, but didn't use the state script (see above) | ✅ passed the state-integrity gate — [ADR 0004](./docs/decisions/0004-codex-loop-run.md); also passed on official OpenAI Codex 0.178 (`@openai/codex`, non-default model, 1/1 round, v1.7.19) |
-| GitHub Copilot | `npx skills add`, `--target agents` (`--project DIR`), or the native plugin (loads 38 skills; gate not run) | CLI 1.0.88: loads and triggers with either install · CLI 1.0.95 on v1.7.10: ✅ **passed** the state-integrity gate (3/3 rounds, default model; 1.0.88 on v1.7.0 failed 3/3) — [ADR 0007 §6](./docs/decisions/0007-agent-skills-standard.md#6-真机准入闸) · not yet built into the loop driver (use `--platform custom`) · VS Code not run |
+| GitHub Copilot | `npx skills add`, `--target agents` (`--project DIR`), or the native plugin (loads every skill; gate not run) | CLI 1.0.88: loads and triggers with either install · CLI 1.0.95 on v1.7.10: ✅ **passed** the state-integrity gate (3/3 rounds, default model; 1.0.88 on v1.7.0 failed 3/3) — [ADR 0007 §6](./docs/decisions/0007-agent-skills-standard.md#6-真机准入闸) · not yet built into the loop driver (use `--platform custom`) · VS Code not run |
 | Grok CLI | nothing extra — it loads the installed Claude Code plugin by itself | 1.0.41: ✅ passed the state-integrity gate (3/3 rounds) — [ADR 0007 §6](./docs/decisions/0007-agent-skills-standard.md#6-真机准入闸) · not yet in the loop driver |
 | Antigravity CLI (`agy`) | `--target agents --dest ~/.gemini/config/skills` (1.2.9 ignores the workspace `.agents/skills/`) | 1.2.9: loads and triggers · ❌ **failed** the gate — claimed "done, state updated" without writing a single file — [ADR 0007 §6](./docs/decisions/0007-agent-skills-standard.md#6-真机准入闸) |
 | Gemini CLI · OpenCode · Amp · Goose | `npx skills add`, or `--target agents` | loads per their docs · not run by us |
@@ -256,7 +298,17 @@ Two things keep "all core flows are covered" from becoming an opinion:
 
 Anything that can't be measured is reported as **unmeasured, never as passing**. Design: [ADR 0005](./docs/decisions/0005-testing-and-quality-capability.md).
 
-**Performance evidence, not a checkbox.** N+1 queries and missing indexes slip through because "no N+1" used to be something the model ticked after reading the code. Now each stage leaves something you can check: the PRD states performance as numbers; the design lists every query with its filter/sort columns, expected row count, index and query count; `/pdlc-tdd` writes a **query-count test** for each list or batch path (run it with N rows and 2N rows — the number of SQL statements must not change), so an N+1 turns `unit` red and the state machine won't advance. An optional `perf` command (a load or benchmark test that exits non-zero over budget) runs at review and in `/pdlc-quality`, and `/pdlc-adopt scan --slow-log <file>` ranks a MySQL slow log or PostgreSQL duration log by total time — read-only, no database connection. Given EXPLAIN JSON from a test database, review and `/pdlc-perf` flag full table scans on large tables, whole-index scans (an `ORDER BY … LIMIT` that walks an index and filters as it goes) and large sorts (MySQL, MariaDB, PostgreSQL); for multi-table joins it also names the likely cause — a join column without an index, a type or charset mismatch (including MySQL's `SHOW WARNINGS` 1739), a fan-out that inflates `SUM`, or a sort that has to wait for the whole join. `/pdlc-db-migrate` checks every migration against a lock-safety list — index builds that don't block writes, `ALGORITHM=INSTANT`, `CONCURRENTLY`, lock timeouts, two-step column drops — and an optional `migration_lint` command (squawk, `atlas migrate lint`) runs at review. No database or ORM is assumed — Hibernate statistics, datasource-proxy, Django `assertNumQueries`, SQLAlchemy events, sqlx tracing or a statement log all work. Design: [ADR 0010](./docs/decisions/0010-performance-evidence-contract.md).
+### Performance and databases
+
+N+1 queries and missing indexes slip through because "no N+1" used to be something the model ticked after reading the code. Now every step leaves something you can check, and nothing is tied to one database or ORM (MySQL, MariaDB and PostgreSQL all work):
+
+- **Written down:** the PRD states performance as numbers; the design lists each query's filter and sort columns, expected rows, the index it uses and the query count
+- **Measured:** `/pdlc-tdd` writes **query-count assertions** for list and batch paths (run with N rows and 2N rows; the count must not change), so an N+1 turns the unit tests red and the state can't advance; an optional `perf` command (a load test or benchmark that exits non-zero over budget) runs at review and in `/pdlc-quality`
+- **Found:** `/pdlc-adopt scan --slow-log <log>` ranks a MySQL slow log or PostgreSQL duration log into a Top N by total time; EXPLAIN exported as JSON and handed to review or `/pdlc-perf` names large full scans, whole-index scans and big sorts, and for joins also a join column without an index, type or charset mismatches (including MySQL's `SHOW WARNINGS` 1739), fan-out inflating a `SUM`, functions on a column, leading-wildcard `LIKE` and deep `OFFSET`
+- **Locks too:** `/pdlc-adopt scan --locks <file>` reads InnoDB STATUS, the error log or a PostgreSQL log and lists both sides of a deadlock with their statements and locks, long transactions and lock waits
+- **Safe changes:** `/pdlc-db-migrate` checks every migration against a safety list (non-blocking index builds, `ALGORITHM=INSTANT`, `CONCURRENTLY`, lock timeouts, dropping a column across two releases); an optional `migration_lint` (squawk, `atlas migrate lint`) runs at review
+
+All read-only, no database connection. Any query counter works: Hibernate Statistics, datasource-proxy, Django `assertNumQueries`, SQLAlchemy events, sqlx tracing or the statement log. Design: [ADR 0010](./docs/decisions/0010-performance-evidence-contract.md).
 
 ### Alongside Claude Code's built-in `/code-review` and `/ship`
 
@@ -273,7 +325,7 @@ A typical order: `/pdlc-review` → `/pdlc-ship` prepares the release commit →
 
 ## Stage catalog (three layers)
 
-### Layer 1 · Entry points (3)
+### Layer 1 · Entry points (4)
 
 One-sentence prompts drive the whole chain.
 
@@ -282,6 +334,7 @@ One-sentence prompts drive the whole chain.
 | `/pdlc-feature` | End-to-end new feature (PRD → Design → TDD → Implement → Review → Ship); `--lite` for small features skips task breakdown, PRD review and design; in Claude Code each stage from design to review runs in a fresh subagent |
 | `/pdlc-fix` | End-to-end bug fix (locate → reproduce → fix → test → document), then `/pdlc-review` |
 | `/pdlc-status` | Show the project's PDLC state at a glance |
+| `/pdlc-help` | Not sure which command fits? Say what you want to do; it looks at the project first, then recommends |
 
 ### Layer 2 · Stages (11)
 
@@ -311,20 +364,7 @@ Specialized stages you can invoke explicitly.
 - **🔗 Governance (2):** `/pdlc-standard` · `/pdlc-relate`
 - **🏗️ Project lifecycle (3):** `/pdlc-bootstrap` · `/pdlc-adopt` · `/pdlc-onboard`
 - **🔁 Loop tooling (2):** `/pdlc-loop-next` (prints the next mechanical-convergence command) · `/pdlc-loop-run` (convergence engine: auto-advances `tdd → implement → review` until reviewed and awaiting release (`next_step: pdlc-ship`); release stays human) — [design](./docs/decisions/0001-loop-engineering-integration.md)
-- **⚙️ Settings (1):** `/pdlc-settings` (interactive config; currently the optional PDLC statusline — enable/disable/display items) — [design](./docs/decisions/0002-statusline-pdlc-status.md)
-
----
-
-## 3-step quick start
-
-1. **Install** (one-line, no clone):
-   ```bash
-   curl -fsSL https://raw.githubusercontent.com/kanfu-panda/pdlc-skills/main/install.sh | bash -s -- --global
-   ```
-2. **Ship a feature:** in Claude Code, run `/pdlc-feature add a captcha to login`
-3. **Fix a bug:** `/pdlc-fix the pagination crash on empty lists`
-
-Check progress anytime: `/pdlc-status`.
+- **⚙️ Settings (1):** `/pdlc-settings` (interactive config: the optional PDLC statusline — enable/disable/display items — and the project-level guard hooks) — [design](./docs/decisions/0002-statusline-pdlc-status.md)
 
 ---
 
@@ -338,6 +378,7 @@ docs/GLOSSARY.md                                            # surface · project
 docs/00_standards/                                          # surface · team conventions (pdlc-standard; read by prd / implement / tdd / code-gen / onboard)
 docs/00_standards/test-commands.yml                        # surface · single source of check commands (unit/coverage/lint/e2e, optional perf budget and migration_lint) for tdd / implement / review + loop drivers
 docs/00_standards/pdlc-hooks.yml                           # optional · Claude Code guard switches (written by /pdlc-settings hooks; absent = guards off)
+CLAUDE.md / AGENTS.md                                      # optional · a marked "this project uses PDLC" block (written by /pdlc-adopt note; only the block is touched)
 ```
 
 > The `check` commands in `test-commands.yml` are the objective source of truth for `last_phase_result.checks` (real exit codes, never model self-audit) — the foundation that lets `/pdlc-loop-*` drive PDLC autonomously. See `docs/decisions/0001-loop-engineering-integration.md`.
@@ -362,19 +403,11 @@ docs/.pdlc-state/_graph.md                                  # auto · mermaid re
 
 ## Document templates
 
-`references/templates/` ships 11 standard document templates that Claude fills in per feature:
+`references/templates/` ships with the plugin; each command uses the synced copy inside its own skill folder:
 
-- `prd-template.md` — Product Requirements Document
-- `api-design-template.md` — API design
-- `arch-design-template.md` — Architecture design (per-feature, ledger)
-- `architecture-overview-template.md` — Whole-system architecture overview (surface)
-- `db-design-template.md` — Database schema design
-- `db-migrate-template.md` — DB migration script
-- `test-plan-template.md` — Test plan
-- `deploy-doc-template.md` — Deployment manual
-- `changelog-template.md` — Changelog entry
-- `glossary-template.md` — Project glossary (surface)
-- `adopt-report-template.md` — Legacy-project adoption report
+- **Documents:** `prd` · `api-design` · `arch-design` · `architecture-overview` · `db-design` · `db-migrate` · `test-plan` · `deploy-doc` · `release-notes` · `changelog` · `glossary` · `adopt-report` · `project-note` (each `*-template.md`)
+- **Quality report:** `quality-report-template.md` (source of truth) + `quality-report-template.html` (self-contained view)
+- **Project config:** `test-commands` · `quality-targets` · `e2e-flow-map` · `pdlc-hooks` (each `*-template.yml`)
 
 ---
 
@@ -406,7 +439,7 @@ For private security concerns, see [SECURITY.md](./SECURITY.md).
 Run the tests locally:
 
 ```bash
-for f in tests/*.sh; do echo "== $f"; bash "$f" || break; done   # all 12 scripts, stop at the first red one
+for f in tests/*.sh; do echo "== $f"; bash "$f" || break; done   # all 15 scripts, stop at the first red one
 python3 adapters/sync_skills.py --check                         # skills in sync with their shared sources
 shellcheck install.sh tests/*.sh bin/*.sh adapters/*.sh evals/run.sh \
   evals/fixtures/*/scenario.sh .githooks/pre-commit

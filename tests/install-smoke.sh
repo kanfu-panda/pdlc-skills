@@ -76,7 +76,7 @@ echo "Test: skills/ layout"
 assert_exists "skills/ directory exists" "skills"
 
 skill_count=$(find skills -mindepth 1 -maxdepth 1 -type d | wc -l | tr -d ' ')
-assert_eq "exactly 38 sub-skill directories" "38" "$skill_count"
+assert_eq "exactly 39 sub-skill directories" "39" "$skill_count"
 
 for name in pdlc-feature pdlc-fix pdlc-status pdlc-prd pdlc-design pdlc-tdd pdlc-implement pdlc-review pdlc-ship pdlc-standard pdlc-relate pdlc-loop-next pdlc-loop-run pdlc-settings; do
     assert_exists "skills/$name/SKILL.md exists" "skills/$name/SKILL.md"
@@ -101,10 +101,10 @@ echo "Test: shared resources"
 assert_exists "references/templates/ directory exists" "references/templates"
 
 template_count=$(find references/templates -maxdepth 1 -name '*-template.md' | wc -l | tr -d ' ')
-assert_eq "13 user-facing templates"                   "13"  "$template_count"
+assert_eq "14 user-facing templates"                   "14"  "$template_count"
 
 prompt_count=$(find references/templates/prompts -name '*.md' | wc -l | tr -d ' ')
-assert_eq "23 shared prompt fragments"                 "23"  "$prompt_count"
+assert_eq "24 shared prompt fragments"                 "24"  "$prompt_count"
 
 for f in iron-law handoff feature-id defect-id pdlc-trace self-audit state-update state-read loop-prevention output-language relations noninteractive test-location check-commands layout-detect artifact-lookup iron-law-tool clarify; do
     assert_exists "references/templates/prompts/$f.md exists" "references/templates/prompts/$f.md"

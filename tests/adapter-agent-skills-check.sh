@@ -2,7 +2,7 @@
 # Agent Skills 标准投影（adapters/build_agent_skills.py）与 install.sh --target agents 的回归测试。
 #
 # 覆盖：
-#   - 构建：36 个 skill（38 − 2 个 Claude Code 专属），自带的 assets/ scripts/ 随行、脚本可执行
+#   - 构建：37 个 skill（39 − 2 个 Claude Code 专属），自带的 assets/ scripts/ 随行、脚本可执行
 #   - 标准符合性（确定性检查，不依赖网络）：name 与目录一致且合字符集、description 长度、
 #     顶层字段只在标准允许的范围内、metadata 值为字符串、不用流式 YAML、正文引用的文件都在
 #   - 正文：无残留 @include / $ARGUMENTS / Claude 专属块；有斜杠命令说明；下一步措辞平台中立
@@ -36,14 +36,14 @@ echo "Test: 构建标准投影"
 build_out="$(python3 adapters/build_agent_skills.py "$OUT" 2>&1)"; rc=$?
 assert_eq "构建退出码 0" "0" "$rc"
 n="$(find "$OUT/skills" -mindepth 1 -maxdepth 1 -type d -name 'pdlc-*' 2>/dev/null | wc -l | tr -d ' ')"
-assert_eq "投影 36 个 skill（38 − 2 个 Claude Code 专属）" "36" "$n"
+assert_eq "投影 37 个 skill（39 − 2 个 Claude Code 专属）" "37" "$n"
 [[ ! -e "$OUT/skills/pdlc-settings" && ! -e "$OUT/skills/pdlc-loop-run" ]] \
     && ok "pdlc-settings / pdlc-loop-run 不投影" || bad "Claude Code 专属 skill 被投影了"
 for s in pdlc-state-lint.sh pdlc-loop.sh; do
     [[ -x "$OUT/skills/pdlc-status/scripts/$s" ]] && ok "pdlc-status 带着可执行的 scripts/$s" || bad "pdlc-status 缺 scripts/$s"
 done
 [[ -f "$OUT/skills/pdlc-prd/assets/prd-template.md" ]] && ok "pdlc-prd 带着 assets/prd-template.md" || bad "pdlc-prd 缺模板"
-grep -q "36" <<< "$build_out" && ok "构建输出报告 skill 数" || bad "构建输出没报告 skill 数" "$build_out"
+grep -q "37" <<< "$build_out" && ok "构建输出报告 skill 数" || bad "构建输出没报告 skill 数" "$build_out"
 
 # ─── 标准符合性（确定性检查）───
 echo ""
@@ -160,7 +160,7 @@ H="$ROOT/home"; mkdir -p "$H/.agents/skills/my-skill"; echo mine > "$H/.agents/s
 inst() { HOME="$H" bash install.sh "$@" > "$ROOT/inst.out" 2>&1; }
 inst --target agents; rc=$?
 assert_eq "用户级安装退出 0" "0" "$rc"
-assert_eq "装到 ~/.agents/skills 的 pdlc skill 数" "36" "$(find "$H/.agents/skills" -mindepth 1 -maxdepth 1 -name 'pdlc-*' | wc -l | tr -d ' ')"
+assert_eq "装到 ~/.agents/skills 的 pdlc skill 数" "37" "$(find "$H/.agents/skills" -mindepth 1 -maxdepth 1 -name 'pdlc-*' | wc -l | tr -d ' ')"
 [[ -f "$H/.agents/skills/my-skill/SKILL.md" ]] && ok "不动目标目录里的其它 skill" || bad "其它 skill 被删了"
 [[ -x "$H/.agents/skills/pdlc-status/scripts/pdlc-loop.sh" ]] && ok "安装后脚本仍可执行" || bad "安装后脚本不可执行"
 # 先拷进暂存目录、核对数量再替换：拷到一半失败时用户原有的安装还在
@@ -207,12 +207,12 @@ H2="$ROOT/home2"; mkdir -p "$H2"
 pipe_inst() { HOME="$H2" TMPDIR="$ROOT/tmp" PDLC_SOURCE_TARBALL="$1" bash -s -- "${@:2}" < install.sh > "$ROOT/pipe.out" 2>&1; }
 pipe_inst "file://$T/src.tar.gz" --target agents; rc=$?
 assert_eq "管道安装 agents 退出 0" "0" "$rc"
-assert_eq "管道安装装到 ~/.agents/skills 的 pdlc skill 数" "36" "$(find "$H2/.agents/skills" -mindepth 1 -maxdepth 1 -name 'pdlc-*' 2>/dev/null | wc -l | tr -d ' ')"
+assert_eq "管道安装装到 ~/.agents/skills 的 pdlc skill 数" "37" "$(find "$H2/.agents/skills" -mindepth 1 -maxdepth 1 -name 'pdlc-*' 2>/dev/null | wc -l | tr -d ' ')"
 assert_eq "管道安装也写版本戳" "$(head -1 VERSION)" "$(cat "$H2/.agents/skills/.pdlc-version" 2>/dev/null)"
 assert_eq "管道安装不留临时源码目录" "0" "$(find "$ROOT/tmp" -mindepth 1 -maxdepth 1 -name 'pdlc-src.*' | wc -l | tr -d ' ')"
 pipe_inst "file://$T/src.tar.gz" --target codex; rc=$?
 assert_eq "管道安装 codex 退出 0" "0" "$rc"
-assert_eq "管道安装装到 ~/.codex/skills 的 pdlc skill 数" "36" "$(find "$H2/.codex/skills" -mindepth 1 -maxdepth 1 -name 'pdlc-*' 2>/dev/null | wc -l | tr -d ' ')"
+assert_eq "管道安装装到 ~/.codex/skills 的 pdlc skill 数" "37" "$(find "$H2/.codex/skills" -mindepth 1 -maxdepth 1 -name 'pdlc-*' 2>/dev/null | wc -l | tr -d ' ')"
 rm -rf "$H2/.agents"
 echo "not a tarball" > "$T/bad.tar.gz"
 pipe_inst "file://$T/bad.tar.gz" --target agents; rc=$?

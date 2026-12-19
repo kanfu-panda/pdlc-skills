@@ -5,7 +5,7 @@
 > Cursor、Windsurf、VS Code + Copilot、Cline …）都能照此驱动完整的产品开发生命周期。
 >
 > **定位**：本文档是多平台策略里的 **Tier 1「地板」**——覆盖所有工具、优雅降级。
-> 往上两档：**Claude Code 集成最全（Tier 2）**，38 个 `/pdlc-*` 斜杠命令 + 状态栏 + 自主收敛引擎
+> 往上两档：**Claude Code 集成最全（Tier 2）**，39 个 `/pdlc-*` 斜杠命令 + 状态栏 + 自主收敛引擎
 > （见 [ARCHITECTURE.md](ARCHITECTURE.md)）；**支持 Agent Skills 开放标准的工具**装同一套 skill 的标准投影
 > （见 [ADR 0007](decisions/0007-agent-skills-standard.md)，修订 [ADR 0003](decisions/0003-multi-platform-adapters.md)）。
 > 本文档描述的是**三者共享的方法论内核**。
