@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- 压测命令输出测量条件的约定：打一行 `PDLC-PERF-CONDITIONS: rows=…; concurrency=…; rounds=…; cache=cold|warm|unknown; dataset=rebuilt|reused|unknown`。`bin/pdlc-checks.sh` 跑 perf 时在 stderr 单独回显这一行，没有就提示（stdout 的 JSON 与三态不变）；`/pdlc-quality` 的「测量条件」摘它的原文，缺失写「未核对」并提示怎么补；本次与上次 `cache` 或 `dataset` 不同时标「不可比」，不据此判噪声或退步
+- 压测命令输出测量条件的约定：打一行 `PDLC-PERF-CONDITIONS: rows=…; concurrency=…; rounds=…; cache=cold|warm|unknown; dataset=rebuilt|reused|unknown`。`bin/pdlc-checks.sh` 跑 perf 时在 stderr 单独回显这一行，没有就提示（stdout 的 JSON 与三态不变）；`/pdlc-quality` 的「测量条件」摘它的原文，缺失写「未核对」并提示怎么补；两次都写了测量条件、且 `cache` 或 `dataset` 明确不同时标「不可比」，不据此判噪声或退步；任一次没写或是 `unknown` 时照常判噪声，只注明测量条件不全
 - `/pdlc-test-setup` 填 `perf` 时检查这一行，缺就建议补；`/pdlc-perf` 的基线与复测要求记录这一行；`test-commands.yml` 模板的 `perf` 注释给出 k6、JMH、go、pytest-benchmark 的打印写法
 
 ## [1.7.27] - 2026-12-19

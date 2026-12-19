@@ -557,7 +557,7 @@ JMH / `go test -bench` + benchstat / criterion / pytest-benchmark 加比对）�
 `perf_pass` 红了而没超预算的场景里一半以上比上次慢到 1.5 倍以上，超预算的行会标「疑似环境噪声」——只是标注，总判定不变，重不重测由签字的人定。
 压测命令的输出里请打一行测量条件：`PDLC-PERF-CONDITIONS: rows=…; concurrency=…; rounds=…; cache=cold|warm|unknown; dataset=rebuilt|reused|unknown`（任何语言一行 print / echo 即可，示例见 `test-commands.yml` 模板）。
 `bin/pdlc-checks.sh` 跑 perf 时会在 stderr 单独回显这一行，没有就提示；报告的「测量条件」摘它的原文，缺失写「未核对（perf 输出没有测量条件行）」。
-本次与上次的 `cache` 或 `dataset` 不同（冷热、压测库是否重建）时，两次不可比，不据此标噪声也不据此判退步。
+本次与上次都写了测量条件、且 `cache` 或 `dataset` 明确不同（冷热、压测库是否重建）时，两次不可比，不据此标噪声也不据此判退步；任一次没写或是 `unknown`，照常判，只注明测量条件不全。
 
 **老项目的慢查询**：`/pdlc-adopt scan --slow-log <日志>` 读 MySQL 慢查询日志或 PostgreSQL 的 duration 日志（只读，不连库），
 按总耗时排出 Top 10，再对到代码位置与缺的索引。
