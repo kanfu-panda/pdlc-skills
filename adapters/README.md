@@ -27,7 +27,7 @@ python3 adapters/build_codex.py [输出目录]          # 同一份产物，默�
 4. **斜杠命令说明**：正文开头加一句「`/pdlc-<名字>` 指同名技能 `pdlc-<名字>`」，不逐处改写 400 多处引用（容易误伤示例与路径）。
 5. **下一步**：`next_step` 写成正文末尾的「下一步（PDLC 链式推进）」。
 6. **不投影**（2 个）：`pdlc-settings`（Claude Code 状态栏配置）、`pdlc-loop-run`（Task 版依赖 Claude 子代理）。
-   共 36 个 skill 投影。多功能循环驱动 `scripts/pdlc-loop.sh` 随 `pdlc-status` 一起投影。
+   共 37 个 skill 投影。多功能循环驱动 `scripts/pdlc-loop.sh` 随 `pdlc-status` 一起投影。
 7. **模板与脚本**：随 skill 自带在 `assets/`、`scripts/` 下，连目录一起拷，不改写路径。
 
 - **语言**：python3 **标准库**（零 pip 依赖），构建期专用、不进运行时。

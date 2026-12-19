@@ -1,6 +1,6 @@
 ---
 name: pdlc-perf
-description: 性能优化——先测基线，再逐项改、同一命令复测，报告写优化前后的实测数字；测不了就只出分析
+description: 接口慢、慢查询、多表关联变慢、偶发超时或死锁时用——先测基线，再逐项改、同一命令复测，报告写优化前后的实测数字；测不了就只出分析
 argument-hint: "<功能ID | 优化目标>"
 allowed-tools: Read, Write, Edit, Glob, Grep, Bash
 layer: 3

@@ -1,6 +1,6 @@
 ---
 name: pdlc-test-setup
-description: 立测试地基（探测技术栈 → 验证并生成 test-commands.yml → 脚手架测试目录 → 接本地钩子）
+description: 项目还没有 test-commands.yml、或测试 / lint 命令变了时用——立测试地基（探测技术栈 → 验证并生成 test-commands.yml → 脚手架测试目录 → 接本地钩子）
 argument-hint: "[项目目录] [--refresh] [--autonomous]"
 allowed-tools: Read, Write, Edit, Glob, Grep, Bash
 layer: 3

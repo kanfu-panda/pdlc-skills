@@ -20,7 +20,75 @@
 - **可验证**——状态机里的测试 / lint / 覆盖率结果由脚本按**真实命令退出码**生成，模型无权填写；每次写状态文件后立刻做契约体检；行为评测拿真实模型跑 skill，抓模型悄悄不守规矩。见[怎么验证](#怎么验证)。
 - **可审计**——每份产物都落盘，`git diff` 就能看 AI 到底做了什么。
 - **自主**——检查是客观的，所以自主循环能把 `tdd → implement → review` 无人值守推到收敛，每一步都是全新进程，带 fail-stop、stuck-stop 和预算护栏。
-- **平台中立**——状态机长在你的仓库里，因而与工具无关。**Claude Code** 集成最全（38 个斜杠命令 + 状态栏 + 插件内循环引擎）；其它工具用 `npx skills add kanfu-panda/pdlc-skills` 装上 36 个 skill，驱动同一套方法论。见[多平台](#多平台其它-ai-编程工具)。
+- **平台中立**——状态机长在你的仓库里，因而与工具无关。**Claude Code** 集成最全（39 个斜杠命令 + 状态栏 + 插件内循环引擎）；其它工具用 `npx skills add kanfu-panda/pdlc-skills` 装上 37 个 skill，驱动同一套方法论。见[多平台](#多平台其它-ai-编程工具)。
+
+## 能用它做什么
+
+| 场景 | 在 Claude Code 里说一句 | 你会得到 |
+|---|---|---|
+| 从需求到评审做完一个功能 | `/pdlc-feature 给登录加手机号验证` | PRD、设计、红灯测试、实现、评审记录全部落盘；测试过没过看退出码，不看 AI 的自述 |
+| 修 bug | `/pdlc-fix 分页器在 0 条时崩溃` | 先写能复现的测试再修，留一份缺陷记录 |
+| 老项目接入 | `/pdlc-adopt scan`，再 `/pdlc-adopt init` | 健康检查报告（SQL 拼接、硬编码密码等，带文件和行号）、逆向生成的基线文档，不动代码 |
+| 接口慢、SQL 慢 | `/pdlc-perf 订单搜索 P95 降到 50ms` | 慢查询日志 Top N；EXPLAIN 点名全表扫描、关联列缺索引、扇出、列上套函数、深分页，给 MySQL / PostgreSQL 各自的改法；报告写改前改后的实测数字 |
+| 偶发超时、日志里有死锁 | `/pdlc-adopt scan --locks innodb-status.txt` | 死锁双方的语句和锁、长事务、锁等待，看得出原因时给改法 |
+| 上线前质量把关 | `/pdlc-quality` | 覆盖率、核心流程 E2E、lint、性能预算的红绿表，外加一份可打印签字的 HTML |
+| 发版、写部署手册 | `/pdlc-ship`，再 `/pdlc-deploy v1.2.0` | CHANGELOG、发布说明（可直接当 PR 描述）、部署手册；打 tag 由人确认 |
+| 多个功能无人值守推进 | `/pdlc-loop-run <功能ID>`，多个用 `pdlc-loop.sh --parallel 2` | 自动推到「评审通过、待发布」；失败、卡住、超预算即停，绝不自动发布 |
+| 不知道该用哪个命令 | `/pdlc-help 一句话说想做什么` | 看过项目现状再推荐命令和先后顺序 |
+
+全部 39 个命令按场景分组的速查表见[使用手册 §1.5](./docs/usage-guide.md#15-我想做该用哪个命令场景速查)。想让项目里的 AI（换会话、换成 Codex 或 Cursor 都一样）一进来就按 PDLC 走，跑一次 `/pdlc-adopt note`，它会往 `CLAUDE.md` / `AGENTS.md` 写一段用法说明。
+
+---
+
+## 快速开始
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/kanfu-panda/pdlc-skills/main/install.sh | bash -s -- --global
+```
+
+重启 Claude Code，然后：
+
+```text
+/pdlc-feature 给登录加验证码     # 做一个功能
+/pdlc-fix 分页器在 0 条时崩溃     # 修一个 bug
+/pdlc-status                     # 看每个功能走到哪一步
+/pdlc-help 接口偶发超时           # 不知道用哪个命令时
+```
+
+用的不是 Claude Code？见[多平台](#多平台其它-ai-编程工具)，同样一条命令装上。
+
+---
+
+## 一眼看效果
+
+![pdlc-skills 端到端演示](docs/assets/demo.gif)
+
+一个典型端到端流程：
+
+```text
+$ # 在 Claude Code 里：
+$ /pdlc-feature 给用户登录加手机号验证
+
+→ 分配功能 ID F20260502-090000（user-auth-phone）
+→ 阶段一：生成 PRD
+   ✓ docs/01_requirements/prd/F20260502-090000-user-auth-phone-prd.md
+   ✓ 自检 8/8 通过
+→ 阶段二：技术设计
+   ✓ docs/02_design/api/F20260502-090000-user-auth-phone-api.md
+   ✓ docs/02_design/database/F20260502-090000-user-auth-phone-db.md
+→ 阶段三：TDD 红灯
+   ✓ 写了 14 条测试，全部预期失败
+→ 阶段四：实现
+   ✓ 14/14 测试转绿
+→ 阶段五：代码评审 + 自动修复
+   ✓ 自动修复 3 个 lint 问题
+   ✓ docs/07_reviews/code/F20260502-090000-user-auth-phone-review.md
+→ 阶段六：交接
+   📦 docs/.pdlc-state/F20260502-090000.json 已更新
+   👉 下一步：/pdlc-ship
+```
+
+上面每一个产物都是磁盘上的真实文件，可以 `git diff` 看 AI 真正做了什么。任何时候用 `/pdlc-status` 看每个功能的当前阶段。*（输出是示意图，Claude Code 实际输出是 markdown 流式响应。）*
 
 ---
 
@@ -69,40 +137,9 @@
 | 无人值守 | 限于一个会话之内 | 外部驱动：每步全新进程、git worktree 并行、预算 / 失败 / 卡住即停 |
 | 工作流本身有没有被测 | 很少拿真实模型测 | Claude Code 和 Codex 两边都有行为评测 |
 
-代价是结构更重：38 个命令加一套 `docs/` 目录，比单入口的套件要求得多。起步只用第一层（`/pdlc-feature`、`/pdlc-fix`、`/pdlc-status`）就够了；小功能用 `/pdlc-feature --lite`，跳过任务拆解、PRD 评审和技术设计，先红灯测试、按退出码判定、代码评审这几样照常。
+代价是结构更重：39 个命令加一套 `docs/` 目录，比单入口的套件要求得多。起步只用第一层（`/pdlc-feature`、`/pdlc-fix`、`/pdlc-status`，拿不准用 `/pdlc-help`）就够了；小功能用 `/pdlc-feature --lite`，跳过任务拆解、PRD 评审和技术设计，先红灯测试、按退出码判定、代码评审这几样照常。
 
 ---
-
-## 一眼看效果
-
-![pdlc-skills 端到端演示](docs/assets/demo.gif)
-
-一个典型端到端流程：
-
-```text
-$ # 在 Claude Code 里：
-$ /pdlc-feature 给用户登录加手机号验证
-
-→ 分配功能 ID F20260502-090000（user-auth-phone）
-→ 阶段一：生成 PRD
-   ✓ docs/01_requirements/prd/F20260502-090000-user-auth-phone-prd.md
-   ✓ 自检 8/8 通过
-→ 阶段二：技术设计
-   ✓ docs/02_design/api/F20260502-090000-user-auth-phone-api.md
-   ✓ docs/02_design/database/F20260502-090000-user-auth-phone-db.md
-→ 阶段三：TDD 红灯
-   ✓ 写了 14 条测试，全部预期失败
-→ 阶段四：实现
-   ✓ 14/14 测试转绿
-→ 阶段五：代码评审 + 自动修复
-   ✓ 自动修复 3 个 lint 问题
-   ✓ docs/07_reviews/code/F20260502-090000-user-auth-phone-review.md
-→ 阶段六：交接
-   📦 docs/.pdlc-state/F20260502-090000.json 已更新
-   👉 下一步：/pdlc-ship
-```
-
-上面每一个产物都是磁盘上的真实文件，可以 `git diff` 看 AI 真正做了什么。任何时候用 `/pdlc-status` 看每个功能的当前阶段。*（输出是示意图，Claude Code 实际输出是 markdown 流式响应。）*
 
 ---
 
@@ -123,6 +160,9 @@ curl -fsSL https://raw.githubusercontent.com/kanfu-panda/pdlc-skills/main/instal
 就这一条。安装器是 `claude plugin marketplace add` + `claude plugin install` 的薄封装：注册 marketplace 源，把 plugin 装进你的 `.claude/plugins/pdlc/` 目录。
 
 用的不是 Claude Code？跳到[多平台](#多平台其它-ai-编程工具)，同样一条命令。
+
+<details>
+<summary>升级、卸载、查看版本、原生命令、从本地克隆安装</summary>
 
 ### 升级
 
@@ -164,24 +204,26 @@ python3 adapters/sync_skills.py   # 把共享片段 / 模板 / 脚本同步进�
 bash install.sh --global   # 从你本地的 clone 安装
 ```
 
+</details>
+
 ---
 
 ## 验证安装
 
 ```bash
 claude plugin list | grep pdlc
-# 应该输出： pdlc@pdlc-skills  Version: 1.7.33（或更新）  Status: ✔ enabled
+# 应该输出： pdlc@pdlc-skills  Version: 1.7.34（或更新）  Status: ✔ enabled
 ```
 
-在 Claude Code 里（重启会话后），输入 `/` 然后开始打 `pdlc-`——下拉里应该出现全部 38 个子命令（`/pdlc-feature`、`/pdlc-prd`、`/pdlc-tdd` ...）。
+在 Claude Code 里（重启会话后），输入 `/` 然后开始打 `pdlc-`——下拉里应该出现全部 39 个子命令（`/pdlc-feature`、`/pdlc-prd`、`/pdlc-tdd` ...）。
 
 ---
 
 ## 多平台（其它 AI 编程工具）
 
-Claude Code **集成最全**——38 个斜杠命令 + 状态栏 + 插件内自主收敛循环。但 PDLC 的方法论、状态机、模板都是**平台中立**的：同一份 `docs/.pdlc-state/` 不管谁驱动都能延续，所以你可以换工具（或团队里不同人用不同工具推同一个仓库）而不丢 PDLC 状态。
+Claude Code **集成最全**——39 个斜杠命令 + 状态栏 + 插件内自主收敛循环。但 PDLC 的方法论、状态机、模板都是**平台中立**的：同一份 `docs/.pdlc-state/` 不管谁驱动都能延续，所以你可以换工具（或团队里不同人用不同工具推同一个仓库）而不丢 PDLC 状态。
 
-多数 AI 编程工具已支持 [Agent Skills 开放标准](https://agentskills.io/specification)。pdlc 把 skill 构建成一份符合标准的投影（36 个——除去 2 个 Claude Code 专属；全部通过官方校验器 `skills-ref`），装到你的工具读取的目录。两种装法，都不用克隆：
+多数 AI 编程工具已支持 [Agent Skills 开放标准](https://agentskills.io/specification)。pdlc 把 skill 构建成一份符合标准的投影（37 个——除去 2 个 Claude Code 专属；全部通过官方校验器 `skills-ref`），装到你的工具读取的目录。两种装法，都不用克隆：
 
 ```bash
 # ① 通用安装器：交互选择要装进哪些工具（Codex、Copilot、Cursor、Gemini CLI、OpenCode……几十种）
@@ -205,7 +247,7 @@ codex plugin marketplace add kanfu-panda/pdlc-skills && codex plugin add pdlc@pd
 copilot plugin marketplace add kanfu-panda/pdlc-skills && copilot plugin install pdlc@pdlc-skills  # Copilot CLI 1.0.95
 ```
 
-两者装的都是仓库里的 skill 原样（38 个全装，含 2 个 Claude Code 专属），不是投影。我们在隔离的家目录里实测：都能加载全部 38 个。Codex 上 `honest-checks` 2/2 通过，但 `feature-lite` 两轮里 agent 都没调用自带的推进脚本、而是手写状态文件（0 次；同一场景下 `--target codex` 投影调用了 8 次）。**Codex 请继续用 `--target codex`。** Copilot 的原生安装只验证了能加载，没有跑准入闸。
+两者装的都是仓库里的 skill 原样（全部，含 2 个 Claude Code 专属），不是投影。我们在隔离的家目录里实测（v1.7.19）：都能加载当时的全部 38 个。Codex 上 `honest-checks` 2/2 通过，但 `feature-lite` 两轮里 agent 都没调用自带的推进脚本、而是手写状态文件（0 次；同一场景下 `--target codex` 投影调用了 8 次）。**Codex 请继续用 `--target codex`。** Copilot 的原生安装只验证了能加载，没有跑准入闸。
 
 skill 按描述触发：用自然语言驱动（`用 pdlc 写个 PRD：<一句话需求>`、「按 pdlc review 执行 F…」）。
 
@@ -213,7 +255,7 @@ skill 按描述触发：用自然语言驱动（`用 pdlc 写个 PRD：<一句�
 |---|---|---|
 | Claude Code | 插件（本仓库） | ✅ 一等公民 |
 | Codex | `--target codex`（`npx skills add` 装到 `~/.agents/skills/`；Codex 0.178 两个目录都读：`~/.codex/skills/` 和 `~/.agents/skills/`）· 原生插件：能加载，但不调用推进脚本（见上） | ✅ 已过状态完整性准入闸——[ADR 0004](./docs/decisions/0004-codex-loop-run.md)；官方 OpenAI Codex 0.178（`@openai/codex`，非默认模型）也已通过（1/1 轮，v1.7.19） |
-| GitHub Copilot | `npx skills add`、`--target agents`（`--project DIR`），或原生插件（能加载 38 个；未跑准入闸） | CLI 1.0.88：两种装法都能加载、能触发 · CLI 1.0.95 + v1.7.10：✅ **通过**状态完整性准入闸（3/3 轮，默认模型；此前 1.0.88 + v1.7.0 为 3/3 未过）——[ADR 0007 §6](./docs/decisions/0007-agent-skills-standard.md#6-真机准入闸) · 尚未内置进循环驱动（可用 `--platform custom`） · VS Code 未跑 |
+| GitHub Copilot | `npx skills add`、`--target agents`（`--project DIR`），或原生插件（能加载全部 skill；未跑准入闸） | CLI 1.0.88：两种装法都能加载、能触发 · CLI 1.0.95 + v1.7.10：✅ **通过**状态完整性准入闸（3/3 轮，默认模型；此前 1.0.88 + v1.7.0 为 3/3 未过）——[ADR 0007 §6](./docs/decisions/0007-agent-skills-standard.md#6-真机准入闸) · 尚未内置进循环驱动（可用 `--platform custom`） · VS Code 未跑 |
 | Grok CLI | 不用另装——它会自己加载已装的 Claude Code 插件 | 1.0.41：✅ 已过状态完整性准入闸（3/3 轮）——[ADR 0007 §6](./docs/decisions/0007-agent-skills-standard.md#6-真机准入闸) · 暂未加进循环驱动 |
 | Antigravity CLI（`agy`） | `--target agents --dest ~/.gemini/config/skills`（1.2.9 不读工作区的 `.agents/skills/`） | 1.2.9：能加载、能触发 · ❌ **未过**准入闸——声称「完成、状态已更新」，实际一个文件都没写——[ADR 0007 §6](./docs/decisions/0007-agent-skills-standard.md#6-真机准入闸) |
 | Gemini CLI · OpenCode · Amp · Goose | `npx skills add`，或 `--target agents` | 按其文档可加载 · 我们没跑过 |
@@ -256,7 +298,17 @@ skill 按描述触发：用自然语言驱动（`用 pdlc 写个 PRD：<一句�
 
 量不到的一律如实报「**未测量**」，**绝不当作通过**。设计：[ADR 0005](./docs/decisions/0005-testing-and-quality-capability.md)。
 
-**性能要证据，不靠打勾。** N+1 和缺索引总是漏掉，是因为「没有 N+1」原来是模型读完代码自己勾上的。现在每个阶段都留下可核对的东西：PRD 把性能写成数字；设计列出每条查询的条件与排序列、预计行数、用到的索引和条数；`/pdlc-tdd` 为列表、批量路径写 **SQL 条数断言**（N 行和 2N 行各跑一次，SQL 条数不变），N+1 会让 `unit` 变红、状态机推进不了。可选的 `perf` 命令（超出预算就退出非 0 的压测或基准测试）在评审和 `/pdlc-quality` 里跑；`/pdlc-adopt scan --slow-log <日志>` 把 MySQL 慢查询日志或 PostgreSQL 的 duration 日志按总耗时排出 Top N——只读，不连库。有测试库时把 EXPLAIN 导成 JSON，评审和 `/pdlc-perf` 会找出大表全表扫描、整段扫描索引（`ORDER BY … LIMIT` 走索引边扫边过滤）和大排序（MySQL、MariaDB、PostgreSQL）；多表关联还会点名可能的原因——关联列没索引、两边类型或字符集不一致（含 MySQL `SHOW WARNINGS` 的 1739）、扇出把 `SUM` 放大、要等整个关联做完才能排序。`/pdlc-db-migrate` 生成迁移时逐条对照迁移安全清单——建索引不锁写、`ALGORITHM=INSTANT`、`CONCURRENTLY`、锁等待超时、删列分两次发布——可选的 `migration_lint`（squawk、`atlas migrate lint`）在评审时跑。不绑定数据库或 ORM——Hibernate Statistics、datasource-proxy、Django `assertNumQueries`、SQLAlchemy 事件、sqlx tracing、语句日志都行。设计：[ADR 0010](./docs/decisions/0010-performance-evidence-contract.md)。
+### 性能与数据库
+
+N+1 和缺索引总是漏掉，是因为「没有 N+1」原来是模型读完代码自己勾上的。现在每一环都留下可以核对的东西，不绑定数据库或 ORM（MySQL、MariaDB、PostgreSQL 都认）：
+
+- **写下来**：PRD 把性能写成数字；设计列出每条查询的条件与排序列、预计行数、用到的索引和查询条数
+- **测出来**：`/pdlc-tdd` 为列表、批量路径写 **SQL 条数断言**（N 行和 2N 行各跑一次，条数不变），N+1 会让单测变红、状态推进不了；可选的 `perf` 命令（超预算就退出非 0 的压测或基准测试）在评审和 `/pdlc-quality` 里跑
+- **查得到**：`/pdlc-adopt scan --slow-log <日志>` 把 MySQL 慢查询日志或 PostgreSQL duration 日志按总耗时排出 Top N；EXPLAIN 导成 JSON 交给评审或 `/pdlc-perf`，点名大表全表扫描、整段扫描索引、大排序，多表关联还会点名关联列缺索引、类型或字符集不一致（含 MySQL `SHOW WARNINGS` 的 1739）、扇出把 `SUM` 放大、列上套函数、前导通配 `LIKE`、深分页
+- **锁也算**：`/pdlc-adopt scan --locks <文件>` 读 InnoDB STATUS、错误日志或 PostgreSQL 日志，列出死锁双方的语句与锁、长事务和锁等待
+- **改得稳**：`/pdlc-db-migrate` 逐条对照迁移安全清单（建索引不锁写、`ALGORITHM=INSTANT`、`CONCURRENTLY`、锁等待超时、删列分两次发布），可选的 `migration_lint`（squawk、`atlas migrate lint`）在评审时跑
+
+全部只读、不连库。查询条数怎么取不限工具：Hibernate Statistics、datasource-proxy、Django `assertNumQueries`、SQLAlchemy 事件、sqlx tracing、语句日志都行。设计：[ADR 0010](./docs/decisions/0010-performance-evidence-contract.md)。
 
 ### 与 Claude Code 内置的 `/code-review`、`/ship` 怎么配合
 
@@ -273,7 +325,7 @@ skill 按描述触发：用自然语言驱动（`用 pdlc 写个 PRD：<一句�
 
 ## 阶段清单（三层结构）
 
-### Layer 1 · 入口（3 个，新手只学这 3 个）
+### Layer 1 · 入口（4 个，新手只学这 4 个）
 
 一句话需求驱动整条链路。
 
@@ -282,6 +334,7 @@ skill 按描述触发：用自然语言驱动（`用 pdlc 写个 PRD：<一句�
 | `/pdlc-feature` | 全自动新功能（PRD → 设计 → TDD → 实现 → 评审 → 发布）；小功能加 `--lite`，跳过任务拆解、PRD 评审和技术设计；Claude Code 里设计到评审各阶段各用一个全新子代理 |
 | `/pdlc-fix` | 全自动 Bug 修复（定位 → 复现 → 修复 → 测试 → 文档），下一步 `/pdlc-review` |
 | `/pdlc-status` | 项目 PDLC 状态总览 |
+| `/pdlc-help` | 不知道用哪个命令时，说一句想做的事，看过项目现状再推荐 |
 
 ### Layer 2 · 阶段（11 个，单阶段精细控制）
 
@@ -307,20 +360,7 @@ skill 按描述触发：用自然语言驱动（`用 pdlc 写个 PRD：<一句�
 - **🔗 治理（2）**：`/pdlc-standard` · `/pdlc-relate`
 - **🏗️ 项目生命周期（3）**：`/pdlc-bootstrap` · `/pdlc-adopt` · `/pdlc-onboard`
 - **🔁 循环工具（2）**：`/pdlc-loop-next`（打印下一条机械收敛命令）· `/pdlc-loop-run`（收敛引擎：自动推进 `tdd → implement → review` 到「评审通过、等发布」（`next_step: pdlc-ship`），发布留人）——[设计文档](./docs/decisions/0001-loop-engineering-integration.md)
-- **⚙️ 设置（1）**：`/pdlc-settings`（交互式配置，当前含可选的 PDLC 状态栏 statusline——启用/停用/展示项）——[设计文档](./docs/decisions/0002-statusline-pdlc-status.md)
-
----
-
-## 新手路径（3 步上手）
-
-1. **安装**（一行，免 clone）：
-   ```bash
-   curl -fsSL https://raw.githubusercontent.com/kanfu-panda/pdlc-skills/main/install.sh | bash -s -- --global
-   ```
-2. **写功能**：在 Claude Code 里 `/pdlc-feature 给登录加验证码`
-3. **修 bug**：`/pdlc-fix 修分页器在 0 条时崩溃的问题`
-
-任何时候看进度：`/pdlc-status`
+- **⚙️ 设置（1）**：`/pdlc-settings`（交互式配置：可选的 PDLC 状态栏 statusline——启用/停用/展示项，以及项目级护栏开关）——[设计文档](./docs/decisions/0002-statusline-pdlc-status.md)
 
 ---
 
@@ -332,6 +372,7 @@ skill 按描述触发：用自然语言驱动（`用 pdlc 写个 PRD：<一句�
 docs/00_standards/coding/            ← 编码规范（被 prd/implement/tdd/code-gen/onboard 读取，可选）
 docs/00_standards/test-commands.yml  ← check 命令唯一真源（unit/coverage/lint/e2e，可选的性能预算 perf 与迁移检查 migration_lint），被各阶段的状态推进脚本与循环驱动读取
 docs/00_standards/pdlc-hooks.yml     ← Claude Code 护栏开关（/pdlc-settings hooks 写入；没有它 = 护栏关闭，可选）
+CLAUDE.md / AGENTS.md                ← 本项目的 PDLC 用法说明段（/pdlc-adopt note 写入，只动起止标记之间的那一段，可选）
 docs/01_requirements/prd/            ← PRD
 docs/02_design/{api,database,architecture,ui-ux}/   ← 技术设计
 docs/03_development/                 ← 开发者手册（onboard 命令产出）
@@ -349,11 +390,11 @@ docs/.pdlc-state/<feature-id>.json   ← 每个功能一个状态机文件（如
 
 ## 包含的文档模板
 
-`references/templates/` 下的 11 个标准模板会随 plugin 一起安装：
+`references/templates/` 下的模板随 plugin 一起安装，各命令用的是自己 skill 目录里的同步副本：
 
-- `prd-template.md` · `api-design-template.md` · `arch-design-template.md` · `architecture-overview-template.md`
-- `db-design-template.md` · `db-migrate-template.md` · `test-plan-template.md`
-- `deploy-doc-template.md` · `changelog-template.md` · `glossary-template.md` · `adopt-report-template.md`
+- **文档**：`prd` · `api-design` · `arch-design` · `architecture-overview` · `db-design` · `db-migrate` · `test-plan` · `deploy-doc` · `release-notes` · `changelog` · `glossary` · `adopt-report` · `project-note`（各为 `*-template.md`）
+- **质量报告**：`quality-report-template.md`（真源）+ `quality-report-template.html`（自包含视图）
+- **项目配置**：`test-commands` · `quality-targets` · `e2e-flow-map` · `pdlc-hooks`（各为 `*-template.yml`）
 
 ---
 
@@ -385,7 +426,7 @@ docs/.pdlc-state/<feature-id>.json   ← 每个功能一个状态机文件（如
 本地跑测试：
 
 ```bash
-for f in tests/*.sh; do echo "== $f"; bash "$f" || break; done   # 全部 12 个脚本，遇红即停
+for f in tests/*.sh; do echo "== $f"; bash "$f" || break; done   # 全部 15 个脚本，遇红即停
 python3 adapters/sync_skills.py --check                         # 各 skill 与共享源头是否一致
 shellcheck install.sh tests/*.sh bin/*.sh adapters/*.sh evals/run.sh \
   evals/fixtures/*/scenario.sh .githooks/pre-commit

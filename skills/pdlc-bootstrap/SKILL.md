@@ -152,6 +152,10 @@ terminal_state: null
    - `docs/ARCHITECTURE.md`：参考 本 skill 目录下的 `assets/architecture-overview-template.md`，仅写 surface 标记 + 追溯头 + 占位说明（"运行 `/pdlc-arch` 生成完整架构总览"）
    - `docs/GLOSSARY.md`：参考 本 skill 目录下的 `assets/glossary-template.md`，仅写 surface 标记 + 占位说明（surface 型术语表，就地编辑维护，`git log` 审计）
    - ℹ️ 仅当文件不存在时创建，**不覆盖**已有内容
+6. **项目 AI 说明（问一句再写）**：「要不要往 `CLAUDE.md` / `AGENTS.md` 写一段本项目的 PDLC 用法说明，让之后的 AI 会话都按 PDLC 走？」
+   展示内容（本 skill 目录下的 `assets/project-note-template.md`，正文按产出语言翻译，起止标记原样保留）和目标文件，用户同意才写：
+   已有 `CLAUDE.md` / `AGENTS.md` 的每个都写，都没有就在 Claude Code 里新建 `CLAUDE.md`、其它工具里新建 `AGENTS.md`；
+   文件里已有 `pdlc:project-note` 起止标记就只换这一段，没有就追加到末尾。不同意就在完成报告里提示以后可以跑 `/pdlc-adopt note`
 
 ### 第四步：输出完成报告
 
@@ -167,6 +171,7 @@ terminal_state: null
 | 架构设计 | docs/02_design/architecture/<功能ID>-... | ... |
 | API 设计 | docs/02_design/api/<功能ID>-... | ... |
 | 数据库设计 | docs/02_design/database/<功能ID>-... | ... |
+| 项目 AI 说明 | CLAUDE.md / AGENTS.md | 写了哪个文件；没写则写「未写，可跑 /pdlc-adopt note」 |
 
 ### 下一步操作
 - 运行 `/pdlc-prd <需求描述>` 完善产品需求文档

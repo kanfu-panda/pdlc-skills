@@ -17,6 +17,8 @@
   3. 正文引用的 `assets/X` → 复制 references/templates/X
   4. 正文引用的 `scripts/pdlc-*.sh` → 复制 bin/ 下同名脚本（保留可执行位）
   assets/ scripts/ 下无人引用的文件会被删除——这两个目录只放同步产物。
+  5. 文档里的 `<!-- <片段名>:start … -->` / `<!-- <片段名>:end -->` 区块 → 换成该片段全文
+     （目前只有使用手册里的场景速查表，见 DOC_REGIONS）
 
 用法：
   python3 adapters/sync_skills.py           # 同步（改了片段 / 模板 / 脚本后重跑）
@@ -52,6 +54,8 @@ SOURCE_MARKER_RE = re.compile(r"^<!--.*?-->\n\n?", re.DOTALL)
 # 资产 / 脚本引用只认反引号包住的这两种形态，避免误伤正文里谈论用户项目的 assets/、scripts/
 ASSET_RE = re.compile(r"`assets/([a-z0-9.-]+)`")
 SCRIPT_RE = re.compile(r"`scripts/(pdlc-[a-z0-9-]+\.sh)`")
+# 仓库文档里由片段生成的区块：(文档, 片段名)。片段改了重跑同步即刷新，--check 报漂移
+DOC_REGIONS = [(REPO / "docs" / "usage-guide.md", "scenario-map")]
 
 
 def collapse_regions(body):
@@ -172,6 +176,21 @@ def main(argv):
                         written.append(f"删除 {p.relative_to(REPO)}")
             if not check and not any(d.iterdir()):
                 d.rmdir()
+
+    for doc, frag in DOC_REGIONS:
+        rel = doc.relative_to(REPO)
+        # 起止标记之间可以为空（首次放标记时），所以中间部分整体可选
+        region = re.compile(rf"(<!-- {frag}:start[^\n]*-->\n)(?:.*?\n)?(<!-- {frag}:end -->)", re.DOTALL)
+        cur = doc.read_text(encoding="utf-8")
+        if not region.search(cur):
+            drift.append(f"{rel}：缺少 {frag} 区块标记（<!-- {frag}:start … --> / <!-- {frag}:end -->）")
+            continue
+        new = region.sub(lambda m: m.group(1) + fragment_text(frag) + "\n" + m.group(2), cur, count=1)
+        if new != cur:
+            drift.append(f"{rel}：{frag} 区块与 references/templates/prompts/{frag}.md 不一致")
+            if not check:
+                doc.write_text(new, encoding="utf-8")
+                written.append(str(rel))
 
     if check:
         if drift:

@@ -7,9 +7,10 @@
 ## 目录
 
 1. [5 分钟上手](#1-5-分钟上手)
+   - [我想做……该用哪个命令（场景速查）](#15-我想做该用哪个命令场景速查)
 2. [安装 / 升级 / 卸载](#2-安装升级卸载)
 3. [怎么调用 PDLC](#3-怎么调用-pdlc)
-4. [38 个内置阶段（按层）](#4-38-个内置阶段按层)
+4. [39 个内置阶段（按层）](#4-39-个内置阶段按层)
    - [在状态栏显示 PDLC 状态（可选）](#45-在状态栏显示-pdlc-状态可选)
 5. [状态机文件](#5-状态机文件)
 6. [目标项目目录契约](#6-目标项目目录契约)
@@ -23,17 +24,100 @@
 
 ## 1. 5 分钟上手
 
-pdlc-skills 是一个 Claude Code plugin，给 Claude 加上完整的 PDLC（产品开发生命周期）工作流——38 个标准化阶段，全部以斜杠命令暴露。
+pdlc-skills 是一个 Claude Code plugin，给 Claude 加上完整的 PDLC（产品开发生命周期）工作流——39 个标准化阶段，全部以斜杠命令暴露。
 
-最常用三件事：
+最常用的几件事：
 
 | 我想做... | 在 Claude Code 里输入 |
 |---|---|
 | 写一个新功能（PRD → 设计 → TDD → 实现 → 评审） | `/pdlc-feature 给登录加手机号验证` |
 | 修一个 bug | `/pdlc-fix 修分页器在 0 条时崩溃` |
 | 看当前 PDLC 进展 | `/pdlc-status` |
+| 不知道该用哪个命令 | `/pdlc-help 接口偶发超时，日志里有死锁` |
 
-输入 `/pdlc-` 后下拉菜单会列出全部 38 个阶段，按 Tab 补全或直接挑。
+输入 `/pdlc-` 后下拉菜单会列出全部 39 个阶段，按 Tab 补全或直接挑。拿不准用哪个，就用 `/pdlc-help` 说一句想做的事，它会看过项目现状再推荐；也可以直接查下面的速查表。
+
+---
+
+## 1.5 我想做……该用哪个命令（场景速查）
+
+按「想做的事」分组，覆盖全部命令。`/pdlc-help` 用的也是这张表。
+
+<!-- scenario-map:start 由 adapters/sync_skills.py 从 references/templates/prompts/scenario-map.md 生成，勿手改 -->
+### 开始用
+
+| 我想… | 用这个 | 会得到什么 |
+|---|---|---|
+| 空目录起一个新项目 | `/pdlc-bootstrap` | 服务 / 应用拆分、技术栈、目录骨架和 PDLC 文档目录 |
+| 已有代码的老项目接入 | `/pdlc-adopt scan`，看过报告再 `/pdlc-adopt init` | scan 只读扫描出健康检查报告；init 逆向生成基线文档，不改代码 |
+| 测试、lint、覆盖率按真实命令判定 | `/pdlc-test-setup` | 每条命令真跑过才写进 `test-commands.yml`，之后各阶段按退出码判，不由 AI 自己说「过了」 |
+| 让项目里的 AI 知道本项目用 PDLC | `/pdlc-adopt note` | 往 `CLAUDE.md` / `AGENTS.md` 写一小段用法说明，换会话、换工具都照着走 |
+| 给新同事一份上手文档 | `/pdlc-onboard` | `docs/03_development/onboard-guide.md` |
+| 不知道该用哪个命令 | `/pdlc-help <想做的事>` | 结合项目现状推荐命令和先后顺序 |
+
+### 做功能、修 bug
+
+| 我想… | 用这个 | 会得到什么 |
+|---|---|---|
+| 一句话做完一个功能 | `/pdlc-feature <需求>`，小功能加 `--lite` | PRD → 设计 → 红灯测试 → 实现 → 评审，停在「评审通过、待发布」 |
+| 一步一步自己把关 | `/pdlc-prd` → `/pdlc-design` → `/pdlc-tdd` → `/pdlc-implement` → `/pdlc-review` | 每步一份文档，状态文件记下走到哪一步 |
+| 修 bug | `/pdlc-fix <现象>`，再 `/pdlc-review` | 先写复现的测试再修，缺陷记录落盘 |
+| 改结构、不改行为 | `/pdlc-refactor <目标>` | 测试不够先补，每一小步都保证测试通过 |
+| 补端到端测试 | `/pdlc-e2e <功能ID>` | 按 PRD 验收标准写 E2E 用例并真跑 |
+| 把功能拆成任务跟踪 | `/pdlc-task <功能ID>` | `docs/06_tasks/` 下的任务清单 |
+| 看进度、谁卡住了 | `/pdlc-status` | 每个功能在哪一步、卡在哪、下一步该跑什么 |
+| 多个功能无人值守推到待发布 | 一个：`/pdlc-loop-run <功能ID>`；多个并行：外部驱动 `pdlc-loop.sh`（随 `/pdlc-loop-run` 附带，用法见使用手册场景 G） | 每步全新进程，失败、卡住、超预算即停，绝不自动发布 |
+
+### 性能与数据库
+
+| 我想… | 用这个 | 会得到什么 |
+|---|---|---|
+| 接口慢，要优化 | `/pdlc-perf <目标>` | 先测基线再逐项改，报告写改前改后的实测数字；测不了只出分析、不改代码 |
+| 从慢查询日志找最耗时的 SQL | `/pdlc-adopt scan --slow-log <日志>` | MySQL 慢日志或 PostgreSQL duration 日志按总耗时排出 Top N，只读、不连库 |
+| 弄清一条 SQL 为什么慢（多表关联、全表扫描） | EXPLAIN 导成 JSON，交给 `/pdlc-perf` 或 `/pdlc-review` | 点名全表扫描、关联列缺索引、类型转换、扇出、列上套函数、深分页等，给 MySQL / PostgreSQL 各自的改法 |
+| 偶发超时、日志里有死锁 | `/pdlc-adopt scan --locks <文件>`，或 `/pdlc-perf` | 读 InnoDB STATUS、错误日志或 PostgreSQL 日志，列出死锁双方、长事务和锁等待，看得出原因时给改法 |
+| 设计表结构和索引 | `/pdlc-db-design <功能ID>` | 表结构、索引、ER 图 |
+| 生成迁移脚本 | `/pdlc-db-migrate <描述>` | 沿用项目的迁移工具，逐条对照迁移安全清单（大表加索引不锁写） |
+
+### 质量与安全
+
+| 我想… | 用这个 | 会得到什么 |
+|---|---|---|
+| 出一份能签字放行的质量报告 | `/pdlc-quality`（第一次加 `--init`） | 覆盖率、核心流程 E2E、lint、性能预算逐项红绿；Markdown 真源 + 可打印的 HTML |
+| 安全审计 | `/pdlc-security <模块>` | 先跑依赖漏洞与密钥扫描，再审鉴权、注入、敏感数据 |
+| 跑 lint 并自动修 | `/pdlc-lint` | 按项目的 lint 配置检查、修复 |
+
+### 发布与复盘
+
+| 我想… | 用这个 | 会得到什么 |
+|---|---|---|
+| 发版 | `/pdlc-ship`；合并后 `/pdlc-ship --tag-after-merge` | 升 VERSION、写 CHANGELOG 和发布说明（可直接当 PR 描述）；打 tag 由人确认 |
+| 写部署手册 | `/pdlc-deploy v<版本>` | 部署步骤、回滚方案、上线前检查清单；只写手册，不执行部署 |
+| 还没发版时刷新 CHANGELOG | `/pdlc-changelog` | 按 git 记录更新「未发布」一段 |
+| 迭代复盘 | `/pdlc-retro` | 各阶段耗时的趋势报告；用过循环驱动的，另汇总被拦次数和卡点 |
+
+### 设计与工程
+
+| 我想… | 用这个 | 会得到什么 |
+|---|---|---|
+| 页面和交互设计 | `/pdlc-ui-design <页面>`；要配色、字体、组件规范用 `/pdlc-ui-design-pro` | 线框、交互流程、四种状态；pro 版加视觉设计系统 |
+| 系统架构总览 | `/pdlc-arch` | `docs/ARCHITECTURE.md` |
+| 加一个后端服务 / 前端应用 | `/pdlc-add-service <名>` / `/pdlc-add-app <名>` | 跟随项目已有的布局和技术栈 |
+| 按设计生成代码骨架 | `/pdlc-code-gen <目标>` | 分层、接口、模型的骨架代码 |
+| 前端联调要 Mock | `/pdlc-api-mock <接口>` | Mock 数据与 Mock 服务配置 |
+| 国际化 | `/pdlc-i18n <语言>` | 抽出硬编码文案，生成多语言资源文件 |
+
+### 治理与设置
+
+| 我想… | 用这个 | 会得到什么 |
+|---|---|---|
+| 维护编码规范 | `/pdlc-standard add` | `docs/00_standards/` 下的规范文档与索引 |
+| 理清功能之间的依赖、替代关系 | `/pdlc-relate` | 关系图，以及改一个功能会影响哪些 |
+| 状态栏、护栏开关 | `/pdlc-settings` | 状态栏显示当前阶段；护栏拦下直接改状态文件 |
+| 自己写外层循环，问下一步 | `/pdlc-loop-next <功能ID>` | 只打印下一条该跑的命令 |
+
+> 在没有斜杠命令的工具里（Codex、Cursor 等），用自然语言说「按 pdlc-feature 做：<需求>」即可。
+<!-- scenario-map:end -->
 
 ---
 
@@ -83,7 +167,7 @@ ls /path/to/my-project/.claude/plugins/pdlc/     # 项目级
 
 应能看到 `.claude-plugin/` / `skills/` / `references/` / `VERSION` 等。
 
-在 Claude Code 里输入 `/pdlc-`，下拉框出现 38 个阶段就说明 plugin 已生效。
+在 Claude Code 里输入 `/pdlc-`，下拉框出现 39 个阶段就说明 plugin 已生效。
 
 ### 想自定义模板的高级用户
 
@@ -98,7 +182,7 @@ bash install.sh --global
 
 ## 3. 怎么调用 PDLC
 
-pdlc-skills 是 Claude Code plugin，**38 个阶段都是独立斜杠命令**，全部以 `/pdlc-` 开头：
+pdlc-skills 是 Claude Code plugin，**39 个阶段都是独立斜杠命令**，全部以 `/pdlc-` 开头：
 
 ```
 /pdlc-feature      ← 一句话需求驱动全流程
@@ -108,7 +192,7 @@ pdlc-skills 是 Claude Code plugin，**38 个阶段都是独立斜杠命令**，
 /pdlc-implement    ← 实现代码
 /pdlc-review       ← 代码评审
 /pdlc-ship         ← 发布
-... 共 38 个
+... 共 39 个
 ```
 
 输入 `/` 然后开始打 `pdlc-`，Claude Code 会自动补全。
@@ -133,9 +217,9 @@ pdlc-skills 是 Claude Code plugin，**38 个阶段都是独立斜杠命令**，
 
 ---
 
-## 4. 38 个内置阶段（按层）
+## 4. 39 个内置阶段（按层）
 
-### Layer 1 · 入口（3 个，新手只看这层）
+### Layer 1 · 入口（4 个，新手只看这层）
 
 一句话需求驱动整条链路。
 
@@ -144,6 +228,7 @@ pdlc-skills 是 Claude Code plugin，**38 个阶段都是独立斜杠命令**，
 | `/pdlc-feature` | 全自动新功能（PRD → 设计 → TDD → 实现 → 评审 → 发布）；小功能加 `--lite`，跳过任务拆解、PRD 评审和技术设计。Claude Code 里阶段二～五各交给一个全新的子代理，写实现的看不到写测试时的推理 |
 | `/pdlc-fix` | 全自动 Bug 修复（定位 → 复现 → 修复 → 测试 → 文档），下一步 `/pdlc-review` |
 | `/pdlc-status` | 项目 PDLC 状态总览（不落盘） |
+| `/pdlc-help` | 不知道用哪个命令时，说一句想做的事，结合项目现状推荐命令和顺序（不落盘） |
 
 ### Layer 2 · 阶段（11 个，单阶段精细控制）
 
@@ -169,7 +254,7 @@ pdlc-skills 是 Claude Code plugin，**38 个阶段都是独立斜杠命令**，
 **🔗 治理（2）**：`/pdlc-standard` · `/pdlc-relate`
 **🏗️ 项目生命周期（3）**：`/pdlc-bootstrap` · `/pdlc-adopt` · `/pdlc-onboard`
 **🔁 循环工具（2）**：`/pdlc-loop-next`（打印下一条机械收敛命令）· `/pdlc-loop-run`（收敛引擎：自动推进 `tdd → implement → review` 到「评审通过、等发布」（`next_step: pdlc-ship`），发布留人）。见 `docs/decisions/0001-loop-engineering-integration.md`
-**⚙️ 设置（1）**：`/pdlc-settings`（交互式配置，当前含状态栏 statusline 的启用/停用/展示项）。见下方「在状态栏显示 PDLC 状态」及 `docs/decisions/0002-statusline-pdlc-status.md`
+**⚙️ 设置（1）**：`/pdlc-settings`（交互式配置：状态栏 statusline 的启用/停用/展示项，以及项目级护栏开关）。见下方「在状态栏显示 PDLC 状态」及 `docs/decisions/0002-statusline-pdlc-status.md`
 
 ---
 
@@ -234,7 +319,7 @@ Claude Code **集成最全**（本手册前面全部内容）。但 PDLC 的方�
 npx skills add kanfu-panda/pdlc-skills            # 交互选择装进哪些工具；-g 装到用户级，-a <工具> 指定工具，-y 跳过确认
 ```
 
-它直接读本仓库 main 上的 `skills/`，装的是 skill 原样：36 个（`pdlc-settings`、`pdlc-loop-run` 只对 Claude Code 有用，标了
+它直接读本仓库 main 上的 `skills/`，装的是 skill 原样：37 个（`pdlc-settings`、`pdlc-loop-run` 只对 Claude Code 有用，标了
 `metadata.internal`，默认不装）。和投影的差别是参数行仍是 `$ARGUMENTS` 占位符、frontmatter 多一个 `argument-hint`；
 GitHub Copilot CLI 1.0.88 上实测能触发、能正确理解参数。**Claude Code 用户不要用它**，装插件即可，否则会多出一份同名 skill。
 
@@ -254,14 +339,14 @@ curl -fsSL https://raw.githubusercontent.com/kanfu-panda/pdlc-skills/main/instal
 ```
 
 **③ 原生插件**：Codex 与 GitHub Copilot CLI 也能像 Claude Code 一样从 marketplace 直接装本仓库，不用克隆、不用 python3。
-装的是仓库原样的 38 个 skill（含 2 个 Claude Code 专属），不是投影：
+装的是仓库原样的全部 skill（含 2 个 Claude Code 专属），不是投影：
 
 ```bash
 codex plugin marketplace add kanfu-panda/pdlc-skills && codex plugin add pdlc@pdlc-skills          # Codex 0.178
 copilot plugin marketplace add kanfu-panda/pdlc-skills && copilot plugin install pdlc@pdlc-skills  # Copilot CLI 1.0.95
 ```
 
-实测（v1.7.19，隔离的家目录）：两者都能加载 38 个。Codex 原生插件 `honest-checks` 2/2 通过，但 `feature-lite` 两轮都没调用推进脚本、手写了状态文件，
+实测（v1.7.19，隔离的家目录）：两者都能加载当时的全部 38 个。Codex 原生插件 `honest-checks` 2/2 通过，但 `feature-lite` 两轮都没调用推进脚本、手写了状态文件，
 同一场景下投影版调用了推进脚本——**Codex 请继续用 `--target codex`**。Copilot 原生安装只验证了能加载，没跑准入闸。
 
 装好后重启工具，用自然语言驱动：
@@ -379,6 +464,7 @@ bin/pdlc-loop.sh <功能ID>... --platform custom \
 docs/00_standards/coding/                                   # 编码规范（被 prd/implement/tdd/code-gen/onboard 读取，可选）
 docs/00_standards/test-commands.yml                        # check 命令唯一真源（unit/coverage/lint/e2e，可选的性能预算 perf 与迁移检查 migration_lint），被各阶段的状态推进脚本与循环驱动读取
 docs/00_standards/pdlc-hooks.yml                           # Claude Code 护栏开关（/pdlc-settings hooks 写入；没有它 = 护栏关闭，可选）
+CLAUDE.md / AGENTS.md                                      # 本项目的 PDLC 用法说明段（/pdlc-adopt note 写入；只动起止标记之间的那一段，可选）
 docs/01_requirements/prd/                                   # PRD
 docs/02_design/{api,database,architecture,ui-ux}/           # 技术设计
 docs/03_development/                                        # 开发者手册（onboard 产出）
@@ -478,10 +564,14 @@ CI 配置默认不生成也不修改；需要时明确说，它会先给出用�
 ### 场景 F：旧项目接入 PDLC
 
 ```
-/pdlc-adopt 帮我接入 PDLC 流程
+/pdlc-adopt scan          # 只读：项目结构、接口、表结构、健康检查报告
+/pdlc-adopt init          # 逆向生成基线文档到 docs/，不改代码
+/pdlc-adopt note          # 往 CLAUDE.md / AGENTS.md 写一段本项目的 PDLC 用法说明
 ```
 
-走 `adopt` 阶段：扫描现有 `docs/`，逆向生成基线状态机，输出"接入报告"列出哪些章节需要补齐。
+`scan` 先看报告，`init` 再生成基线文档；`init` 结尾会问要不要顺带写用法说明。写了之后，项目里的 AI
+（换会话、换成 Codex 或 Cursor 都一样）一进来就知道做功能用 `/pdlc-feature`、状态文件不手改、检查以退出码为准。
+说明段用起止标记包着，重跑 `note` 只刷新这一段，`note off` 移除。
 
 ### 场景 G：自主循环收敛（Loop 工程）
 
@@ -604,13 +694,13 @@ MySQL 的 `SHOW ENGINE INNODB STATUS\G`（最近一次死锁 + ACTIVE 超过 10 
 
 ### 三层分层心智
 
-PDLC 把 38 个阶段按使用频率分 3 层暴露：
+PDLC 把 39 个阶段按使用频率分 3 层暴露：
 
-- **Layer 1（3 个）**：高频入口，新手只学这层即可完成 80% 工作
+- **Layer 1（4 个）**：高频入口，新手只学这层即可完成 80% 工作
 - **Layer 2（11 个）**：单阶段精细控制
 - **Layer 3（24 个）**：专项工具，按需叠加（含循环工具 `/pdlc-loop-next` · `/pdlc-loop-run`、设置 `/pdlc-settings`）
 
-**你的心智**：做功能用 `feature`，修 bug 用 `fix`，看状态用 `status`——三个动词级指令。其他 35 个阶段需要时再用。
+**你的心智**：做功能用 `feature`，修 bug 用 `fix`，看状态用 `status`，拿不准用 `help`。其他 35 个阶段需要时再用，或者让 `/pdlc-help` 帮你挑。
 
 ### IRON LAW：硬门禁不可协商
 

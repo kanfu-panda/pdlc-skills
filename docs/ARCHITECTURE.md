@@ -32,9 +32,9 @@ next_step: <next skill | null>
 terminal_state: <state | null>
 ```
 
-Three layers (38 skills total: 3 / 11 / 24):
+Three layers (39 skills total: 4 / 11 / 24):
 
-- **Layer 1 — entry points (3)** (`pdlc-feature`, `pdlc-fix`, `pdlc-status`): one-sentence-driven whole-flow drivers plus the read-only status view.
+- **Layer 1 — entry points (4)** (`pdlc-feature`, `pdlc-fix`, `pdlc-status`, `pdlc-help`): one-sentence-driven whole-flow drivers, the read-only status view, and the read-only guide that maps "I want to …" to a command (its scenario table lives in `references/templates/prompts/scenario-map.md`, also synced into `docs/usage-guide.md`).
 - **Layer 2 — core pipeline (11)** (`pdlc-prd`, `pdlc-design`, `pdlc-tdd`, `pdlc-implement`, `pdlc-review`, `pdlc-ship`, ...): the staged lifecycle, feature-scoped, state-machine-driven.
 - **Layer 3 — specialized tools (24)** (`pdlc-arch`, `pdlc-standard`, `pdlc-relate`, `pdlc-bootstrap`, `pdlc-adopt`, `pdlc-test-setup`, `pdlc-quality`, the loop tooling `pdlc-loop-next` / `pdlc-loop-run`, the config command `pdlc-settings`, ...): focused tools, not always feature-scoped.
 
@@ -151,7 +151,7 @@ The PDLC methodology, state-machine contract, doc layout, and objective-check di
 
 Claude Code has the **richest integration** (Tier 2 — this whole document): it loads `skills/` directly as a plugin. Every other tool gets **one build-time projection that follows the Agent Skills open standard** (agentskills.io), instead of a transpiler per platform:
 
-- `adapters/build_agent_skills.py` projects `skills/` into `dist/agent-skills/skills/` — 36 skills, all passing the official `skills-ref` validator. Frontmatter keeps only standard fields (`name`, `description`, `license`, string-valued `metadata`); fragments are inlined, `adapter:claude-only` blocks stripped, the `$ARGUMENTS` line rewritten in natural language, and a note explains that `/pdlc-<name>` means the skill of that name. The denylist skips 2 Claude-only skills (statusline config, the Task-based loop engine).
+- `adapters/build_agent_skills.py` projects `skills/` into `dist/agent-skills/skills/` — 37 skills, all passing the official `skills-ref` validator. Frontmatter keeps only standard fields (`name`, `description`, `license`, string-valued `metadata`); fragments are inlined, `adapter:claude-only` blocks stripped, the `$ARGUMENTS` line rewritten in natural language, and a note explains that `/pdlc-<name>` means the skill of that name. The denylist skips 2 Claude-only skills (statusline config, the Task-based loop engine).
 - `install.sh --target agents` installs it to `~/.agents/skills/` (read by Copilot, Gemini CLI, OpenCode, Amp, Goose), `--project DIR` to `DIR/.agents/skills/`, `--dest DIR` anywhere (Cursor, Windsurf, Kiro, Roo each use their own directory). `--target codex` installs the same projection to `~/.codex/skills/`.
 - `skills/` itself stays non-conformant on purpose: the standard rejects `argument-hint`, and dropping it would degrade Claude Code.
 

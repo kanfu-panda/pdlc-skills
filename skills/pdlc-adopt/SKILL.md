@@ -1,12 +1,14 @@
 ---
 name: pdlc-adopt
-description: 已有代码、还没有 PDLC 文档的老项目接入——只读扫描后逆向生成基线文档并做健康检查，不改代码；空目录新项目用 /pdlc-bootstrap
-argument-hint: "<scan | init> [项目目录] [--slow-log <慢查询日志>...] [--locks <锁现场文件>...]"
+description: 已有代码、还没有 PDLC 文档的老项目接入——只读扫描后逆向生成基线文档并做健康检查，不改代码；note 往 CLAUDE.md / AGENTS.md 写一段本项目的 PDLC 用法说明；空目录新项目用 /pdlc-bootstrap
+argument-hint: "<scan | init | note [off]> [项目目录] [--slow-log <慢查询日志>...] [--locks <锁现场文件>...]"
 allowed-tools: Read, Write, Edit, Glob, Grep, Bash
 layer: 3
 stage: lifecycle
 produces:
   - docs/**
+  - CLAUDE.md
+  - AGENTS.md
 requires: []
 next_step: null
 terminal_state: null
@@ -42,6 +44,7 @@ terminal_state: null
 |--------|------|
 | `scan` | 扫描项目，输出接入报告 + 健康检查报告（不写任何文件，只读分析） |
 | `init` | 根据扫描结果，逆向生成基线文档到 docs/ 目录 |
+| `note` | 往项目的 `CLAUDE.md` / `AGENTS.md` 写入（或刷新）一段「本项目用 PDLC」的用法说明；`note off` 移除这段 |
 
 如果未提供子命令或无法识别，输出以上帮助信息后停止。
 
@@ -268,6 +271,8 @@ PostgreSQL 开 `log_lock_waits`，把服务器日志里 `deadlock detected` 前�
 4. 逆向生成基线文档（详见下方）
 5. 生成接入状态文件
 6. 输出生成结果摘要
+7. 问一句：「要不要往 `CLAUDE.md` / `AGENTS.md` 写一段本项目的 PDLC 用法说明，让之后的 AI 会话都按 PDLC 走？」
+   展示要写的内容和目标文件；用户同意才按下方「note 子命令」写入，不同意就在摘要里提示以后可以跑 `/pdlc-adopt note`
 
 ### 基线文档生成规则
 
@@ -348,6 +353,23 @@ PostgreSQL 开 `log_lock_waits`，把服务器日志里 `deadlock detected` 前�
 
 ---
 
+## note 子命令
+
+让进到这个项目的 AI（换了会话、换了工具都一样）知道这里用 PDLC：往项目的 AI 说明文件里写一小段用法。
+用户显式运行 `note` 就是同意写入，不再二次确认；写完把改了哪个文件、写了什么原样列出来。
+
+1. **内容**：读本 skill 目录下的 `assets/project-note-template.md`，原样使用（按「要求」里的产出语言规则翻译正文，起止标记不翻译、不改动）
+2. **写到哪**：
+   - 项目根已有 `CLAUDE.md` 和 / 或 `AGENTS.md` → 每个已有的都写
+   - 两个都没有 → 在 Claude Code 里新建 `CLAUDE.md`，在其它工具里新建 `AGENTS.md`
+3. **怎么写**（重复运行不叠加）：
+   - 文件里已有 `<!-- pdlc:project-note:start` … `<!-- pdlc:project-note:end -->` → 只把这一段整体换成模板内容，段外一个字不动
+   - 没有 → 追加到文件末尾，前面空一行
+4. **`note off`**：删掉起止标记及其之间的内容，段外不动；删完文件只剩空白的，把文件也删掉并说明
+5. 只动这两个文件，不碰 `docs/` 和代码
+
+---
+
 ## 要求
 
 <!-- @include templates/prompts/output-language.md（已内联于下方，无需另读） -->
@@ -380,7 +402,8 @@ git commit subjects, or English error codes when the project's conventions
 require them.
 <!-- @include-end templates/prompts/output-language.md -->
 - scan 子命令**严格只读**，不创建/修改任何文件
-- init 子命令不修改任何现有代码文件，只在 `docs/` 目录下创建文档
+- init 子命令不修改任何现有代码文件，只在 `docs/` 目录下创建文档；结尾问到的用法说明，用户同意后才按 note 子命令写
+- note 子命令只改项目根的 `CLAUDE.md` / `AGENTS.md` 里起止标记之间的那一段
 - 已存在的文档不覆盖，跳过并提示
 - 基线文档中需人工补充的部分用 `> ⚠️` 引用块明确标注
 - 健康检查问题必须给出具体的文件路径和行号
@@ -407,10 +430,17 @@ require them.
 - 分叉场景必须说明**选择条件**，例如"若需补充测试用例 → `/pdlc-tdd`；若测试已齐 → `/pdlc-review`"
 <!-- @include-end templates/prompts/handoff.md -->
 
-**本命令的 handoff 输出：**
+**本命令的 handoff 输出**（scan / init）：
 
 ```
 ✅ PDLC 接入基线文档 完成
 📦 产出：docs/**（基线文档集）
+👉 下一步：（本次流程结束，无后续）
+```
+
+note 子命令用这一份：
+
+```
+✅ 项目 AI 说明 <已写入 | 已是最新 | 已移除>：<CLAUDE.md / AGENTS.md>
 👉 下一步：（本次流程结束，无后续）
 ```

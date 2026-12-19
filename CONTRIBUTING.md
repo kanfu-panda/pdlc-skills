@@ -27,7 +27,7 @@ For "how do I..." questions, design discussions, or anything where you're not ye
 
 - `.claude-plugin/plugin.json` — plugin manifest (name, version, description, ...)
 - `.claude-plugin/marketplace.json` — marketplace manifest (so the repo itself is a marketplace)
-- `skills/pdlc-<name>/SKILL.md` — 38 sub-skill specs. Each becomes the slash command `/pdlc-<name>`. Each folder is self-contained: `assets/` / `scripts/` next to `SKILL.md` hold synced copies of the templates and scripts its body references.
+- `skills/pdlc-<name>/SKILL.md` — 39 sub-skill specs. Each becomes the slash command `/pdlc-<name>`. Each folder is self-contained: `assets/` / `scripts/` next to `SKILL.md` hold synced copies of the templates and scripts its body references.
 - `references/templates/prompts/*.md` — shared prompt fragments referenced via `<!-- @include templates/prompts/<x>.md -->` from skill bodies and inlined into them by `python3 adapters/sync_skills.py`
 - `references/templates/*-template.md` — user-facing document templates
 - `bin/` — scripts shipped with the plugin: `pdlc-statusline.sh`, `pdlc-state-lint.sh`, `pdlc-loop.sh` (synced into the skills that use them)
@@ -72,7 +72,7 @@ claude plugin install pdlc@pdlc-skills
 bash install.sh --global
 ```
 
-Then restart Claude Code and verify `/pdlc-` autocomplete shows all 38 sub-commands.
+Then restart Claude Code and verify `/pdlc-` autocomplete shows all 39 sub-commands.
 
 To uninstall: `claude plugin uninstall pdlc@pdlc-skills`.
 
