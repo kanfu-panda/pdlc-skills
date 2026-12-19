@@ -577,6 +577,14 @@ PostgreSQL `EXPLAIN (ANALYZE, FORMAT JSON) <语句>`（ANALYZE 会真执行，�
 报 1739 就是确认了，这一条计入退出码 1；其余诊断只是提示，不单独决定退出码。PostgreSQL 的计划分不出一对多还是多对一，扇出和「关联后才排序」只查 MySQL。
 设计阶段的「查询清单」也有对应的核对项（关联列同类型同字符集、被关联一侧有索引、不同时关联两张一对多子表再聚合、分页排序列来自主表、ORM 不同时抓取多个集合）。
 
+**死锁、长事务与锁等待**：接口偶发超时、日志里有死锁，单跑 SQL 却很快时，多半卡在锁上。`pdlc-locks.sh` 只读、不连库，认三种现场：
+MySQL 的 `SHOW ENGINE INNODB STATUS\G`（最近一次死锁 + ACTIVE 超过 10 秒的事务与锁等待，`--long-tx-sec` 可调）、`innodb_print_all_deadlocks`
+写进错误日志的全部死锁（要 `log_error_verbosity = 3`，默认的 2 不写事务分隔）、PostgreSQL 服务器日志（`deadlock detected`；开了 `log_lock_waits` 还有锁等待；消息要是英文，`lc_messages = 'C'`）。
+它列出死锁双方的语句、持有与等待的锁（记录锁、间隙锁、next-key、插入意向）、被回滚的一方，只在看得出依据时给建议：加锁顺序相反 → 统一顺序；
+等值条件却在主键上逐行加 next-key 锁 → 条件列疑似没有索引、全表扫描锁了一片；插入意向锁等间隙锁 → 「先查后插」改成直接插入靠唯一索引挡重复；
+事务开着却空闲 → 事务里夹着外部调用；外键检查等锁 → PostgreSQL 子表外键列建索引；改表结构等表锁 → 设 `lock_timeout`。
+`/pdlc-adopt scan --locks <文件>`、`/pdlc-perf` 和评审都会用它；退出码 3 是「认不出格式」，不是没问题。
+
 **迁移锁表**：`/pdlc-db-migrate` 给已有的表生成迁移时，先问清表在生产上有多少行，再逐条对照迁移安全清单——
 建索引不锁写（MySQL `ALGORITHM=INPLACE, LOCK=NONE`，PostgreSQL `CONCURRENTLY`）、加列用 `INSTANT`、加 NOT NULL 与外键分两步、
 删列和改名分几次发布、回填分批、设锁等待超时——结果写进迁移文件头的「安全评估」。项目已经在用迁移检查工具的（squawk、`atlas migrate lint`），
