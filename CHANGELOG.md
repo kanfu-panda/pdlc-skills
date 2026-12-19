@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.7.30] - 2026-12-19
+
+上几版加的「疑似环境噪声」判定、评审照抄关联诊断，都是模型照 SKILL.md 执行的规则，脚本断言测不到，之前只有一次手工真跑佐证。这一版给它们补上行为评测。
+
 ### Added
 
 - **行为评测补三个场景**（只在发版前建议性真跑，不进 CI）：`quality-perf-noise` / `quality-perf-regress` 成对验 `/pdlc-quality` 的「疑似环境噪声」（没超预算的场景一起慢到 3 倍才标、只有超预算的场景变慢不标；不重跑 perf、总判定仍未达标），`review-explain-hints` 验 `/pdlc-review` 把 `pdlc-explain.sh` 的关联诊断逐条抄进评审报告并写处理方式。`tests/evals-scenario-check.sh` 里补了对应的判别桩测，断言写松、写严都有反例卡着
