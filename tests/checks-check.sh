@@ -89,6 +89,11 @@ P5E="$(new_proj 'unit: "exit 0"
 perf: "echo PDLC-PERF-CONDITIONS: rounds=1; echo PDLC-PERF-CONDITIONS: rounds=5; exit 0"')"
 run --only perf "$P5E"
 assert_err "perf 打了多行测量条件：取最后一行" "测量条件：PDLC-PERF-CONDITIONS: rounds=5"
+# BSD sed 的方括号里 \t 不是制表符：曾用 [ \t]* 去前导空白，把开头的 t 一起吃掉（tps=1 → ps=1）
+P5F="$(new_proj 'unit: "exit 0"
+perf: "echo PDLC-PERF-CONDITIONS: tps=1200; exit 0"')"
+run --only perf "$P5F"
+assert_err "测量条件以 t 开头的键不被截掉" "测量条件：PDLC-PERF-CONDITIONS: tps=1200"
 run --only unit "$P5D"
 if grep -qF "测量条件" <<< "${ERR}"; then bad "不跑 perf 时不应出现测量条件提示" "$ERR"; else ok "不跑 perf 时不出现测量条件提示"; fi
 echo "Test: migration_lint（迁移安全检查，可选项）"
