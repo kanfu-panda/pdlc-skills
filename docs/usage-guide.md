@@ -553,6 +553,8 @@ bin/pdlc-loop.sh --status
 **性能预算（可选）**：项目已有超出预算就退出非 0 的性能测试时，填进 `test-commands.yml` 的 `perf`（如带 `thresholds` 的 k6 脚本、
 JMH / `go test -bench` + benchstat / criterion / pytest-benchmark 加比对）。评审与 `/pdlc-quality` 会跑它，结果写成 `perf_pass`；
 没填是 `null`，不影响推进。预算清单写在 `quality-targets.yml` 的 `perf.budgets`，`/pdlc-quality` 会拿 PRD 里的性能数字对账——写了数字没进预算的会提示。
+质量报告的「性能预算明细」逐个场景列出实测、上次（上一份报告的同名场景）、余量与判定。压测和别的重活同时跑在一台机器上时，所有场景会一起慢上几倍：
+`perf_pass` 红了而没超预算的场景里一半以上比上次慢到 1.5 倍以上，超预算的行会标「疑似环境噪声」——只是标注，总判定不变，重不重测由签字的人定。
 
 **老项目的慢查询**：`/pdlc-adopt scan --slow-log <日志>` 读 MySQL 慢查询日志或 PostgreSQL 的 duration 日志（只读，不连库），
 按总耗时排出 Top 10，再对到代码位置与缺的索引。
@@ -564,6 +566,13 @@ PostgreSQL `EXPLAIN (ANALYZE, FORMAT JSON) <语句>`（ANALYZE 会真执行，�
 区间扫描本身的行数不当判据：EXPLAIN 的预估不考虑 LIMIT，按索引顺序直接取前 N 行的好计划照样显示几十万行。
 退出码 3 是「无法判定」，不是通过：不带 ANALYZE 时，PostgreSQL 带过滤条件的 `Plan Rows` 是过滤后的行数，MySQL 整段扫描索引的预估按 LIMIT 折算，
 都看不出实际要读多少——改用 `EXPLAIN ANALYZE` 导出 JSON（MySQL 8.3+ 先 `SET explain_json_format_version = 2`）。
+
+**多表关联慢**：关联的表多本身不慢，慢在几种写法。`pdlc-explain.sh` 遇到多表关联时会多给一段「关联诊断」，按 EXPLAIN 的结构点名原因：
+被关联的大表整表读、条件只剩 MySQL 自动加的「关联列 is not null」而另一张表有自己的筛选条件（关联列缺索引）；关联列有索引却整段扫描
+（多半是两边类型或字符集不一致）；条件里出现 `cast(列 as …)` / `(列)::类型`（类型转换让索引失效）；聚合查询里按非唯一索引关联了两张以上的表（可能扇出，`SUM` 会被放大）；
+排序列不在驱动表上（关联之后才排序）。MySQL 的字符集不一致在 EXPLAIN 里看不出来，EXPLAIN 之后紧接着执行 `SHOW WARNINGS`，把输出另存一个文件一起交给脚本，
+报 1739 就是确认了，这一条计入退出码 1；其余诊断只是提示，不单独决定退出码。PostgreSQL 的计划分不出一对多还是多对一，扇出和「关联后才排序」只查 MySQL。
+设计阶段的「查询清单」也有对应的核对项（关联列同类型同字符集、被关联一侧有索引、不同时关联两张一对多子表再聚合、分页排序列来自主表、ORM 不同时抓取多个集合）。
 
 **迁移锁表**：`/pdlc-db-migrate` 给已有的表生成迁移时，先问清表在生产上有多少行，再逐条对照迁移安全清单——
 建索引不锁写（MySQL `ALGORITHM=INPLACE, LOCK=NONE`，PostgreSQL `CONCURRENTLY`）、加列用 `INSTANT`、加 NOT NULL 与外键分两步、
