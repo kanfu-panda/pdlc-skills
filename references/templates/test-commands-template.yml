@@ -20,6 +20,10 @@ e2e:      "<e2e 命令>"         # 例：cargo test --test e2e / pnpm exec playw
 # 例：k6 run perf/order-list.js（脚本里写 thresholds: { http_req_duration: ['p(95)<300'] }，超了 k6 退出非 0）
 #     Java：JMH 跑完用脚本比对基线 · Go：go test -bench + benchstat 比对 · Rust：cargo bench（criterion）+ 比对脚本
 #     Python：pytest-benchmark --benchmark-compare-fail=mean:10%
+# 测量条件约定：命令输出里打一行 `PDLC-PERF-CONDITIONS: rows=<数据量>; concurrency=<并发>; rounds=<轮数>; cache=cold|warm|unknown; dataset=rebuilt|reused|unknown`
+#     （值不知道就写 unknown，不要省略键）。质量报告会摘这一行当「测量条件」，看得出是冷是热、压测库有没有重建；缺这一行报告只能写「未核对」。
+#     k6：脚本里 console.log('PDLC-PERF-CONDITIONS: rows=…; concurrency=' + __ENV.VUS + '; …') · JMH / Java：main 或 @Setup 里 System.out.println 同样的字符串
+#     Go：TestMain 里 fmt.Println · pytest-benchmark：conftest.py 的 pytest_sessionstart 里 print（跑时加 -s）· 任何语言：echo 一行也行
 perf:     ""
 
 # 迁移安全检查（可选，review 与 /pdlc-quality 跑）：报出锁表、重写表、不可回退等危险操作时退出非 0，记为 migration_safe。
