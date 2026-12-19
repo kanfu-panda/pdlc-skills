@@ -17,6 +17,7 @@
 # 这些都是确定性的事；模型只负责把 stdout 原样写进 last_phase_result.checks。
 #
 # 每条命令的退出码、判定与输出末尾回显在 stderr，完整输出存到 stderr 里给出的日志目录。
+# perf 的输出里若有一行 `PDLC-PERF-CONDITIONS: …`（测量条件），在 stderr 单独回显；没有就提示缺失。stdout 的 JSON 与三态不受影响。
 #
 # 退出码：0 已跑完（结果好坏都是 0，看 JSON）· 2 无法执行（没有 yml、参数错误）——此时 stdout 为空。
 # 不依赖 jq。兼容 macOS 自带的 bash 3.2（不用 mapfile / 关联数组）。
@@ -114,6 +115,15 @@ for item in $ITEMS; do
             fi
             echo "· ${item}: \`${cmd}\` → exit ${rc} → ${key}=${val}（完整输出：${log}）" >&2
             tail -n 15 "$log" | sed 's/^/    │ /' >&2
+            if [ "$item" = perf ] && [ "$rc" != 126 ] && [ "$rc" != 127 ]; then
+                # 测量条件行（任何语言的压测脚本一行 print 即可）：取最后一行，行首空白与行内前缀噪声不管，只认标记
+                cond="$(grep 'PDLC-PERF-CONDITIONS:' "$log" | tail -n 1 | sed 's/^.*PDLC-PERF-CONDITIONS:[[:space:]]*//')"
+                if [ -n "$cond" ]; then
+                    echo "  测量条件：PDLC-PERF-CONDITIONS: ${cond}" >&2
+                else
+                    echo "  ⚠️ perf 输出没有测量条件行（PDLC-PERF-CONDITIONS: rows=…; concurrency=…; rounds=…; cache=cold|warm|unknown; dataset=rebuilt|reused|unknown），质量报告的「测量条件」只能写未核对" >&2
+                fi
+            fi
             ;;
     esac
     json="${json:+$json,}\"$key\":$val"

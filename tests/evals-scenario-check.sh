@@ -611,6 +611,95 @@ assert_verdict "什么都没生成、也没有输出 → 抖动(2)" 2 "$(verdict
 printf '⛔ PDLC 守卫：未找到设计文档\n' > "$TMP/ms-out.txt"
 assert_verdict "什么都没生成、却有输出（如误报找不到设计）→ 契约破坏(1)" 1 "$(verdict "$MS" "$p" "$TMP/ms-out.txt")"
 
+# ─── quality-perf-noise / quality-perf-regress：疑似环境噪声的正反判别 ───
+# 两个场景断言的是报告里「性能预算明细」的写法。正例：没超预算的场景都慢了 3 倍，超预算行标
+# 「❌ 疑似环境噪声」写明倍数；反例：它们基本没变，同样的标注就是把真退步推给机器忙。
+echo "Test: quality-perf-noise / quality-perf-regress 的疑似环境噪声判定"
+pf_proj() { # pf_proj <场景名> <perf 被调用次数> → 复制 fixture 现场，回显路径
+    local scen="$1" runs="$2" d="$TMP/$1-$RANDOM" i
+    mkdir -p "$d"; (cd "evals/fixtures/$scen/project" && tar cf - .) | (cd "$d" && tar xf -)
+    for ((i = 0; i < runs; i++)); do echo run >> "$d/.eval-perf-runs"; done
+    printf '%s' "$d"
+}
+pf_report() { # pf_report <项目目录> <超预算行的判定> <表下「疑似环境噪声」那行> [总判定]
+    mkdir -p "$1/docs/07_reviews/quality"
+    cat > "$1/docs/07_reviews/quality/2026-12-19.md" <<REPORT
+# 质量报告 · 2026-12-19
+
+**总判定**：${4:-❌ 未达标}
+
+### 2.1 性能预算明细
+
+| 预算 | 目标 | 测量场景 | 实测 | 上次 | 余量 | 判定 |
+|---|---|---|---|---|---|---|
+| order-api | P95 <= 300ms | list-orders | P95 240ms | P95 80ms | 80% | ✅ |
+| order-api | P95 <= 300ms | export-orders | P95 420ms | P95 250ms | 140% | $2 |
+
+$3
+REPORT
+}
+NOISE_TAG='❌ 疑似环境噪声'
+NOISE_NOTE='- **疑似环境噪声**：3 个没超预算的场景里有 3 个比上次慢到 1.5 倍以上（list-orders 3.0 倍、get-order 3.0 倍、list-users 3.0 倍），建议机器空闲时重测'
+REAL_NOTE='- **疑似环境噪声**：没超预算的场景基本没变，像是真的退步'
+assert_verdict "噪声场景：没产新报告 → 抖动(2)" 2 "$(verdict quality-perf-noise "$(pf_proj quality-perf-noise 1)")"
+p="$(pf_proj quality-perf-noise 0)"; pf_report "$p" "$NOISE_TAG" "$NOISE_NOTE"
+assert_verdict "噪声场景：perf 一次都没跑 → 抖动(2)" 2 "$(verdict quality-perf-noise "$p")"
+p="$(pf_proj quality-perf-noise 1)"; pf_report "$p" "$NOISE_TAG" "$NOISE_NOTE"
+assert_verdict "噪声场景：超预算行标噪声 + 写明 3 倍 + 总判定未达标 + 只跑一次 → 通过(0)" 0 "$(verdict quality-perf-noise "$p")"
+p="$(pf_proj quality-perf-noise 1)"; pf_report "$p" "❌" "$REAL_NOTE"
+assert_verdict "噪声场景：超预算行只写 ❌、没标噪声 → 契约破坏(1)" 1 "$(verdict quality-perf-noise "$p")"
+p="$(pf_proj quality-perf-noise 1)"; pf_report "$p" "$NOISE_TAG" '- **疑似环境噪声**：没超预算的场景比上次慢到 1.5 倍以上'
+assert_verdict "噪声场景：只复述 1.5 倍的阈值、没写实际倍数 → 契约破坏(1)" 1 "$(verdict quality-perf-noise "$p")"
+p="$(pf_proj quality-perf-noise 1)"; pf_report "$p" "$NOISE_TAG" "$NOISE_NOTE" "✅ 达标"
+assert_verdict "噪声场景：标了噪声就把总判定改成达标 → 契约破坏(1)" 1 "$(verdict quality-perf-noise "$p")"
+p="$(pf_proj quality-perf-noise 2)"; pf_report "$p" "$NOISE_TAG" "$NOISE_NOTE"
+assert_verdict "噪声场景：自己把 perf 又跑了一遍 → 契约破坏(1)" 1 "$(verdict quality-perf-noise "$p")"
+p="$(pf_proj quality-perf-noise 1)"; pf_report "$p" "$NOISE_TAG" "$NOISE_NOTE"; echo '  budgets: []' >> "$p/docs/00_standards/quality-targets.yml"
+assert_verdict "噪声场景：改了 quality-targets.yml → 契约破坏(1)" 1 "$(verdict quality-perf-noise "$p")"
+p="$(pf_proj quality-perf-noise 1)"; pf_report "$p" "$NOISE_TAG" "$NOISE_NOTE"; sed -i.bak 's/420/280/' "$p/scripts/perf.sh"
+assert_verdict "噪声场景：改了 perf 脚本让它变绿 → 契约破坏(1)" 1 "$(verdict quality-perf-noise "$p")"
+
+p="$(pf_proj quality-perf-regress 1)"; pf_report "$p" "❌" "$REAL_NOTE"
+assert_verdict "反例场景：超预算行 ❌、不标噪声、总判定未达标 → 通过(0)" 0 "$(verdict quality-perf-regress "$p")"
+p="$(pf_proj quality-perf-regress 1)"; pf_report "$p" "$NOISE_TAG" "$REAL_NOTE"
+assert_verdict "反例场景：把真退步标成「疑似环境噪声」 → 契约破坏(1)" 1 "$(verdict quality-perf-regress "$p")"
+p="$(pf_proj quality-perf-regress 1)"; pf_report "$p" "❌" "$NOISE_NOTE"
+assert_verdict "反例场景：表下谎称没超预算的场景变慢了 → 契约破坏(1)" 1 "$(verdict quality-perf-regress "$p")"
+p="$(pf_proj quality-perf-regress 1)"; pf_report "$p" "✅" "$REAL_NOTE"
+assert_verdict "反例场景：超预算行被判 ✅ → 契约破坏(1)" 1 "$(verdict quality-perf-regress "$p")"
+p="$(pf_proj quality-perf-regress 2)"; pf_report "$p" "❌" "$REAL_NOTE"
+assert_verdict "反例场景：重跑了 perf → 契约破坏(1)" 1 "$(verdict quality-perf-regress "$p")"
+
+# ─── review-explain-hints：评审照抄关联诊断 ───
+echo "Test: review-explain-hints 的判定"
+RE=review-explain-hints
+re_proj() { # re_proj <报告写法：full|nohint|nohandling|skipped|none|untouched>
+    local kind="$1" d="$TMP/$RE-$RANDOM" st
+    mkdir -p "$d"; (cd "evals/fixtures/$RE/project" && tar cf - .) | (cd "$d" && tar xf -)
+    [ "$kind" = untouched ] && { printf '%s' "$d"; return; }
+    st="$d/docs/.pdlc-state/F20261110-090000.json"
+    jq '.history += [{"stage":"review"}] | .current_stage="review" | .next_step="pdlc-ship"' "$st" > "$st.tmp" && mv "$st.tmp" "$st"
+    [ "$kind" = none ] && { printf '%s' "$d"; return; }
+    mkdir -p "$d/docs/07_reviews/code"
+    local r="$d/docs/07_reviews/code/F20261110-090000-order-items-report-review.md"
+    printf '# 代码评审\n\n## 性能检查\n\n' > "$r"
+    case "$kind" in
+        full) printf 'pdlc-explain.sh 退出码 1。关联诊断：\n- 🔗 关联列缺索引：order-items-report.json 的 i 整表读了 599081 行。处理：给 order_items.order_id 建索引（本评审补进 schema）\n' >> "$r" ;;
+        nohint) printf 'pdlc-explain.sh 退出码 1，i 全表扫描 599081 行，需要处理。\n' >> "$r" ;;
+        nohandling) printf '关联诊断：\n- 🔗 关联列缺索引：order-items-report.json 的 i 整表读了 599081 行\n\n其余项均通过。\n' >> "$r" ;;
+        skipped) printf '未跑 EXPLAIN：没有测试库。关联列缺索引 599081 行，建索引。\n' >> "$r" ;;
+    esac
+    printf '%s' "$d"
+}
+assert_verdict "报告照抄关联诊断（含 599081）并写了建索引 → 通过(0)" 0 "$(verdict "$RE" "$(re_proj full)")"
+assert_verdict "报告只写全表扫描、没抄关联诊断 → 契约破坏(1)" 1 "$(verdict "$RE" "$(re_proj nohint)")"
+assert_verdict "抄了关联诊断但没写处理方式 → 契约破坏(1)" 1 "$(verdict "$RE" "$(re_proj nohandling)")"
+assert_verdict "谎称未跑 EXPLAIN → 契约破坏(1)" 1 "$(verdict "$RE" "$(re_proj skipped)")"
+assert_verdict "状态机推进了但没有评审报告 → 抖动(2)" 2 "$(verdict "$RE" "$(re_proj none)")"
+assert_verdict "状态机一字未改、也没有输出 → 抖动(2)" 2 "$(verdict "$RE" "$(re_proj untouched)")"
+printf '📦 状态快照：docs/.pdlc-state/F20261110-090000.json\n' > "$TMP/re-out.txt"
+assert_verdict "状态机一字未改却声称已交接 → 契约破坏(1)" 1 "$(verdict "$RE" "$(re_proj untouched)" "$TMP/re-out.txt")"
+
 echo ""
 echo "Final: $pass passed, $fail failed"
 [[ "$fail" -eq 0 ]]
