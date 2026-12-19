@@ -1,7 +1,7 @@
 ---
 name: pdlc-adopt
 description: 已有代码、还没有 PDLC 文档的老项目接入——只读扫描后逆向生成基线文档并做健康检查，不改代码；空目录新项目用 /pdlc-bootstrap
-argument-hint: "<scan | init> [项目目录] [--slow-log <慢查询日志>...]"
+argument-hint: "<scan | init> [项目目录] [--slow-log <慢查询日志>...] [--locks <锁现场文件>...]"
 allowed-tools: Read, Write, Edit, Glob, Grep, Bash
 layer: 3
 stage: lifecycle
@@ -166,6 +166,26 @@ PostgreSQL 的 duration 日志（`log_min_duration_statement`），把语句归�
 `SELECT calls, round(total_exec_time) AS total_ms, round(mean_exec_time) AS mean_ms, rows, query FROM pg_stat_statements ORDER BY total_exec_time DESC LIMIT 10;`
 把结果贴回来（这一条要用户自己去库上执行，本命令不连库）。
 
+### 第七步：死锁、长事务与锁等待（给了 `--locks` 时）
+
+接口偶发超时、日志里有 `Deadlock found` / `deadlock detected`，慢查询日志却看不出问题时，多半卡在锁上。用户用 `--locks <文件>`（可多个）给了锁现场时，运行：
+
+```bash
+bash <本 skill 目录>/scripts/pdlc-locks.sh <文件>...
+```
+
+`scripts/pdlc-locks.sh` 只读给定的文件，不连数据库。它认三种：MySQL 的 `SHOW ENGINE INNODB STATUS\G` 输出（最近一次死锁 + ACTIVE 超过 10 秒的事务与锁等待，`--long-tx-sec` 可调）、
+`innodb_print_all_deadlocks` 写进错误日志的全部死锁（要 `log_error_verbosity = 3`）、PostgreSQL 服务器日志（`deadlock detected`，开了 `log_lock_waits` 时还有锁等待；消息要是英文，`lc_messages = 'C'`）。
+它列出每个事务的语句、持有与等待的锁，并只在看得出依据时给建议：加锁顺序相反、等值条件却在主键上逐行加 next-key 锁（条件列疑似没有索引）、插入意向锁等间隙锁（先查后插）、
+事务开着却空闲（事务里夹着外部调用）、外键检查等锁（PostgreSQL 子表外键列没有索引）、改表结构等表锁。
+退出码 `0` 没发现，`1` 有发现，`3` = 认不出格式——在报告里如实写「无法判定」，不要写成「没有锁问题」。
+
+拿到输出后，写进报告的「五、死锁与长事务」：按建议里点名的表、条件列和语句在代码里找出发出它的地方（`文件:行`，找不到写「未定位」），
+连同建议一起列出；有死锁或空闲长事务的，同时记进健康检查的 🟠 严重级。
+
+没给文件时，在报告里提示怎么取：MySQL 出问题时在库上执行 `SHOW ENGINE INNODB STATUS\G` 存成文件（它只留最近一次死锁，长期排查开 `innodb_print_all_deadlocks` 并把 `log_error_verbosity` 设为 3）；
+PostgreSQL 开 `log_lock_waits`，把服务器日志里 `deadlock detected` 前后的几十行交过来。
+
 ### 输出格式
 
 ```
@@ -214,6 +234,9 @@ PostgreSQL 的 duration 日志（`log_min_duration_statement`），把语句归�
 
 ## 四、慢查询 Top N
 （给了 --slow-log 时按 scripts/pdlc-slowlog.sh 的表补「代码位置」「可能原因」；没给写「未提供」并附取日志的方法）
+
+## 五、死锁与长事务
+（给了 --locks 时按 scripts/pdlc-locks.sh 的输出列出语句、代码位置与建议；没给写「未提供」并附取现场的方法）
 
 💡 建议：先修复 🔴 阻断级问题，再运行 /pdlc-adopt init 生成基线文档。
 ```

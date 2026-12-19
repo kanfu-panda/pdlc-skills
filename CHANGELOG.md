@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **新脚本 `pdlc-locks.sh`：死锁、长事务与锁等待诊断**（只读，不连库，兼容 macOS 自带的 bash 3.2）。慢查询日志和 EXPLAIN 只看得到「语句慢」，接口偶发超时、日志里报死锁、单跑 SQL 却很快的情况要看锁现场。它认三种输入：
+  - MySQL 的 `SHOW ENGINE INNODB STATUS\G`（`mysql -e` 不带 `\G` 的单行转义输出也认）：LATEST DETECTED DEADLOCK 里两个事务各自的语句、持有与等待的锁（表、索引、X / S、记录锁 / 间隙锁 / next-key / 插入意向）、被回滚的一方；TRANSACTIONS 里 ACTIVE 达到阈值（默认 10 秒，`--long-tx-sec` 可调，只在等锁的时间不算）的长事务和 LOCK WAIT
+  - `innodb_print_all_deadlocks` 写进错误日志的全部死锁。实测 MySQL 8.4 默认的 `log_error_verbosity = 2` 只写锁的明细，事务分隔和「回滚了谁」都是 Note 级、被滤掉；这种日志按「认不出」处理并提示把它设为 3
+  - PostgreSQL 服务器日志：`deadlock detected` 与 DETAIL 里的 Process … waits for …、各进程的语句；`log_lock_waits` 的 still waiting / acquired（没有 acquired 的写明「超时、被取消或仍在等」）；idle-in-transaction 超时断开的连接。消息要是英文（`lc_messages = 'C'`），中文日志按「认不出」处理
+- 建议只在输出里看得出依据时才给：加锁顺序相反（双方等待的记录互为对方持有）→ 统一加锁顺序；等值条件却在主键上逐行加 next-key 锁 → 条件列疑似没有索引、全表扫描锁了整片，点名要建的索引；插入意向锁等间隙锁 → 「先查后插」改为直接插入靠唯一索引挡重复；事务开着却没在执行语句 → 事务里夹着外部调用；PostgreSQL 外键检查等锁 → 子表外键列建索引（父表一侧另给建议）；改表结构等 AccessExclusiveLock → 设 `lock_timeout`。看不出成因的如实写看不出。退出码：0 没发现、1 有、2 用法错误、3 认不出格式（不是没问题）
+- `/pdlc-adopt scan` 新增 `--locks <文件>...`，结果写进报告的「五、死锁与长事务」；`/pdlc-perf` 的「识别瓶颈」、`/pdlc-review` 的性能检查各加一条锁的检查项
+- 新测试 `tests/locks-check.sh`。样本全部真跑、原样内嵌：MySQL 8.4（Docker 官方镜像）两个会话交错执行，造出加锁顺序相反、条件列 `order_no` 无索引导致整表行被锁、`SELECT … FOR UPDATE` 后插入的间隙锁死锁、改完不提交的空闲长事务和一个锁等待，并分别导出 `SHOW ENGINE INNODB STATUS` 与错误日志；PostgreSQL 17 临时集群造出死锁、行锁等待、删父表 / 插子表时的外键检查等锁、`ALTER TABLE` 等表锁、`lock_timeout` 超时和事务空闲超时。每条对症建议都做过反向验证（去掉对应判断，断言变红）
+
 ## [1.7.27] - 2026-12-19
 
 团队反馈开发同学多表关联写多了、MySQL 上性能大幅下降。在 MySQL 8.4 与 PostgreSQL 17 上建了同一套实验库（users 2 万、orders 20 万、order_items 60 万、payments 40 万），复现了五种常见的慢关联，修前修后都实测过。表多本身不是原因：18 张表链式关联的规划耗时和 6 张差不多。
