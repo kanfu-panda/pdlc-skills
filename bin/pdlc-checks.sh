@@ -117,7 +117,7 @@ for item in $ITEMS; do
             tail -n 15 "$log" | sed 's/^/    │ /' >&2
             if [ "$item" = perf ] && [ "$rc" != 126 ] && [ "$rc" != 127 ]; then
                 # 测量条件行（任何语言的压测脚本一行 print 即可）：取最后一行，行首空白与行内前缀噪声不管，只认标记
-                cond="$(grep 'PDLC-PERF-CONDITIONS:' "$log" | tail -n 1 | sed 's/^.*PDLC-PERF-CONDITIONS:[ \t]*//')"
+                cond="$(grep 'PDLC-PERF-CONDITIONS:' "$log" | tail -n 1 | sed 's/^.*PDLC-PERF-CONDITIONS:[[:space:]]*//')"
                 if [ -n "$cond" ]; then
                     echo "  测量条件：PDLC-PERF-CONDITIONS: ${cond}" >&2
                 else
