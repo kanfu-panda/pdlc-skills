@@ -348,10 +348,10 @@
       </tbody>
     </table>
   </div>
-  <p class="hint"><b>测量条件</b>：{{PERF_CONDITIONS}}</p>
+  <p class="hint"><b>测量条件</b>：{{PERF_CONDITIONS}}<!-- 摘 perf 输出里 PDLC-PERF-CONDITIONS: 行原文；没有这一行写「未核对（perf 输出没有测量条件行）」并提示怎么补 --></p>
   <p class="hint"><b>余量最小的一条</b>：{{PERF_TIGHTEST}}</p>
   <p class="hint"><b>没有覆盖的输入</b>：{{PERF_UNCOVERED}} —— perf 全绿只说明测了的场景在预算内。</p>
-  <p class="hint"><b>疑似环境噪声</b>：{{PERF_NOISE}}</p>
+  <p class="hint"><b>疑似环境噪声</b>：{{PERF_NOISE}}<!-- 本次与上次的 cache / dataset 不同时写「不可比」并列出两次的值 --></p>
 </section>
 
 <section id="s3">

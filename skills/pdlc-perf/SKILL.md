@@ -49,7 +49,7 @@ terminal_state: null
 1. **定指标与测量手段**：要优化的指标（接口 p50 / p95 延迟、吞吐、查询耗时、首屏时间、包体积、内存）及能**重复执行**的测量命令——
    项目已有的 benchmark / 压测脚本、`EXPLAIN ANALYZE`、Lighthouse CLI、`hyperfine`、`time` 等。
    **找不到可重复的测量手段** → 只做分析、给方案，**不改代码**，报告里标「未测量」
-2. **测基线**：同一命令至少跑 3 次取中位数，记下环境（机器、数据量、并发数）
+2. **测基线**：同一命令至少跑 3 次取中位数，记下环境（机器、数据量、并发数）；测量命令输出里有 `PDLC-PERF-CONDITIONS:` 行（`rows=…; concurrency=…; rounds=…; cache=cold|warm|unknown; dataset=rebuilt|reused|unknown`）就把原文记进报告，没有就建议脚本加上这一行
 3. **识别瓶颈**：有 profile / 慢查询日志 / 火焰图就以它为准，读代码推测只作补充，并注明是推测。
    - 有慢查询日志：`bash <本 skill 目录>/scripts/pdlc-slowlog.sh --top 10 <日志>` 按总耗时排出 Top N（`scripts/pdlc-slowlog.sh` 认 MySQL 慢日志与 PostgreSQL duration 日志，只读、不连库）；
      要 EXPLAIN 其中某一名时，用 `--sample <排名>` 取出能直接执行的原句（PostgreSQL 扩展协议的占位参数已代入日志里的参数值），不要自己往指纹的 `?` 里编值。
@@ -60,7 +60,7 @@ terminal_state: null
      关联后才排序这几种原因和改法。改完后再导一次、再跑一次，前后两次的输出都贴进报告。`scripts/pdlc-explain.sh` 退出 3 是「无法判定」，不是没问题
    - 加索引、改表结构要写成迁移，走 `/pdlc-db-migrate`（它会对照迁移安全清单，大表加索引不锁写）
 4. **一次只改一项**：按投入产出比排序，逐项实施
-5. **复测**：同一命令、同一环境、同样次数；**没有可测提升的改动回退**，不留「理论上更快」的改动
+5. **复测**：同一命令、同一环境、同样次数，并记下复测时的 `PDLC-PERF-CONDITIONS:` 行，与基线那一行的 `cache`、`dataset` 对照——冷热或数据不同的前后两次不可比，要先对齐再下结论；**没有可测提升的改动回退**，不留「理论上更快」的改动
 6. **确认行为不变**：跑 `docs/00_standards/test-commands.yml` 的 `unit`，测试必须仍然通过
 7. **【必须创建文件】** 在 `docs/04_testing/perf/` 下创建性能优化报告：`<功能ID>-report.md`（不针对具体功能时用 `YYYYMMDD-<服务名>-report.md`）
 

@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- 压测命令输出测量条件的约定：打一行 `PDLC-PERF-CONDITIONS: rows=…; concurrency=…; rounds=…; cache=cold|warm|unknown; dataset=rebuilt|reused|unknown`。`bin/pdlc-checks.sh` 跑 perf 时在 stderr 单独回显这一行，没有就提示（stdout 的 JSON 与三态不变）；`/pdlc-quality` 的「测量条件」摘它的原文，缺失写「未核对」并提示怎么补；本次与上次 `cache` 或 `dataset` 不同时标「不可比」，不据此判噪声或退步
+- `/pdlc-test-setup` 填 `perf` 时检查这一行，缺就建议补；`/pdlc-perf` 的基线与复测要求记录这一行；`test-commands.yml` 模板的 `perf` 注释给出 k6、JMH、go、pytest-benchmark 的打印写法
+
 ## [1.7.27] - 2026-12-19
 
 团队反馈开发同学多表关联写多了、MySQL 上性能大幅下降。在 MySQL 8.4 与 PostgreSQL 17 上建了同一套实验库（users 2 万、orders 20 万、order_items 60 万、payments 40 万），复现了五种常见的慢关联，修前修后都实测过。表多本身不是原因：18 张表链式关联的规划耗时和 6 张差不多。
