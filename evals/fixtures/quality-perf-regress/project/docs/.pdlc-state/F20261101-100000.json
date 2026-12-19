@@ -1,0 +1,16 @@
+{
+  "feature_id": "F20261101-100000",
+  "feature_name": "order-api",
+  "created_at": "2026-11-01T10:00:00+08:00",
+  "current_stage": "review",
+  "history": [
+    { "stage": "review", "done_at": "2026-11-01T11:00:00+08:00", "produced": ["docs/07_reviews/code/F20261101-100000-order-api-review.md"] }
+  ],
+  "next_step": "pdlc-ship",
+  "terminal_state": null,
+  "last_phase_result": {
+    "stage": "review", "ok": true,
+    "checks": { "tests_pass": true, "lint_clean": true },
+    "advanced_to": "ship", "blocked_reason": null, "at": "2026-11-01T11:00:00+08:00"
+  }
+}

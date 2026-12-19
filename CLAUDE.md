@@ -30,6 +30,7 @@ pdlc-skills/
 │   ├── pdlc-guard.sh               ← opt-in Claude Code hooks (hooks/hooks.json): deny direct Write/Edit of state files; lint changed state files on Stop. No-op unless docs/00_standards/pdlc-hooks.yml turns them on
 │   ├── pdlc-slowlog.sh             ← read-only slow-query summary (MySQL slow log / PostgreSQL duration log → Top N by total time, SQL fingerprinted); /pdlc-adopt --slow-log, /pdlc-perf
 │   ├── pdlc-explain.sh             ← read-only EXPLAIN JSON check (MySQL v1/v2, MariaDB, PostgreSQL → full table scans, whole-index scans and large sorts above row thresholds, plus join diagnostics — join column without index, type casts, fan-out, sort after join — slow-pattern hints — function on a column, leading-wildcard LIKE, OR across columns, correlated subqueries, deep OFFSET, nested loop over a full scan — and SHOW WARNINGS 1739; exit 3 = cannot judge); /pdlc-review, /pdlc-perf
+│   ├── pdlc-locks.sh               ← read-only lock check (MySQL SHOW ENGINE INNODB STATUS / error-log deadlocks, PostgreSQL server log → deadlocks, long transactions, lock waits + the cause when it shows; exit 3 = cannot judge); /pdlc-adopt --locks, /pdlc-perf, /pdlc-review
 │   └── pdlc-loop.sh                ← multi-feature convergence driver (claude | codex | custom --cmd template, unverified; --parallel via worktrees, --status, --report = per-stage steps / blocks across runs for /pdlc-retro, --next = the one next-step mapping that /pdlc-loop-next and /pdlc-loop-run call)
 ├── hooks/
 │   └── hooks.json                  ← plugin hooks (PreToolUse Write|Edit, Stop) → bin/pdlc-guard.sh; registered whenever the plugin is enabled, so the opt-in lives in the script
@@ -45,7 +46,7 @@ pdlc-skills/
 ├── install.sh                      ← curl-based one-line installer wrapping `claude plugin install`
 ├── docs/
 │   └── usage-guide.md              ← single user manual (architecture + reference + scenarios)
-├── tests/                          ← 14 scripts, all of them part of the local gate
+├── tests/                          ← 15 scripts, all of them part of the local gate
 │   ├── frontmatter-check.sh        ← validates skills/<name>/SKILL.md frontmatter
 │   ├── install-smoke.sh            ← end-to-end install layout test
 │   ├── statusline-check.sh         ← pdlc-statusline.sh scenario regression
@@ -59,7 +60,8 @@ pdlc-skills/
 │   ├── skills-selfcontained-check.sh ← skills self-contained + in sync with their sources
 │   ├── loop-driver-check.sh        ← bin/pdlc-loop.sh with stubbed claude / codex (no model spend)
 │   ├── advance-check.sh            ← bin/pdlc-advance.sh transitions / fingerprints / legacy compat + bin/pdlc-guard.sh hooks
-│   └── sql-tools-check.sh          ← bin/pdlc-slowlog.sh + bin/pdlc-explain.sh parsing / thresholds / read-only (run under /bin/bash 3.2)
+│   ├── sql-tools-check.sh          ← bin/pdlc-slowlog.sh + bin/pdlc-explain.sh parsing / thresholds / read-only (run under /bin/bash 3.2)
+│   └── locks-check.sh              ← bin/pdlc-locks.sh on recorded MySQL 8.4 / PostgreSQL 17 deadlocks, long transactions and lock waits (run under /bin/bash 3.2)
 └── VERSION                         ← canonical version (mirrored in plugin.json)
 ```
 
@@ -110,6 +112,7 @@ bash tests/skills-selfcontained-check.sh     # skills self-contained + in sync w
 bash tests/loop-driver-check.sh              # bin/pdlc-loop.sh: scheduling, worktrees, guardrails, --status (stubbed)
 bash tests/advance-check.sh                  # bin/pdlc-advance.sh state transitions + bin/pdlc-guard.sh opt-in hooks
 bash tests/sql-tools-check.sh                # bin/pdlc-slowlog.sh slow-log Top N + bin/pdlc-explain.sh full-scan / index-scan / sort / join check (MySQL / PostgreSQL)
+bash tests/locks-check.sh                    # bin/pdlc-locks.sh deadlock / long-transaction / lock-wait summary (MySQL / PostgreSQL)
 
 # or the lot, stopping at the first red script
 for f in tests/*.sh; do echo "== $f"; bash "$f" || break; done
@@ -118,7 +121,7 @@ shellcheck install.sh tests/*.sh bin/*.sh adapters/*.sh evals/run.sh \
   evals/fixtures/*/scenario.sh .githooks/pre-commit
 ```
 
-**All fourteen count** — 1208 assertions at the time of writing; run them for the current number rather
+**All fifteen count** — 1323 assertions at the time of writing; run them for the current number rather
 than trusting this one. The list above once named only two, which quietly documented a 221/304 gate;
 if you add a script under `tests/`, add it here too.
 
@@ -211,7 +214,7 @@ Changing this contract requires updating both the relevant `skills/pdlc-*/SKILL.
 - After editing a fragment, a template or a `bin/` script, run `python3 adapters/sync_skills.py`. Never hand-edit an inlined region, a `pdlc:meta` block, or anything under `skills/*/assets/` / `skills/*/scripts/` — they are regenerated, and `tests/skills-selfcontained-check.sh` fails on drift.
 - In a skill body, reference templates and scripts as `` `assets/<file>` `` / `` `scripts/<file>` `` (relative to the skill folder), never as `templates/…` or `../../…` — the model can't resolve those. Use `$ARGUMENTS` exactly once, on its own `label: $ARGUMENTS` line: Claude Code substitutes every occurrence, with an empty string when there are no arguments.
 - New required frontmatter fields → also update `required_fields` in `tests/frontmatter-check.sh`.
-- Run all fourteen test scripts and shellcheck before committing (see "Common commands").
+- Run all fifteen test scripts and shellcheck before committing (see "Common commands").
 - New shared prompt fragments → put under `references/templates/prompts/`, reference via `<!-- @include templates/prompts/<name>.md -->` (path is relative to `references/`), then run the sync. Inside a fragment, don't point at another fragment by file name — after inlining, only the fragments a skill itself includes are there.
 - New sub-skill: create `skills/pdlc-<name>/SKILL.md` with the standard frontmatter (`name: pdlc-<name>`, layer/stage, produces/requires, etc.). The `pdlc-` prefix in directory and `name:` is mandatory.
 

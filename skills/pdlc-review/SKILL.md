@@ -133,6 +133,8 @@ recommended_effort: medium
   退出码写进报告：0 通过，1 有大表全表扫描、整段扫描索引、大排序或 `SHOW WARNINGS` 报 1739（关联列类型或字符集不一致，索引用不上）（按问题处理），
   3 无法判定（**不是通过**，写明原因）。输出里的「关联诊断」（关联列缺索引、类型转换、可能扇出、关联后才排序）和「写法诊断」（列上套函数、前导通配 LIKE、OR 跨列、
   相关子查询、深分页、嵌套循环反复扫内层）逐条照抄进报告，每条写怎么处理或为什么可以不处理——它们只是提示，不单独决定退出码，但不能略过。`scripts/pdlc-explain.sh` 只读这些文件、不连库；没有测试库就写「未跑 EXPLAIN：<原因>」
+- [ ] 锁：改动新增了 `SELECT … FOR UPDATE`、按非主键条件的批量 `UPDATE` / `DELETE`，或在事务里调了外部服务时，核对加锁顺序是否一致、条件列是否有索引、外部调用是否在事务外。
+  测试里复现过死锁或锁等待的，把 MySQL `SHOW ENGINE INNODB STATUS\G` 或 PostgreSQL 服务器日志交给 `bash <本 skill 目录>/scripts/pdlc-locks.sh <文件>`，建议逐条写进报告（`scripts/pdlc-locks.sh` 只读文件、不连库，退出 3 是认不出格式，不是没问题）
 - [ ] 性能预算：收尾检查的 `perf_pass` 红了，先看同一轮里没超预算的场景是不是也一起变慢（和上一份质量报告或上一次评审记录里的同名场景比）。
   一半以上比上次慢到 1.5 倍以上 → 多半是机器上同时跑着别的重活，报告里写「疑似环境噪声」和倍数，机器空闲时用同一命令重跑、两次结果都写进报告；
   只有超预算的那几条变慢 → 按真的退步处理。**不要为了让它变绿去调阈值、预算或测量场景**
@@ -550,7 +552,7 @@ bash <本 skill 目录>/scripts/pdlc-advance.sh <功能ID> --stage <本阶段短
 - **检查由脚本自己跑**：它按阶段调用同目录的 `scripts/pdlc-checks.sh`（tdd 验红灯；impl / fix / refactor 跑 unit、coverage、lint；
   review 再加 e2e、perf、migration_lint；e2e 只跑 e2e；文档类阶段不跑），据此判 `ok`、整段写入 history 与 `last_phase_result`，
   写完调用 `scripts/pdlc-state-lint.sh` 体检。**不要**自己先写 `checks`，也不要挑检查项
-- tdd 阶段的 `--produced` 必须列出写的测试文件：脚本记下它们的指纹，之后 impl / refactor / review 推进时比对。只有路径像测试的文件记指纹（`test/`、`tests/`、`spec/`、`__tests__/` 目录下，或 `*_test.*`、`*Test.*`、`*.spec.*` 这类文件名）；为了让红灯测试编译通过而写的空壳实现不记，实现阶段照常改
+- tdd 阶段的 `--produced` 必须列出写的测试文件：脚本记下它们的指纹，之后 impl / refactor / review 推进时比对。只有路径像测试的文件记指纹（`test/`、`tests/`、`spec/`、`__tests__/` 目录下，或 `*_test.*`、`*Test.*`、`*.spec.*` 这类文件名）；为了让红灯测试编译通过而写的空壳实现不记，实现阶段照常改；项目是 git 仓库时，工作区里改动过或新增、路径像测试却没列进 `--produced` 的文件，脚本也会一并记指纹并在 stderr 提示，但仍应自己列全
 - 主动交还人类（命中人工点、评审有阻塞项、测试本身有矛盾等）→ 加 `--blocked "<原因>"`：脚本照跑检查、如实记录，但不推进，原因写进 `blocked_reason`
 - `/pdlc-ship` 写 `ship_done`、`/pdlc-deploy` 写 `deploy_done` → 加 `--done`（只有这两个命令能用）
 
