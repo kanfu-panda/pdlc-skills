@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.7.31] - 2026-12-19
+
+团队后端以 Java + MySQL 为主，死锁和长事务常常是线上才露头、日志里一大段看不懂。这一版加一个只读的诊断脚本：读 InnoDB 状态、错误日志或 PostgreSQL 日志，列出谁持有、谁在等、回滚了谁，看得出成因的给对症建议。
+
 ### Added
 
 - **新脚本 `pdlc-locks.sh`：死锁、长事务与锁等待诊断**（只读，不连库，兼容 macOS 自带的 bash 3.2）。慢查询日志和 EXPLAIN 只看得到「语句慢」，接口偶发超时、日志里报死锁、单跑 SQL 却很快的情况要看锁现场。它认三种输入：
