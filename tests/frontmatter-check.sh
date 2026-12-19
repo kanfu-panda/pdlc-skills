@@ -72,7 +72,7 @@ has_non_empty_produces() {
         }
         in_block && /^[a-zA-Z_-]+:/ { in_block = 0 }
         in_block && /^[[:space:]]+-[[:space:]]+/ { print "yes"; exit }
-    ' "$1" | grep -q yes
+    ' "$1" | grep -c yes >/dev/null
 }
 
 # ─── 0. Plugin manifest sanity ───
@@ -230,7 +230,7 @@ missing_rows=""
 for f in skills/*/SKILL.md; do
     ns="$(awk -F': *' '/^next_step:/{print $2; exit}' "$f" | tr -d '\r')"
     [[ -z "$ns" || "$ns" == "null" ]] && continue
-    stage_map | grep -qE "^$ns " || missing_rows="${missing_rows}${ns} "
+    grep -qE "^$ns " <<< "$(stage_map)" || missing_rows="${missing_rows}${ns} "
 done
 if [[ -z "$missing_rows" ]]; then
     echo "  ✓ 每个非 null 的 next_step 在映射表里都有对应行"; pass=$((pass + 1))

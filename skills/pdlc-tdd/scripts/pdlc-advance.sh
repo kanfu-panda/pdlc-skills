@@ -135,17 +135,28 @@ if :; then
 fi
 
 # ─── 测试指纹 ───
+# 只给「看起来是测试文件」的路径记指纹：强类型语言（Java、Go、Rust、TypeScript）要先有空壳实现类，红灯测试才编译得过，
+# tdd 阶段顺手列进 --produced 的空壳一旦被记指纹，实现阶段必然被拦（Java + MySQL 真机实测踩到）。
+# 测试写在源文件里的（Rust 的 #[cfg(test)]）同一个文件实现阶段本来就要改，按文件记指纹本来也护不住，同样跳过。
+is_test_path() {
+    case "/$1" in */test/*|*/tests/*|*/spec/*|*/specs/*|*/__tests__/*|*/e2e/*) return 0 ;; esac
+    case "${1##*/}" in test_*|*_test.*|*.test.*|*.spec.*|*_spec.*|*Test.*|*Tests.*|*Spec.*|*IT.*) return 0 ;; esac
+    return 1
+}
 FINGERPRINT="null"
 if [ "$OK" = 1 ] && [ "$STAGE" = "tdd" ] && [ -n "$PRODUCED" ]; then
     FINGERPRINT="{}"
+    skipped=""
     oldifs="$IFS"; IFS=','
     for p in $PRODUCED; do
         p="$(printf '%s' "$p" | sed 's/^ *//; s/ *$//')"
         case "$p" in docs/*|"") continue ;; esac
         [ -f "$ROOT/$p" ] || continue
+        if ! is_test_path "$p"; then skipped="${skipped}${skipped:+、}${p}"; continue; fi
         FINGERPRINT="$(jq -c --arg k "$p" --arg v "$(sha_of "$ROOT/$p")" '. + {($k): $v}' <<< "$FINGERPRINT")"
     done
     IFS="$oldifs"
+    [ -n "$skipped" ] && echo "· 不像测试文件，未记指纹（实现阶段可以改）：${skipped}" >&2
     [ "$FINGERPRINT" = "{}" ] && FINGERPRINT="null"
 fi
 if [ "$OK" = 1 ] && [ -f "$STATE" ]; then

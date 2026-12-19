@@ -70,9 +70,9 @@ case "${PLATFORM}" in
   *) die "--platform 只支持 claude / codex / copilot / agy / grok，收到「${PLATFORM}」" ;;
 esac
 # 数字参数必须校验——不校验会让非法值静默走到分支判断里（codex-loop-run.sh 踩过）
-printf '%s' "${REPEAT}" | grep -qE '^[1-9][0-9]*$' \
+grep -qE '^[1-9][0-9]*$' <<< "$(printf '%s' "${REPEAT}")" \
   || die "--repeat 必须是正整数，收到「${REPEAT}」"
-printf '%s' "${TIMEOUT_SECS}" | grep -qE '^[1-9][0-9]*$' \
+grep -qE '^[1-9][0-9]*$' <<< "$(printf '%s' "${TIMEOUT_SECS}")" \
   || die "--timeout 必须是正整数秒，收到「${TIMEOUT_SECS}」"
 
 command -v jq >/dev/null 2>&1 || die "缺少 jq（断言要靠它读状态机）"

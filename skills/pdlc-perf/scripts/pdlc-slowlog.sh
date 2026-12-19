@@ -222,3 +222,8 @@ head -n "$TOP" "$TMP.agg" | awk -F '\t' '{
     printf "| %d | %s | %s | %s | %s | %s | `%s` |\n", NR, $1, $2, $3, $4, $5, fp
 }'
 rm -f "$TMP.agg"
+# v1.7.26 真机实测：排行查询（FROM 里的子查询先聚合）实际读几十万行，慢日志的 Rows_examined 只记了几百
+if [ "$FORMAT" = mysql ]; then
+    echo ""
+    echo "- 平均扫描行数取自 Rows_examined：MySQL 不计派生表（FROM 里的子查询）和内部临时表读的行，带子查询、GROUP BY 的语句实际读的可能多得多——别拿它给语句排除嫌疑，以总耗时为准，可疑的用 EXPLAIN ANALYZE 核实"
+fi

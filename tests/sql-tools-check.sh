@@ -66,6 +66,7 @@ has "换了参数（含转义引号）的同一条语句归成一行：2 次、�
   '| 1 | 2 | 4.000 | 2000.0 | 2500.0 | 400000 | `select * from orders where user_id = ? and status = ? order by created_at desc limit ?` |' "$out"
 has "IN 列表折成 (?+)，表名 t1 里的数字不当常量" '`select name from t1 where id in (?+)`' "$out"
 hasnt "SET timestamp / use 不算进语句" "timestamp" "$out"
+has "提示 Rows_examined 不计派生表读的行，别拿它排除嫌疑" "不计派生表" "$out"
 eq "只读：日志一字未改" "$before" "$(cksum < "$TMP/mysql.log")"
 
 echo "Test: pdlc-slowlog.sh · PostgreSQL duration 日志"
@@ -75,6 +76,7 @@ has "statement 与 execute（\$1 参数）、带续行的同一条语句归成�
   '| 1 | 2 | 2.035 | 1017.3 | 1234.6 | — | `select * from orders where user_id = ? order by created_at desc limit ?` |' "$out"
 hasnt "--top 1 只出一行" "update users" "$out"
 hasnt "非 duration 的日志行不混进来" "checkpoint" "$out"
+hasnt "PostgreSQL 没有扫描行数，不出 Rows_examined 的提示" "Rows_examined" "$out"
 
 echo "Test: pdlc-slowlog.sh · PostgreSQL 17 实际输出（log_min_duration_statement=0）"
 # 下面几行摘自 v1.7.21 时用 PostgreSQL 17.10 临时集群真跑出来的日志，未经改写：
@@ -341,6 +343,105 @@ out="$(explain "$TMP/my-hib-v2.json")"
 has "v2 格式报真实表名 orders" '| my-hib-v2.json | orders | 全表扫描 | 50132 | 估算 |' "$out"
 hasnt "v2 格式不出别名提示" "别名" "$out"
 hasnt "PostgreSQL 不出别名提示" "别名" "$(explain "$TMP/pga-seqscan.json")"
+
+echo "Test: pdlc-explain.sh · 整段扫描索引与大排序（MySQL 8.4 / PostgreSQL 17 实际输出）"
+# v1.7.26 用 MySQL 8.4.13（orders 50 万 / 500 万行）与 PostgreSQL 17.12 临时集群（orders 20 万行）真跑，只用 jq -c 压成一行，内容未改
+#   *-sort       区间里按非索引列排序取前 20：filesort / Sort 前要读几万行
+#   *-idx*       带过滤条件的 ORDER BY created_at LIMIT 20：整段扫描 created_at 索引边扫边过滤
+#   my-v1-slowpage  500 万订单的真机慢计划：区间条件 + ORDER BY LIMIT，优化器改成整段倒扫索引，实测读 238 万行、2.3 秒
+#   my-v1-hinted    同一查询加索引提示后的区间扫描：预估 92.8 万行（预估不考虑 LIMIT），实测 0.9ms——不能报
+#   pg*-idxfull  没有过滤条件的 ORDER BY created_at LIMIT 20：Plan Rows 是整表 20 万，实际只读 20 行——不能报
+cat > "$TMP/my-v1-sort.json" <<'EOF'
+{"query_block":{"select_id":1,"cost_info":{"query_cost":"14468.97"},"ordering_operation":{"using_filesort":true,"table":{"table_name":"o","access_type":"range","possible_keys":["idx_orders_status_created_cover","idx_orders_created_cover","idx_orders_created"],"key":"idx_orders_status_created_cover","used_key_parts":["status","created_at"],"key_length":"71","rows_examined_per_scan":55389,"rows_produced_per_join":55389,"filtered":"100.00","using_index_for_skip_scan":true,"cost_info":{"read_cost":"8930.07","eval_cost":"5538.90","prefix_cost":"14468.97","data_read_per_join":"5M"},"used_columns":["id","amount","created_at"],"attached_condition":"((`shop_perf`.`o`.`created_at` >= TIMESTAMP'2026-06-01 00:00:00') and (`shop_perf`.`o`.`created_at` < TIMESTAMP'2026-07-02 00:00:00'))"}}}}
+EOF
+cat > "$TMP/my-v1-sortsmall.json" <<'EOF'
+{"query_block":{"select_id":1,"cost_info":{"query_cost":"27.49"},"ordering_operation":{"using_filesort":true,"table":{"table_name":"o","access_type":"ref","possible_keys":["idx_orders_user_created","idx_orders_status_created_cover","idx_orders_created_cover"],"key":"idx_orders_user_created","used_key_parts":["user_id"],"key_length":"8","ref":["const"],"rows_examined_per_scan":25,"rows_produced_per_join":25,"filtered":"100.00","cost_info":{"read_cost":"24.99","eval_cost":"2.50","prefix_cost":"27.49","data_read_per_join":"2K"},"used_columns":["id","user_id","amount"]}}}}
+EOF
+cat > "$TMP/my-v1-idx.json" <<'EOF'
+{"query_block":{"select_id":1,"cost_info":{"query_cost":"51559.43"},"ordering_operation":{"using_filesort":false,"table":{"table_name":"o","access_type":"index","possible_keys":["idx_orders_status_created_cover","idx_orders_created_cover"],"key":"idx_orders_created_cover","used_key_parts":["created_at","status","user_id","amount"],"key_length":"84","rows_examined_per_scan":20,"rows_produced_per_join":166184,"filtered":"33.33","backward_index_scan":true,"using_index":true,"cost_info":{"read_cost":"34941.02","eval_cost":"16618.40","prefix_cost":"51559.43","data_read_per_join":"15M"},"used_columns":["id","amount","created_at"],"attached_condition":"(`shop_perf`.`o`.`amount` > 499.00)"}}}}
+EOF
+cat > "$TMP/my-v1-slowpage.json" <<'EOF'
+{"query_block":{"select_id":1,"cost_info":{"query_cost":"1226494.47"},"ordering_operation":{"using_filesort":false,"nested_loop":[{"table":{"table_name":"o1_0","access_type":"index","possible_keys":["idx_orders_user_created","idx_orders_created_cover","idx_orders_created"],"key":"idx_orders_created","used_key_parts":["created_at"],"key_length":"5","rows_examined_per_scan":53698,"rows_produced_per_join":936564,"filtered":"18.79","backward_index_scan":true,"cost_info":{"read_cost":"104062.98","eval_cost":"93656.40","prefix_cost":"197719.38","data_read_per_join":"85M"},"used_columns":["id","user_id","status","amount","created_at"],"attached_condition":"((`shop_perf_x10`.`o1_0`.`created_at` >= TIMESTAMP'2026-06-01 00:00:00') and (`shop_perf_x10`.`o1_0`.`created_at` < TIMESTAMP'2026-07-02 00:00:00'))"}},{"table":{"table_name":"u1_0","access_type":"eq_ref","possible_keys":["PRIMARY"],"key":"PRIMARY","used_key_parts":["id"],"key_length":"8","ref":["shop_perf_x10.o1_0.user_id"],"rows_examined_per_scan":1,"rows_produced_per_join":936564,"filtered":"100.00","cost_info":{"read_cost":"935118.69","eval_cost":"93656.40","prefix_cost":"1226494.47","data_read_per_join":"242M"},"used_columns":["id","name"]}}]}}}
+EOF
+cat > "$TMP/my-v1-hinted.json" <<'EOF'
+{"query_block":{"select_id":1,"cost_info":{"query_cost":"1213709.09"},"ordering_operation":{"using_filesort":false,"nested_loop":[{"table":{"table_name":"o","access_type":"range","possible_keys":["idx_orders_created"],"key":"idx_orders_created","used_key_parts":["created_at"],"key_length":"5","rows_examined_per_scan":928214,"rows_produced_per_join":928214,"filtered":"100.00","index_condition":"((`shop_perf_x10`.`o`.`created_at` >= TIMESTAMP'2026-06-01 00:00:00') and (`shop_perf_x10`.`o`.`created_at` < TIMESTAMP'2026-07-02 00:00:00'))","backward_index_scan":true,"using_MRR":true,"cost_info":{"read_cost":"796012.79","eval_cost":"92821.40","prefix_cost":"888834.19","data_read_per_join":"84M"},"used_columns":["id","user_id","status","amount","created_at"]}},{"table":{"table_name":"u","access_type":"eq_ref","possible_keys":["PRIMARY"],"key":"PRIMARY","used_key_parts":["id"],"key_length":"8","ref":["shop_perf_x10.o.user_id"],"rows_examined_per_scan":1,"rows_produced_per_join":928214,"filtered":"100.00","cost_info":{"read_cost":"232053.50","eval_cost":"92821.40","prefix_cost":"1213709.09","data_read_per_join":"240M"},"used_columns":["id","name"]}}]}}}
+EOF
+cat > "$TMP/my-v2-sort.json" <<'EOF'
+{"limit":20,"query":"/* select#1 */ select `o`.`id` AS `id`,`o`.`amount` AS `amount` from `shop_perf`.`orders` `o` where ((`o`.`created_at` >= TIMESTAMP'2026-06-01 00:00:00') and (`o`.`created_at` < TIMESTAMP'2026-07-02 00:00:00')) order by `o`.`amount` desc limit 20","inputs":[{"inputs":[{"inputs":[{"alias":"o","ranges":["'2026-06-01 00:00:00' <= created_at < '2026-07-02 00:00:00'"],"covering":true,"operation":"Covering index skip scan on o using idx_orders_status_created_cover over '2026-06-01 00:00:00' <= created_at < '2026-07-02 00:00:00'","index_name":"idx_orders_status_created_cover","table_name":"orders","access_type":"index","schema_name":"shop_perf","used_columns":["id","amount","created_at"],"estimated_rows":55389.0,"index_access_type":"index_skip_scan","estimated_total_cost":14468.970207729471,"estimated_first_row_cost":0.26122461513530615}],"condition":"((o.created_at >= TIMESTAMP'2026-06-01 00:00:00') and (o.created_at < TIMESTAMP'2026-07-02 00:00:00'))","operation":"Filter: ((o.created_at >= TIMESTAMP'2026-06-01 00:00:00') and (o.created_at < TIMESTAMP'2026-07-02 00:00:00'))","access_type":"filter","estimated_rows":55389.0,"estimated_total_cost":14468.970207729471,"estimated_first_row_cost":0.26122461513530615}],"operation":"Sort: o.amount DESC, limit input to 20 row(s) per chunk","access_type":"sort","sort_fields":["o.amount DESC"],"estimated_rows":55389.0,"per_chunk_limit":20,"estimated_total_cost":14468.970207729471}],"operation":"Limit: 20 row(s)","query_type":"select","access_type":"limit","limit_offset":0,"estimated_rows":20.0,"estimated_total_cost":14468.970207729471}
+EOF
+cat > "$TMP/my-v2an-sort.json" <<'EOF'
+{"limit":20,"query":"/* select#1 */ select `o`.`id` AS `id`,`o`.`amount` AS `amount` from `shop_perf`.`orders` `o` where ((`o`.`created_at` >= TIMESTAMP'2026-06-01 00:00:00') and (`o`.`created_at` < TIMESTAMP'2026-07-02 00:00:00')) order by `o`.`amount` desc limit 20","inputs":[{"inputs":[{"inputs":[{"alias":"o","ranges":["'2026-06-01 00:00:00' <= created_at < '2026-07-02 00:00:00'"],"covering":true,"operation":"Covering index skip scan on o using idx_orders_status_created_cover over '2026-06-01 00:00:00' <= created_at < '2026-07-02 00:00:00'","index_name":"idx_orders_status_created_cover","table_name":"orders","access_type":"index","actual_rows":44640.0,"schema_name":"shop_perf","actual_loops":1,"used_columns":["id","amount","created_at"],"estimated_rows":55389.0,"index_access_type":"index_skip_scan","actual_last_row_ms":16.001093,"actual_first_row_ms":3.738917,"estimated_total_cost":14468.970207729471,"estimated_first_row_cost":0.26122461513530615}],"condition":"((o.created_at >= TIMESTAMP'2026-06-01 00:00:00') and (o.created_at < TIMESTAMP'2026-07-02 00:00:00'))","operation":"Filter: ((o.created_at >= TIMESTAMP'2026-06-01 00:00:00') and (o.created_at < TIMESTAMP'2026-07-02 00:00:00'))","access_type":"filter","actual_rows":44640.0,"actual_loops":1,"estimated_rows":55389.0,"actual_last_row_ms":18.815292,"actual_first_row_ms":3.7438749999999996,"estimated_total_cost":14468.970207729471,"estimated_first_row_cost":0.26122461513530615}],"operation":"Sort: o.amount DESC, limit input to 20 row(s) per chunk","access_type":"sort","actual_rows":20.0,"sort_fields":["o.amount DESC"],"actual_loops":1,"estimated_rows":55389.0,"per_chunk_limit":20,"actual_last_row_ms":22.089667,"actual_first_row_ms":22.088957999999998,"estimated_total_cost":14468.970207729471}],"operation":"Limit: 20 row(s)","query_type":"select","access_type":"limit","actual_rows":20.0,"actual_loops":1,"limit_offset":0,"estimated_rows":20.0,"actual_last_row_ms":22.093668,"actual_first_row_ms":22.092333,"estimated_total_cost":14468.970207729471}
+EOF
+cat > "$TMP/my-v2-idx.json" <<'EOF'
+{"limit":20,"query":"/* select#1 */ select `o`.`id` AS `id` from `shop_perf`.`orders` `o` where (`o`.`amount` > 499.00) order by `o`.`created_at` desc limit 20","inputs":[{"inputs":[{"alias":"o","reverse":true,"covering":true,"operation":"Covering index scan on o using idx_orders_created_cover (reverse)","index_name":"idx_orders_created_cover","table_name":"orders","access_type":"index","schema_name":"shop_perf","used_columns":["id","amount","created_at"],"estimated_rows":20.0,"index_access_type":"index_scan","estimated_total_cost":1.4015864339310469}],"condition":"(o.amount > 499.00)","operation":"Filter: (o.amount > 499.00)","access_type":"filter","estimated_rows":6.665999889373779,"estimated_total_cost":1.4015864339310469}],"operation":"Limit: 20 row(s)","query_type":"select","access_type":"limit","limit_offset":0,"estimated_rows":6.665999889373779,"estimated_total_cost":1.4015864339310469}
+EOF
+cat > "$TMP/my-v2an-idx.json" <<'EOF'
+{"limit":20,"query":"/* select#1 */ select `o`.`id` AS `id` from `shop_perf`.`orders` `o` where (`o`.`amount` > 499.00) order by `o`.`created_at` desc limit 20","inputs":[{"inputs":[{"alias":"o","reverse":true,"covering":true,"operation":"Covering index scan on o using idx_orders_created_cover (reverse)","index_name":"idx_orders_created_cover","table_name":"orders","access_type":"index","actual_rows":9502.0,"schema_name":"shop_perf","actual_loops":1,"used_columns":["id","amount","created_at"],"estimated_rows":20.0,"index_access_type":"index_scan","actual_last_row_ms":2.986228,"actual_first_row_ms":0.760375,"estimated_total_cost":1.4015864339310469}],"condition":"(o.amount > 499.00)","operation":"Filter: (o.amount > 499.00)","access_type":"filter","actual_rows":20.0,"actual_loops":1,"estimated_rows":6.665999889373779,"actual_last_row_ms":3.409748,"actual_first_row_ms":0.769582,"estimated_total_cost":1.4015864339310469}],"operation":"Limit: 20 row(s)","query_type":"select","access_type":"limit","actual_rows":20.0,"actual_loops":1,"limit_offset":0,"estimated_rows":6.665999889373779,"actual_last_row_ms":3.413667,"actual_first_row_ms":0.770292,"estimated_total_cost":1.4015864339310469}
+EOF
+cat > "$TMP/my-v2an-range.json" <<'EOF'
+{"limit":20,"query":"/* select#1 */ select /*+ INDEX(`o`@`select#1` `idx_orders_created`) */ `o`.`id` AS `id` from `shop_perf`.`orders` `o` where ((`o`.`created_at` >= TIMESTAMP'2026-06-01 00:00:00') and (`o`.`created_at` < TIMESTAMP'2026-07-02 00:00:00')) order by `o`.`created_at` desc,`o`.`id` desc limit 20","inputs":[{"inputs":[{"alias":"o","ranges":["('2026-06-01 00:00:00' <= created_at < '2026-07-02 00:00:00')"],"reverse":true,"covering":true,"operation":"Covering index range scan on o using idx_orders_created over ('2026-06-01 00:00:00' <= created_at < '2026-07-02 00:00:00') (reverse)","index_name":"idx_orders_created","table_name":"orders","access_type":"index","actual_rows":20.0,"schema_name":"shop_perf","actual_loops":1,"used_columns":["id","created_at"],"estimated_rows":1.0,"index_access_type":"index_range_scan","actual_last_row_ms":0.016205,"actual_first_row_ms":0.009833999999999999,"estimated_total_cost":0.45999999999999996}],"condition":"((o.created_at >= TIMESTAMP'2026-06-01 00:00:00') and (o.created_at < TIMESTAMP'2026-07-02 00:00:00'))","operation":"Filter: ((o.created_at >= TIMESTAMP'2026-06-01 00:00:00') and (o.created_at < TIMESTAMP'2026-07-02 00:00:00'))","access_type":"filter","actual_rows":20.0,"actual_loops":1,"estimated_rows":1.0,"actual_last_row_ms":0.018876999999999998,"actual_first_row_ms":0.011084,"estimated_total_cost":0.45999999999999996}],"operation":"Limit: 20 row(s)","query_type":"select","access_type":"limit","actual_rows":20.0,"actual_loops":1,"limit_offset":0,"estimated_rows":1.0,"actual_last_row_ms":0.020457,"actual_first_row_ms":0.011542,"estimated_total_cost":0.45999999999999996}
+EOF
+cat > "$TMP/pg-sort.json" <<'EOF'
+[{"Plan":{"Node Type":"Limit","Parallel Aware":false,"Async Capable":false,"Startup Cost":2675.98,"Total Cost":2676.03,"Plan Rows":20,"Plan Width":14,"Plans":[{"Node Type":"Sort","Parent Relationship":"Outer","Parallel Aware":false,"Async Capable":false,"Startup Cost":2675.98,"Total Cost":2719.68,"Plan Rows":17481,"Plan Width":14,"Sort Key":["amount DESC"],"Plans":[{"Node Type":"Bitmap Heap Scan","Parent Relationship":"Outer","Parallel Aware":false,"Async Capable":false,"Relation Name":"orders","Alias":"orders","Startup Cost":375.60,"Total Cost":2210.82,"Plan Rows":17481,"Plan Width":14,"Recheck Cond":"((created_at >= '2026-06-01 00:00:00'::timestamp without time zone) AND (created_at < '2026-07-02 00:00:00'::timestamp without time zone))","Plans":[{"Node Type":"Bitmap Index Scan","Parent Relationship":"Outer","Parallel Aware":false,"Async Capable":false,"Index Name":"idx_created","Startup Cost":0.00,"Total Cost":371.23,"Plan Rows":17481,"Plan Width":0,"Index Cond":"((created_at >= '2026-06-01 00:00:00'::timestamp without time zone) AND (created_at < '2026-07-02 00:00:00'::timestamp without time zone))"}]}]}]}}]
+EOF
+cat > "$TMP/pga-sort.json" <<'EOF'
+[{"Plan":{"Node Type":"Limit","Parallel Aware":false,"Async Capable":false,"Startup Cost":2675.98,"Total Cost":2676.03,"Plan Rows":20,"Plan Width":14,"Actual Startup Time":4.078,"Actual Total Time":4.080,"Actual Rows":20,"Actual Loops":1,"Plans":[{"Node Type":"Sort","Parent Relationship":"Outer","Parallel Aware":false,"Async Capable":false,"Startup Cost":2675.98,"Total Cost":2719.68,"Plan Rows":17481,"Plan Width":14,"Actual Startup Time":4.078,"Actual Total Time":4.078,"Actual Rows":20,"Actual Loops":1,"Sort Key":["amount DESC"],"Sort Method":"top-N heapsort","Sort Space Used":26,"Sort Space Type":"Memory","Plans":[{"Node Type":"Bitmap Heap Scan","Parent Relationship":"Outer","Parallel Aware":false,"Async Capable":false,"Relation Name":"orders","Alias":"orders","Startup Cost":375.60,"Total Cost":2210.82,"Plan Rows":17481,"Plan Width":14,"Actual Startup Time":0.616,"Actual Total Time":3.237,"Actual Rows":17045,"Actual Loops":1,"Recheck Cond":"((created_at >= '2026-06-01 00:00:00'::timestamp without time zone) AND (created_at < '2026-07-02 00:00:00'::timestamp without time zone))","Rows Removed by Index Recheck":0,"Exact Heap Blocks":1573,"Lossy Heap Blocks":0,"Plans":[{"Node Type":"Bitmap Index Scan","Parent Relationship":"Outer","Parallel Aware":false,"Async Capable":false,"Index Name":"idx_created","Startup Cost":0.00,"Total Cost":371.23,"Plan Rows":17481,"Plan Width":0,"Actual Startup Time":0.537,"Actual Total Time":0.537,"Actual Rows":17045,"Actual Loops":1,"Index Cond":"((created_at >= '2026-06-01 00:00:00'::timestamp without time zone) AND (created_at < '2026-07-02 00:00:00'::timestamp without time zone))"}]}]}]},"Planning Time":0.194,"Triggers":[],"Execution Time":4.093}]
+EOF
+cat > "$TMP/pga-sortsmall.json" <<'EOF'
+[{"Plan":{"Node Type":"Sort","Parallel Aware":false,"Async Capable":false,"Startup Cost":42.27,"Total Cost":42.30,"Plan Rows":10,"Plan Width":14,"Actual Startup Time":0.043,"Actual Total Time":0.043,"Actual Rows":8,"Actual Loops":1,"Sort Key":["amount DESC"],"Sort Method":"quicksort","Sort Space Used":25,"Sort Space Type":"Memory","Plans":[{"Node Type":"Bitmap Heap Scan","Parent Relationship":"Outer","Parallel Aware":false,"Async Capable":false,"Relation Name":"orders","Alias":"orders","Startup Cost":4.37,"Total Cost":42.11,"Plan Rows":10,"Plan Width":14,"Actual Startup Time":0.016,"Actual Total Time":0.029,"Actual Rows":8,"Actual Loops":1,"Recheck Cond":"(user_id = 123)","Rows Removed by Index Recheck":0,"Exact Heap Blocks":8,"Lossy Heap Blocks":0,"Plans":[{"Node Type":"Bitmap Index Scan","Parent Relationship":"Outer","Parallel Aware":false,"Async Capable":false,"Index Name":"idx_user","Startup Cost":0.00,"Total Cost":4.37,"Plan Rows":10,"Plan Width":0,"Actual Startup Time":0.009,"Actual Total Time":0.009,"Actual Rows":8,"Actual Loops":1,"Index Cond":"(user_id = 123)"}]}]},"Planning Time":0.203,"Triggers":[],"Execution Time":0.063}]
+EOF
+cat > "$TMP/pg-idxscan.json" <<'EOF'
+[{"Plan":{"Node Type":"Limit","Parallel Aware":false,"Async Capable":false,"Startup Cost":0.42,"Total Cost":657.73,"Plan Rows":20,"Plan Width":16,"Plans":[{"Node Type":"Index Scan","Parent Relationship":"Outer","Parallel Aware":false,"Async Capable":false,"Scan Direction":"Backward","Index Name":"idx_created","Relation Name":"orders","Alias":"orders","Startup Cost":0.42,"Total Cost":11996.32,"Plan Rows":365,"Plan Width":16,"Filter":"(amount > '499'::numeric)"}]}}]
+EOF
+cat > "$TMP/pga-idxscan.json" <<'EOF'
+[{"Plan":{"Node Type":"Limit","Parallel Aware":false,"Async Capable":false,"Startup Cost":0.42,"Total Cost":657.73,"Plan Rows":20,"Plan Width":16,"Actual Startup Time":0.387,"Actual Total Time":3.157,"Actual Rows":20,"Actual Loops":1,"Plans":[{"Node Type":"Index Scan","Parent Relationship":"Outer","Parallel Aware":false,"Async Capable":false,"Scan Direction":"Backward","Index Name":"idx_created","Relation Name":"orders","Alias":"orders","Startup Cost":0.42,"Total Cost":11996.32,"Plan Rows":365,"Plan Width":16,"Actual Startup Time":0.386,"Actual Total Time":3.155,"Actual Rows":20,"Actual Loops":1,"Filter":"(amount > '499'::numeric)","Rows Removed by Filter":9277}]},"Planning Time":0.202,"Triggers":[],"Execution Time":3.168}]
+EOF
+cat > "$TMP/pg-idxfull.json" <<'EOF'
+[{"Plan":{"Node Type":"Limit","Parallel Aware":false,"Async Capable":false,"Startup Cost":0.42,"Total Cost":1.57,"Plan Rows":20,"Plan Width":16,"Plans":[{"Node Type":"Index Scan","Parent Relationship":"Outer","Parallel Aware":false,"Async Capable":false,"Scan Direction":"Backward","Index Name":"idx_created","Relation Name":"orders","Alias":"orders","Startup Cost":0.42,"Total Cost":11496.32,"Plan Rows":200000,"Plan Width":16}]}}]
+EOF
+cat > "$TMP/pga-idxfull.json" <<'EOF'
+[{"Plan":{"Node Type":"Limit","Parallel Aware":false,"Async Capable":false,"Startup Cost":0.42,"Total Cost":1.57,"Plan Rows":20,"Plan Width":16,"Actual Startup Time":0.008,"Actual Total Time":0.038,"Actual Rows":20,"Actual Loops":1,"Plans":[{"Node Type":"Index Scan","Parent Relationship":"Outer","Parallel Aware":false,"Async Capable":false,"Scan Direction":"Backward","Index Name":"idx_created","Relation Name":"orders","Alias":"orders","Startup Cost":0.42,"Total Cost":11496.32,"Plan Rows":200000,"Plan Width":16,"Actual Startup Time":0.008,"Actual Total Time":0.037,"Actual Rows":20,"Actual Loops":1}]},"Planning Time":0.192,"Triggers":[],"Execution Time":0.048}]
+EOF
+out="$(explain "$TMP/my-v1-sort.json")"; rc=$?
+eq "MySQL v1：filesort 前要读 5.5 万行 → 退出 1" 1 "$rc"
+has "排序行列出输入行数" '| my-v1-sort.json | o | 排序（filesort） | 55389 | 估算 |  |' "$out"
+has "排序给对症的建议" "让索引顺序直接满足 ORDER BY" "$out"
+explain "$TMP/my-v1-sortsmall.json" >/dev/null; eq "MySQL v1：只排 25 行 → 退出 0" 0 "$?"
+explain --min-sort-rows 10 "$TMP/my-v1-sortsmall.json" >/dev/null; eq "--min-sort-rows 调低后小排序也算 → 退出 1" 1 "$?"
+explain --min-sort-rows x "$TMP/my-v1-sort.json" >/dev/null; eq "--min-sort-rows 不是数字 → 2" 2 "$?"
+out="$(explain "$TMP/my-v1-idx.json")"; rc=$?
+eq "MySQL v1：整段扫描索引带过滤、预估按 LIMIT 折算成 20 行 → 无法判定 3" 3 "$rc"
+has "提示改用 EXPLAIN ANALYZE" "按 LIMIT 折算" "$out"
+out="$(explain "$TMP/my-v1-slowpage.json")"; rc=$?
+eq "真机慢计划（整段倒扫索引 5.4 万行预估）→ 退出 1" 1 "$rc"
+has "整段扫描索引列出来" '| my-v1-slowpage.json | o1_0 | 整段扫描索引 | 53698 | 估算 |' "$out"
+has "整段扫描索引给对症的建议" "让 WHERE 条件用上索引区间" "$out"
+out="$(explain "$TMP/my-v1-hinted.json")"; rc=$?
+eq "加提示后的区间扫描：预估 92.8 万行但不排序、不整段扫描 → 退出 0（不误报）" 0 "$rc"
+out="$(explain "$TMP/my-v2-sort.json")"; rc=$?
+eq "MySQL v2：Sort 节点输入 5.5 万行 → 退出 1" 1 "$rc"
+has "v2 排序报真实表名" '| my-v2-sort.json | orders | 排序（filesort） | 55389 | 估算 |' "$out"
+out="$(explain "$TMP/my-v2an-sort.json")"
+has "v2 ANALYZE 取排序输入的实测行数（不是 LIMIT 后的 20 行）" '| my-v2an-sort.json | orders | 排序（filesort） | 44640 | 实测 |' "$out"
+explain "$TMP/my-v2-idx.json" >/dev/null; eq "MySQL v2：整段扫描索引带过滤、预估 20 行 → 无法判定 3" 3 "$?"
+out="$(explain "$TMP/my-v2an-idx.json")"; rc=$?
+eq "MySQL v2 ANALYZE：整段扫描索引实测 9502 行 → 退出 1" 1 "$rc"
+has "条件取自上一层 Filter" '| my-v2an-idx.json | orders | 整段扫描索引 | 9502 | 实测 | `(o.amount > 499.00)` |' "$out"
+explain "$TMP/my-v2an-range.json" >/dev/null; eq "MySQL v2 区间扫描（Covering index range scan）→ 退出 0" 0 "$?"
+out="$(explain "$TMP/pg-sort.json")"; rc=$?
+eq "PostgreSQL：Sort 输入 1.7 万行 → 退出 1" 1 "$rc"
+has "PG 的排序不写 filesort" '| pg-sort.json | orders | 排序 | 17481 | 估算 |  |' "$out"
+has "PG ANALYZE 取 Sort 下一层的实测行数" '| pga-sort.json | orders | 排序 | 17045 | 实测 |  |' "$(explain "$TMP/pga-sort.json")"
+explain "$TMP/pga-sortsmall.json" >/dev/null; eq "PostgreSQL：只排 8 行 → 退出 0" 0 "$?"
+out="$(explain "$TMP/pg-idxscan.json")"; rc=$?
+eq "PostgreSQL 不带 ANALYZE：整段扫描索引带过滤 → 无法判定 3" 3 "$rc"
+has "提示改用 ANALYZE" "EXPLAIN (ANALYZE, FORMAT JSON)" "$out"
+out="$(explain "$TMP/pga-idxscan.json")"; rc=$?
+eq "PostgreSQL ANALYZE：整段扫描索引读 20 + 9277 行 → 退出 1" 1 "$rc"
+has "行数 =（实际行数 + 过滤掉的行数）× 循环次数" '| pga-idxscan.json | orders | 整段扫描索引 | 9297 | 实测 |' "$out"
+explain "$TMP/pg-idxfull.json" >/dev/null; eq "PostgreSQL 无过滤的整段索引扫描 + LIMIT（Plan Rows 20 万）→ 退出 0（不误报）" 0 "$?"
+explain "$TMP/pga-idxfull.json" >/dev/null; eq "同上带 ANALYZE（实读 20 行）→ 退出 0" 0 "$?"
+has "既有全表扫描又有排序时分别给出结论" "处排序前要读超过" "$(explain "$TMP/my-v1.json" "$TMP/my-v1-sort.json")"
 
 echo "Test: pdlc-explain.sh · 认不出与用错"
 printf '{"hello": 1}\n' > "$TMP/junk.json"

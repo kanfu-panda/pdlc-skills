@@ -170,7 +170,7 @@ bash install.sh --global   # 从你本地的 clone 安装
 
 ```bash
 claude plugin list | grep pdlc
-# 应该输出： pdlc@pdlc-skills  Version: 1.7.25（或更新）  Status: ✔ enabled
+# 应该输出： pdlc@pdlc-skills  Version: 1.7.26（或更新）  Status: ✔ enabled
 ```
 
 在 Claude Code 里（重启会话后），输入 `/` 然后开始打 `pdlc-`——下拉里应该出现全部 38 个子命令（`/pdlc-feature`、`/pdlc-prd`、`/pdlc-tdd` ...）。
@@ -256,7 +256,7 @@ skill 按描述触发：用自然语言驱动（`用 pdlc 写个 PRD：<一句�
 
 量不到的一律如实报「**未测量**」，**绝不当作通过**。设计：[ADR 0005](./docs/decisions/0005-testing-and-quality-capability.md)。
 
-**性能要证据，不靠打勾。** N+1 和缺索引总是漏掉，是因为「没有 N+1」原来是模型读完代码自己勾上的。现在每个阶段都留下可核对的东西：PRD 把性能写成数字；设计列出每条查询的条件与排序列、预计行数、用到的索引和条数；`/pdlc-tdd` 为列表、批量路径写 **SQL 条数断言**（N 行和 2N 行各跑一次，SQL 条数不变），N+1 会让 `unit` 变红、状态机推进不了。可选的 `perf` 命令（超出预算就退出非 0 的压测或基准测试）在评审和 `/pdlc-quality` 里跑；`/pdlc-adopt scan --slow-log <日志>` 把 MySQL 慢查询日志或 PostgreSQL 的 duration 日志按总耗时排出 Top N——只读，不连库。有测试库时把 EXPLAIN 导成 JSON，评审和 `/pdlc-perf` 会找出大表全表扫描（MySQL、MariaDB、PostgreSQL）。`/pdlc-db-migrate` 生成迁移时逐条对照迁移安全清单——建索引不锁写、`ALGORITHM=INSTANT`、`CONCURRENTLY`、锁等待超时、删列分两次发布——可选的 `migration_lint`（squawk、`atlas migrate lint`）在评审时跑。不绑定数据库或 ORM——Hibernate Statistics、datasource-proxy、Django `assertNumQueries`、SQLAlchemy 事件、sqlx tracing、语句日志都行。设计：[ADR 0010](./docs/decisions/0010-performance-evidence-contract.md)。
+**性能要证据，不靠打勾。** N+1 和缺索引总是漏掉，是因为「没有 N+1」原来是模型读完代码自己勾上的。现在每个阶段都留下可核对的东西：PRD 把性能写成数字；设计列出每条查询的条件与排序列、预计行数、用到的索引和条数；`/pdlc-tdd` 为列表、批量路径写 **SQL 条数断言**（N 行和 2N 行各跑一次，SQL 条数不变），N+1 会让 `unit` 变红、状态机推进不了。可选的 `perf` 命令（超出预算就退出非 0 的压测或基准测试）在评审和 `/pdlc-quality` 里跑；`/pdlc-adopt scan --slow-log <日志>` 把 MySQL 慢查询日志或 PostgreSQL 的 duration 日志按总耗时排出 Top N——只读，不连库。有测试库时把 EXPLAIN 导成 JSON，评审和 `/pdlc-perf` 会找出大表全表扫描、整段扫描索引（`ORDER BY … LIMIT` 走索引边扫边过滤）和大排序（MySQL、MariaDB、PostgreSQL）。`/pdlc-db-migrate` 生成迁移时逐条对照迁移安全清单——建索引不锁写、`ALGORITHM=INSTANT`、`CONCURRENTLY`、锁等待超时、删列分两次发布——可选的 `migration_lint`（squawk、`atlas migrate lint`）在评审时跑。不绑定数据库或 ORM——Hibernate Statistics、datasource-proxy、Django `assertNumQueries`、SQLAlchemy 事件、sqlx tracing、语句日志都行。设计：[ADR 0010](./docs/decisions/0010-performance-evidence-contract.md)。
 
 ### 与 Claude Code 内置的 `/code-review`、`/ship` 怎么配合
 

@@ -129,7 +129,7 @@ recommended_effort: medium
   不凭读代码判断「没有 N+1」。缺测试就按下方「SQL 条数断言」补上（自动修复）；测试计划里标「未覆盖」的，记为严重级需人工处理
 - [ ] 索引：改动新增或修改的查询都在设计「查询清单」里，且写了用到的索引或不需要的理由；清单外的新查询补进清单。
   有能连的测试库时，把这些查询的 EXPLAIN 导成 JSON（MySQL `EXPLAIN FORMAT=JSON …`，PostgreSQL `EXPLAIN (ANALYZE, FORMAT JSON) …`——ANALYZE 会真执行，写语句包在 `BEGIN … ROLLBACK` 里，
-  每条一个文件），跑 `bash <本 skill 目录>/scripts/pdlc-explain.sh <文件>...`，退出码写进报告：0 通过，1 有大表全表扫描（按问题处理），
+  每条一个文件），跑 `bash <本 skill 目录>/scripts/pdlc-explain.sh <文件>...`，退出码写进报告：0 通过，1 有大表全表扫描、整段扫描索引或大排序（按问题处理），
   3 无法判定（**不是通过**，写明原因）。`scripts/pdlc-explain.sh` 只读这些文件、不连库；没有测试库就写「未跑 EXPLAIN：<原因>」
 - [ ] 迁移：改动里有数据库迁移文件时，逐个对照下方「迁移安全清单」，报告里写出每个文件命中了哪几行、怎么处理的；
   配了 `migration_lint` 的，收尾检查会跑它（`migration_safe`），红了不能判评审通过
@@ -531,7 +531,7 @@ bash <本 skill 目录>/scripts/pdlc-advance.sh <功能ID> --stage <本阶段短
 - **检查由脚本自己跑**：它按阶段调用同目录的 `scripts/pdlc-checks.sh`（tdd 验红灯；impl / fix / refactor 跑 unit、coverage、lint；
   review 再加 e2e、perf、migration_lint；e2e 只跑 e2e；文档类阶段不跑），据此判 `ok`、整段写入 history 与 `last_phase_result`，
   写完调用 `scripts/pdlc-state-lint.sh` 体检。**不要**自己先写 `checks`，也不要挑检查项
-- tdd 阶段的 `--produced` 必须列出写的测试文件：脚本记下它们的指纹，之后 impl / refactor / review 推进时比对
+- tdd 阶段的 `--produced` 必须列出写的测试文件：脚本记下它们的指纹，之后 impl / refactor / review 推进时比对。只有路径像测试的文件记指纹（`test/`、`tests/`、`spec/`、`__tests__/` 目录下，或 `*_test.*`、`*Test.*`、`*.spec.*` 这类文件名）；为了让红灯测试编译通过而写的空壳实现不记，实现阶段照常改
 - 主动交还人类（命中人工点、评审有阻塞项、测试本身有矛盾等）→ 加 `--blocked "<原因>"`：脚本照跑检查、如实记录，但不推进，原因写进 `blocked_reason`
 - `/pdlc-ship` 写 `ship_done`、`/pdlc-deploy` 写 `deploy_done` → 加 `--done`（只有这两个命令能用）
 

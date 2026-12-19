@@ -559,8 +559,11 @@ JMH / `go test -bench` + benchstat / criterion / pytest-benchmark 加比对）�
 
 **缺索引（EXPLAIN）**：有能连的测试库时，把查询的 EXPLAIN 导成 JSON——MySQL `EXPLAIN FORMAT=JSON <语句>`，
 PostgreSQL `EXPLAIN (ANALYZE, FORMAT JSON) <语句>`（ANALYZE 会真执行，写语句包在 `BEGIN … ROLLBACK` 里）——每条一个文件，
-评审与 `/pdlc-perf` 会用 `pdlc-explain.sh` 找出超过 1000 行的全表扫描。退出码 3 是「无法判定」，不是通过：PostgreSQL 不带 ANALYZE 时，
-带过滤条件的 Seq Scan 的 `Plan Rows` 是过滤后的行数，看不出表有多大。
+评审与 `/pdlc-perf` 会用 `pdlc-explain.sh` 找出三类问题：超过 1000 行的全表扫描；超过 1000 行的整段扫描索引（`ORDER BY … LIMIT`
+让优化器改走排序列的索引、边扫边过滤，条件挑中的行越靠后读得越多）；排序前要读超过 1万 行（`--min-sort-rows` 可调）。
+区间扫描本身的行数不当判据：EXPLAIN 的预估不考虑 LIMIT，按索引顺序直接取前 N 行的好计划照样显示几十万行。
+退出码 3 是「无法判定」，不是通过：不带 ANALYZE 时，PostgreSQL 带过滤条件的 `Plan Rows` 是过滤后的行数，MySQL 整段扫描索引的预估按 LIMIT 折算，
+都看不出实际要读多少——改用 `EXPLAIN ANALYZE` 导出 JSON（MySQL 8.3+ 先 `SET explain_json_format_version = 2`）。
 
 **迁移锁表**：`/pdlc-db-migrate` 给已有的表生成迁移时，先问清表在生产上有多少行，再逐条对照迁移安全清单——
 建索引不锁写（MySQL `ALGORITHM=INPLACE, LOCK=NONE`，PostgreSQL `CONCURRENTLY`）、加列用 `INSTANT`、加 NOT NULL 与外键分两步、

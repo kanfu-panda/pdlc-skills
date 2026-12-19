@@ -7,6 +7,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.7.26] - 2026-12-19
+
+本版来自又一次 Java + MySQL 的全流程验证：在临时的 Hibernate 6.6 + MySQL 8.4 项目上做一个「订单搜索 + 消费排行」功能，故意写了三处慢 SQL，用 `/pdlc-test-setup` → `/pdlc-feature` → `/pdlc-perf` → `/pdlc-e2e` → 评审 → `/pdlc-quality` 走完。三处慢 SQL 都被抓到，但一路踩到四处插件问题，本版修掉。仍 38 个命令，升级不需要迁移。
+
+### Fixed
+
+- **tdd 阶段的测试指纹只记测试文件**（`pdlc-advance.sh`）。Java、Go、Rust、TypeScript 要先有空壳实现类，红灯测试才编译得过；tdd 阶段把空壳一起列进 `--produced`，以前它们也被记了指纹，实现阶段填空壳必然被拦，`auto_decisions` 里还会误记成「改动 tdd 写的测试（src/main/…）」。现在只给路径像测试的文件记指纹（`test/`、`tests/`、`spec/`、`__tests__/`、`e2e/` 目录下，或 `test_*`、`*_test.*`、`*.test.*`、`*.spec.*`、`*Test.*`、`*Spec.*`、`*IT.*` 这类文件名），其余在 stderr 列出「未记指纹」。
+- **`/pdlc-adopt`、`/pdlc-perf` 正文里的 `$1` 被替换掉**（v1.7.24 引入）。Claude Code 把 skill 正文里的 `$0`、`$1`… 当作位置参数替换，「PostgreSQL 的 `$1` 已代入参数值」运行时变成了用户参数里的一个词。改成文字描述，并加了静态检查。
+- **`pdlc-explain.sh` 只查全表扫描，漏掉另外两类慢计划**。这次两次评审和一次性能优化都栽在这两类上，全表扫描检查一次没响：
+  - **整段扫描索引**：`ORDER BY … LIMIT` 让优化器改走排序列的索引、边扫边过滤，条件挑中的行越靠后读得越多（500 万订单读 238 万行、2.3 秒，EXPLAIN 预估只有 5.4 万行）。MySQL 的预估按 LIMIT 折算，所以不带 ANALYZE、带过滤条件、预估低于阈值时判为「无法判定」（退出 3），要求改用 EXPLAIN ANALYZE；PostgreSQL 不带 ANALYZE、没有过滤条件时不报（Plan Rows 是整表行数，实际读多少由上层 LIMIT 定）。
+  - **大排序**：MySQL `using_filesort`、MariaDB `filesort`、v2 与 PostgreSQL 的 Sort 节点，按排序的输入行数判，默认阈值 1 万行（`--min-sort-rows`）。
+  - 区间扫描本身的行数不当判据：同一查询加索引提示后预估 92.8 万行，实测 0.9ms——EXPLAIN 的预估不考虑 LIMIT。这个样本收进了测试，确保不误报。
+- **质量报告的性能部分只有退出码和几个数字**，看不出每条预算达标没有、离线多远、有没有漏测的输入。`/pdlc-quality` 的报告新增「性能预算明细」：逐条预算列出测量场景、实测原文、余量（实测占目标的比例）、判定，表下写测量条件、余量最小的一条、没有覆盖的输入（评审记录、性能报告或 `blocked_reason` 点名过、perf 没测的输入）。结论里另列阻塞中的功能（`last_phase_result.ok == false`），参考用、不计入总判定——这次报告全绿时，功能正卡在评审阻塞上。
+- **慢查询汇总提示 MySQL 的 `Rows_examined` 不计派生表**（`pdlc-slowlog.sh`）。排行查询（FROM 里的子查询先聚合）实际读几十万行，慢日志只记了几百行；MySQL 格式的汇总末尾加一行提示，别拿扫描行数给语句排除嫌疑。
+
+### Changed
+
+- 测试脚本里 14 处 `cmd | grep -q` 改成 `grep -q … <<< "$(cmd)"`：shellcheck 0.12 新增 SC2337，开了 pipefail 时 grep 提前退出会让上游吃到 SIGPIPE，断言偶发误判。
+
+### Tests
+
+- 共 1079 → 1116 条。`advance-check.sh` 新增 4 条（Java、Go、TypeScript、Rust 混合布局的指纹范围，实现阶段填空壳不被拦）；`sql-tools-check.sh` 新增 32 条，样本是 MySQL 8.4（v1、v2、v2 ANALYZE）与 PostgreSQL 17（带不带 ANALYZE）真跑的 EXPLAIN JSON，只压成一行，内容未改；`skills-selfcontained-check.sh` 新增「正文无 `$数字` / `$ARGUMENTS[N]`」。三处新断言都换回旧代码验证过会变红。
+
+### 验证记录（Java + MySQL）
+
+- 三处故意写的慢 SQL：排行用相关子查询、`lower(name) like` 让索引失效——首次评审抓到并修掉（排行 P95 220ms → 8ms，前缀搜索 17ms → 1.5ms）；可选条件写成 `:x is null or …`——在 MySQL 上实测不慢（每次执行按实际参数重新优化），评审没标。
+- 50 万订单按 PRD 口径测，搜索只要 12.8ms，看不出问题；加到 500 万订单后无筛选搜索 P95 111.6ms 超预算。第一次只加索引反而慢到 2.3 秒（整段倒扫索引），按「没有可测提升就回退」记为变慢；改成按条件拼接 + 索引提示后降到 2.8ms。
+- 二次评审抓到性能改动在宽用户名前缀下退化到秒级；限制前缀最短 3 个字符后，第三次评审指出 3 个字符不保证命中少（常见开头仍命中上万用户），性能检查补上「常见开头」场景后实测 P95 398ms，超预算 8 倍，功能停在评审阻塞，等人决定。
+
 ## [1.7.25] - 2026-12-19
 
 本版来自一次 Java + MySQL 的端到端验证：临时搭了一个 Hibernate 6.6 + MySQL 8.4 的小项目（users 2000 行、orders 5 万行，`use_sql_comments` 与服务端预编译都开着），把「条数断言抓 N+1 → 慢日志 Top N → `--sample` 取原句 → EXPLAIN → 安全加索引 → 同一负载复测」整条链路走了一遍。链路走通了，改了三处提示。仍 38 个命令，升级不需要迁移。

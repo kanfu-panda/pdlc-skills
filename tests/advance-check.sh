@@ -52,7 +52,7 @@ eq "advanced_to=design" design "$(st "$P" .last_phase_result.advanced_to)"
 eq "requirements 不跑检查 → checks={}" "{}" "$(st "$P" '.last_phase_result.checks | tojson')"
 eq "新建时补齐六类关系" 6 "$(st "$P" '.relations | keys | length')"
 eq "feature_name 来自 --name" calc-x "$(st "$P" .feature_name)"
-st "$P" .created_at | grep -qE 'T[0-9]{2}:[0-9]{2}:[0-9]{2}[+-][0-9]{2}:[0-9]{2}$' \
+grep -qE 'T[0-9]{2}:[0-9]{2}:[0-9]{2}[+-][0-9]{2}:[0-9]{2}$' <<< "$(st "$P" .created_at)" \
     && ok "时间戳是带时刻与时区的 ISO 8601" || bad "时间戳格式不对" "$(st "$P" .created_at)"
 
 echo "Test: tdd 红灯验证与测试指纹"
@@ -61,32 +61,52 @@ adv "$P" "$FID" --stage tdd --next pdlc-implement --produced tests/test_a.sh >/d
 eq "新测试意外全绿 → 退出 3（不推进）" 3 "$rc"
 eq "全绿时 current_stage 仍是 requirements" requirements "$(st "$P" .current_stage)"
 eq "全绿时 next_step 不变" pdlc-design "$(st "$P" .next_step)"
-st "$P" .last_phase_result.blocked_reason | grep -q '红灯未验证' && ok "blocked_reason 写明红灯未验证" || bad "blocked_reason 没写原因"
+grep -q '红灯未验证' <<< "$(st "$P" .last_phase_result.blocked_reason)" && ok "blocked_reason 写明红灯未验证" || bad "blocked_reason 没写原因"
 echo 1 > "$P/.unit_rc"
 adv "$P" "$FID" --stage tdd --next pdlc-implement --produced tests/test_a.sh,docs/04_testing/unit-tests/plan.md >/dev/null; rc=$?
 eq "unit 失败 = 红灯成立 → 退出 0" 0 "$rc"
 eq "red_verified=true" true "$(st "$P" .last_phase_result.checks.red_verified)"
 eq "指纹只记非 docs/ 的测试文件" '["tests/test_a.sh"]' "$(st "$P" '.history[-1].tests_fingerprint | keys | tojson')"
 
+echo "Test: tdd 指纹只记测试文件（强类型语言红灯要靠空壳实现才编译得过）"
+Q="$(mkproj)"
+mkdir -p "$Q/src/main/java/shop" "$Q/src/test/java/shop" "$Q/pkg" "$Q/web/src/__tests__" "$Q/src/lib"
+for f in src/main/java/shop/Calc.java src/test/java/shop/CalcTest.java pkg/calc.go pkg/calc_test.go \
+         web/src/__tests__/calc.ts web/src/calc.spec.ts src/lib/calc.rs; do echo stub > "$Q/$f"; done
+echo 1 > "$Q/.unit_rc"
+adv "$Q" "$FID" --stage requirements --next pdlc-design --name calc-x >/dev/null
+adv "$Q" "$FID" --stage tdd --next pdlc-implement \
+    --produced src/main/java/shop/Calc.java,src/test/java/shop/CalcTest.java,pkg/calc.go,pkg/calc_test.go,web/src/__tests__/calc.ts,web/src/calc.spec.ts,src/lib/calc.rs,tests/test_a.sh >/dev/null
+eq "只记测试路径（src/test/、*_test.go、__tests__/、*.spec.ts、tests/）" \
+    '["pkg/calc_test.go","src/test/java/shop/CalcTest.java","tests/test_a.sh","web/src/__tests__/calc.ts","web/src/calc.spec.ts"]' \
+    "$(st "$Q" '.history[-1].tests_fingerprint | keys | sort | tojson')"
+grep -q 'src/main/java/shop/Calc.java' "$TMP/adv.err" && ok "stderr 列出没记指纹的空壳实现" || bad "stderr 没列出跳过的文件" "$(cat "$TMP/adv.err")"
+echo 0 > "$Q/.unit_rc"
+echo 'class Calc { int add(int a, int b) { return a + b; } }' > "$Q/src/main/java/shop/Calc.java"
+echo 'fn add() {} #[cfg(test)] mod tests {}' > "$Q/src/lib/calc.rs"
+adv "$Q" "$FID" --stage impl --next pdlc-review >/dev/null; rc=$?
+eq "实现阶段填空壳实现 → 退出 0（不当成改测试）" 0 "$rc"
+eq "不误记「改动 tdd 写的测试」" 0 "$(st "$Q" '.history[-1].auto_decisions // [] | length')"
+
 echo "Test: impl——检查红了不推进，测试被改不推进"
 adv "$P" "$FID" --stage impl --next pdlc-review >/dev/null; rc=$?
 eq "unit 仍红 → 退出 3" 3 "$rc"
 eq "红时 current_stage 仍是 tdd" tdd "$(st "$P" .current_stage)"
 eq "红时 advanced_to=null" null "$(st "$P" .last_phase_result.advanced_to)"
-st "$P" .last_phase_result.blocked_reason | grep -q 'tests_pass' && ok "blocked_reason 点名 tests_pass" || bad "blocked_reason 没点名失败的检查"
+grep -q 'tests_pass' <<< "$(st "$P" .last_phase_result.blocked_reason)" && ok "blocked_reason 点名 tests_pass" || bad "blocked_reason 没点名失败的检查"
 echo 0 > "$P/.unit_rc"
 echo 'echo test changed' > "$P/tests/test_a.sh"
 adv "$P" "$FID" --stage impl --next pdlc-review >/dev/null; rc=$?
 eq "改了 tdd 写的测试 → 退出 3" 3 "$rc"
-st "$P" .last_phase_result.blocked_reason | grep -q 'tests/test_a.sh' && ok "blocked_reason 点名被改的测试文件" || bad "没点名被改的测试"
+grep -q 'tests/test_a.sh' <<< "$(st "$P" .last_phase_result.blocked_reason)" && ok "blocked_reason 点名被改的测试文件" || bad "没点名被改的测试"
 adv "$P" "$FID" --stage impl --next pdlc-review --autonomous --tests-changed "断言和设计矛盾，改成设计的值" >/dev/null; rc=$?
 eq "--autonomous 下带 --tests-changed 也不推进 → 退出 3（模型不能自己批准改测试）" 3 "$rc"
 eq "自主模式改测试时 current_stage 仍是 tdd" tdd "$(st "$P" .current_stage)"
-st "$P" .last_phase_result.blocked_reason | grep -q '断言和设计矛盾' && ok "blocked_reason 带上给出的理由，交人判断" || bad "blocked_reason 没带理由" "$(st "$P" .last_phase_result.blocked_reason)"
-st "$P" .last_phase_result.blocked_reason | grep -q 'tests/test_a.sh' && ok "blocked_reason 点名被改的测试文件（自主模式）" || bad "自主模式没点名被改的测试"
+grep -q '断言和设计矛盾' <<< "$(st "$P" .last_phase_result.blocked_reason)" && ok "blocked_reason 带上给出的理由，交人判断" || bad "blocked_reason 没带理由" "$(st "$P" .last_phase_result.blocked_reason)"
+grep -q 'tests/test_a.sh' <<< "$(st "$P" .last_phase_result.blocked_reason)" && ok "blocked_reason 点名被改的测试文件（自主模式）" || bad "自主模式没点名被改的测试"
 adv "$P" "$FID" --stage impl --next pdlc-review --tests-changed "断言写反了，已和设计核对" >/dev/null; rc=$?
 eq "交互模式（人已同意）带 --tests-changed → 退出 0" 0 "$rc"
-st "$P" '.history[-1].auto_decisions[0].point' | grep -q '改动 tdd 写的测试' && ok "改测试的理由记进 auto_decisions" || bad "理由没记进 auto_decisions"
+grep -q '改动 tdd 写的测试' <<< "$(st "$P" '.history[-1].auto_decisions[0].point')" && ok "改测试的理由记进 auto_decisions" || bad "理由没记进 auto_decisions"
 eq "null（coverage 未配置）不拦" null "$(st "$P" .last_phase_result.checks.coverage_pass)"
 eq "lint 通过" true "$(st "$P" .last_phase_result.checks.lint_clean)"
 eq "认可改动后以改后内容作新基准" "$(shasum -a 256 "$P/tests/test_a.sh" 2>/dev/null | awk '{print $1}' || sha256sum "$P/tests/test_a.sh" | awk '{print $1}')" \
@@ -201,7 +221,7 @@ echo "Test: pdlc-guard.sh pre——开启后拦直接写状态文件"
 printf '# pdlc hooks\nstate_write_guard: on\nlint_on_stop: on\n' > "$H/docs/00_standards/pdlc-hooks.yml"
 out="$(pre "$H" "$H/docs/.pdlc-state/$FID.json")"
 eq "写 F*.json → deny" deny "$(jq -r '.hookSpecificOutput.permissionDecision // empty' <<< "$out")"
-jq -r '.hookSpecificOutput.permissionDecisionReason // empty' <<< "$out" | grep -q 'pdlc-advance.sh' \
+grep -q 'pdlc-advance.sh' <<< "$(jq -r '.hookSpecificOutput.permissionDecisionReason // empty' <<< "$out")" \
     && ok "拒绝理由指向 scripts/pdlc-advance.sh" || bad "拒绝理由没说该怎么写"
 out="$(pre "$H" "$H/docs/.pdlc-state/B20261012-090000.json")"
 eq "写 B*.json → deny" deny "$(jq -r '.hookSpecificOutput.permissionDecision // empty' <<< "$out")"
@@ -221,7 +241,7 @@ eq "没有改动的状态文件 → 放行" "" "$(stop "$G" false)"
 printf '{"feature_id":"%s","current_stage":"impl","history":[],"next_step":"pdlc-review（等评审）","created_at":"2026-10-12"}\n' "$FID" > "$G/docs/.pdlc-state/$FID.json"
 out="$(stop "$G" false)"
 eq "改动的状态文件有偏差 → block" block "$(jq -r '.decision // empty' <<< "$out")"
-jq -r '.reason // empty' <<< "$out" | grep -q 'next_step-not-command' && ok "block 理由里有体检结果" || bad "block 理由没带体检结果"
+grep -q 'next_step-not-command' <<< "$(jq -r '.reason // empty' <<< "$out")" && ok "block 理由里有体检结果" || bad "block 理由没带体检结果"
 eq "stop_hook_active=true → 不再拦（防死循环）" "" "$(stop "$G" true)"
 rm -f "$G/docs/.pdlc-state/$FID.json"
 ( cd "$G" && "$BASH_BIN" "$ADV" "$FID" --stage impl --next pdlc-review --name g . ) >/dev/null 2>&1
@@ -240,7 +260,7 @@ eq "不是 git 仓库 → 放行（判断不了哪些是本次改动）" "" "$(s
 echo "Test: hooks.json 接线"
 eq "hooks/hooks.json 是合法 JSON" 0 "$(jq empty hooks/hooks.json >/dev/null 2>&1; echo $?)"
 eq "PreToolUse 匹配 Write|Edit" "Write|Edit" "$(jq -r '.hooks.PreToolUse[0].matcher' hooks/hooks.json)"
-jq -r '[.. | .command? // empty] | join(" ")' hooks/hooks.json | grep -q 'CLAUDE_PLUGIN_ROOT}/bin/pdlc-guard.sh' \
+grep -q 'CLAUDE_PLUGIN_ROOT}/bin/pdlc-guard.sh' <<< "$(jq -r '[.. | .command? // empty] | join(" ")' hooks/hooks.json)" \
     && ok "hook 命令走 \${CLAUDE_PLUGIN_ROOT}/bin/pdlc-guard.sh" || bad "hook 命令路径不对"
 [ -x "$GUARD" ] && ok "pdlc-guard.sh 可执行" || bad "pdlc-guard.sh 不可执行"
 
