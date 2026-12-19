@@ -73,34 +73,15 @@ Not on Claude Code? See [Multi-platform](#multi-platform-other-ai-coding-tools) 
 
 ## Quick demo
 
-![pdlc-skills end-to-end demo](docs/assets/demo.gif)
+![Two features left to the loop: one converges to awaiting release, the other stops because its requirements contradict its design](docs/assets/demo.gif)
 
-A typical end-to-end flow looks like this:
+Requirements and design are written for two features; `bin/pdlc-loop.sh` runs them in parallel, each step a fresh `claude -p` call:
 
-```text
-$ # In Claude Code:
-$ /pdlc-feature add phone-number verification to user login
+- **A (coupon)**: tests → implementation → review, three steps to "reviewed, awaiting release". Whether each step passed comes from the exit codes of the test, coverage and lint commands; the `checks` line at the end is the evidence
+- **B (points)**: before writing tests, the AI noticed the requirements say "at most 50% off" while the design says "can pay the whole order". It didn't pick one; it stopped and handed it to a human
+- Release is always a human call: converged features stop before `/pdlc-ship`
 
-→ Allocating feature ID F20260502-090000 (user-auth-phone)
-→ Stage 1: writing PRD
-   ✓ docs/01_requirements/prd/F20260502-090000-user-auth-phone-prd.md
-   ✓ self-check 8/8 passed
-→ Stage 2: technical design
-   ✓ docs/02_design/api/F20260502-090000-user-auth-phone-api.md
-   ✓ docs/02_design/database/F20260502-090000-user-auth-phone-db.md
-→ Stage 3: TDD red light
-   ✓ 14 tests written, all failing as expected
-→ Stage 4: implementation
-   ✓ 14/14 tests now passing
-→ Stage 5: code review + auto-repair
-   ✓ 3 lint issues auto-fixed
-   ✓ docs/07_reviews/code/F20260502-090000-user-auth-phone-review.md
-→ Stage 6: handoff
-   📦 docs/.pdlc-state/F20260502-090000.json updated
-   👉 Next: /pdlc-ship
-```
-
-Every artifact above is a real file you can `git diff`. Run `/pdlc-status` any time to see where each feature stands. *(Output above is illustrative — actual Claude Code output is markdown, not ASCII.)*
+This is the output of a real run, replayed with time compressed (about 80 seconds originally) and local paths shortened to `~/shop-demo`, and the plugin-path line that only appears when debugging a local plugin dropped. The driver prints Chinese; the English README uses the same run.
 
 ---
 
