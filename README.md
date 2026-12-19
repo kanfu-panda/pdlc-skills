@@ -13,9 +13,19 @@
 > Repo: [github.com/kanfu-panda/pdlc-skills](https://github.com/kanfu-panda/pdlc-skills)
 > License: [MIT](./LICENSE)
 
-**pdlc-skills** is built on one rule: **an AI saying "done" doesn't count — exit codes do.** It's a set of skills — a plugin in [Claude Code](https://docs.anthropic.com/), and a one-command install in Codex, GitHub Copilot, Cursor, Gemini CLI and any other tool that loads the [Agent Skills standard](https://agentskills.io/specification) — shipping a staged PDLC (Product Development Life Cycle) workflow — PRD → design → TDD → implement → review → ship → deploy → retro — on top of an **auditable, on-disk state machine**: every stage persists its artifacts to `docs/`, updates a per-feature state file, demands red tests before code, self-checks before handing off, and auto-repairs at most once.
+**pdlc-skills** is a development-workflow plugin for AI coding agents. It breaks **PDLC** (Product Development Life Cycle — the whole path a feature takes from requirement to production) into 39 commands: write the requirements doc (PRD), do the technical design, write failing tests first, implement, review the code, release, deploy and run a retrospective. Every step saves its output under your project's `docs/`, and a per-feature state file records where each feature stands. It's a plugin in [Claude Code](https://docs.anthropic.com/), and a one-command install in Codex, GitHub Copilot, Cursor, Gemini CLI and any other tool that loads the [Agent Skills standard](https://agentskills.io/specification).
 
-Four things fall out of that:
+The problem it solves: AI writes code fast, but it often skips the requirements and the tests, says "all tests pass" without running them, and forgets where it was once the session changes. pdlc-skills is built on one rule: **an AI saying "done" doesn't count — exit codes do.**
+
+**Where it fits**
+
+- Building features and fixing bugs with AI, in the order requirements → design → tests first → implementation → review, with a file you can check at every step
+- Rolling out AI coding across a team that needs one shared process and a way to audit what the AI actually did
+- Taking over an undocumented codebase: a read-only scan produces a health report and baseline docs without touching the code
+- Tracking down performance problems: slow queries, EXPLAIN, multi-table joins, deadlocks and long transactions (MySQL / PostgreSQL)
+- Getting a sign-off quality report before a release, or letting AI push several features to "reviewed, awaiting release" unattended
+
+**Compared with just asking an AI to write the code, you get four things:**
 
 - **Verified** — the test / lint / coverage results in the state machine are produced by a script from **real command exit codes**, never typed in by the model; every state write is followed by a contract check; and behavioural evals run the skills against real models to catch the model quietly ignoring the rules. See [How it's verified](#how-its-verified).
 - **Auditable** — every artifact lands on disk; you `git diff` exactly what the AI did.

@@ -13,9 +13,19 @@
 > 仓库：[github.com/kanfu-panda/pdlc-skills](https://github.com/kanfu-panda/pdlc-skills)
 > License: [MIT](./LICENSE)
 
-**pdlc-skills** 只认一条规矩：**AI 说「做好了」不算，命令的退出码说了算。** 它是一套 skill，在 [Claude Code](https://docs.anthropic.com/) 里是插件，在 Codex、GitHub Copilot、Cursor、Gemini CLI 等支持 [Agent Skills 标准](https://agentskills.io/specification)的工具里也能一条命令装上。它提供分阶段的 PDLC（产品开发生命周期）工作流——PRD → 设计 → TDD → 实现 → 评审 → 发布 → 部署 → 复盘——底下是一台**可审计、落盘的状态机**：每个阶段都把产物落到 `docs/`、更新每功能状态文件、实现前必须有红灯测试、交接前自检、自动修复仅一轮。
+**pdlc-skills** 是给 AI 编程助手用的开发流程插件。它把 **PDLC**（Product Development Life Cycle，产品开发生命周期，即一个功能从需求到上线的完整过程）拆成 39 个命令：写需求文档（PRD）、做技术设计、先写会失败的测试、写实现、代码评审、发布、部署、复盘。每一步的产物都存进项目的 `docs/`，每个功能走到哪一步记在状态文件里。在 [Claude Code](https://docs.anthropic.com/) 里是插件；Codex、GitHub Copilot、Cursor、Gemini CLI 等支持 [Agent Skills 标准](https://agentskills.io/specification)的工具，也能一条命令装上。
 
-由此得到四样东西：
+它要解决的问题：AI 写代码很快，但常常跳过需求和测试，说「测试都过了」其实没跑，换个会话就忘了做到哪。pdlc-skills 只认一条规矩：**AI 说「做好了」不算，命令的退出码说了算。**
+
+**适合这些场景**
+
+- 用 AI 做新功能、修 bug，希望它按「需求 → 设计 → 测试先行 → 实现 → 评审」的顺序走，每一步都留下能查的文件
+- 团队推行 AI 编程，需要统一的流程，事后能审计 AI 到底做了什么
+- 接手没有文档的老项目：先只读扫描，出健康检查报告和基线文档，不改代码
+- 排查性能问题：慢查询、EXPLAIN、多表关联、死锁和长事务（MySQL / PostgreSQL）
+- 发版前要一份能签字的质量报告；或者让 AI 无人值守地把多个功能推到「评审通过、待发布」
+
+**和直接让 AI 写代码相比，多了四样东西：**
 
 - **可验证**——状态机里的测试 / lint / 覆盖率结果由脚本按**真实命令退出码**生成，模型无权填写；每次写状态文件后立刻做契约体检；行为评测拿真实模型跑 skill，抓模型悄悄不守规矩。见[怎么验证](#怎么验证)。
 - **可审计**——每份产物都落盘，`git diff` 就能看 AI 到底做了什么。

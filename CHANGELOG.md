@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **README 中英两版的开头重写**：先说 pdlc-skills 是什么（给 AI 编程助手用的开发流程插件，把一个功能从需求到上线拆成 39 个命令），PDLC 第一次出现时在括号里写出全称 Product Development Life Cycle 和中文含义；再说它要解决的问题，列出适合的场景（AI 做功能修 bug、团队推行 AI 编程、接手老项目、排查性能、发版前质量报告与无人值守推进）。原来以「只认一条规矩」开头，没讲清楚这是什么、用在哪
+- 使用手册第 1 节的 PDLC 也补上英文全称
+
 ## [1.7.34] - 2026-12-20
 
 功能多了以后，用户不知道遇到什么事该用哪个命令，项目里的 AI 换个会话也不知道这里用 PDLC。这一版补上入口：新增 `/pdlc-help`，一句话说想做什么，它看过项目现状再推荐命令；一张按场景分组的速查表覆盖全部 39 个命令；`/pdlc-adopt note` 往项目的 `CLAUDE.md` / `AGENTS.md` 写一段用法说明；README 开头直接列出能做什么。
