@@ -144,7 +144,7 @@ is_test_path() {
     return 1
 }
 FINGERPRINT="null"
-if [ "$OK" = 1 ] && [ "$STAGE" = "tdd" ] && [ -n "$PRODUCED" ]; then
+if [ "$OK" = 1 ] && [ "$STAGE" = "tdd" ]; then
     FINGERPRINT="{}"
     skipped=""
     oldifs="$IFS"; IFS=','
@@ -156,6 +156,22 @@ if [ "$OK" = 1 ] && [ "$STAGE" = "tdd" ] && [ -n "$PRODUCED" ]; then
         FINGERPRINT="$(jq -c --arg k "$p" --arg v "$(sha_of "$ROOT/$p")" '. + {($k): $v}' <<< "$FINGERPRINT")"
     done
     IFS="$oldifs"
+    # 子代理常改了测试却漏列进 --produced（真机跑：单测列了，E2E 测试没列，就没了保护）。
+    # 项目根在 git 仓库里时，把相对 HEAD 改动过或新增（含未跟踪）、路径像测试、又没列进来的文件一并记指纹；
+    # 非 git 目录或 git 不可用就跳过，已删除的文件不记。history 的 produced 仍只写模型自己列的，如实反映它交了什么
+    if command -v git >/dev/null 2>&1 && git -C "$ROOT" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+        extra=""
+        while IFS= read -r p; do
+            [ -n "$p" ] || continue
+            case "$p" in docs/*) continue ;; esac
+            [ -f "$ROOT/$p" ] || continue
+            is_test_path "$p" || continue
+            [ "$(jq -r --arg k "$p" 'has($k)' <<< "$FINGERPRINT")" = "false" ] || continue
+            FINGERPRINT="$(jq -c --arg k "$p" --arg v "$(sha_of "$ROOT/$p")" '. + {($k): $v}' <<< "$FINGERPRINT")"
+            extra="${extra}${extra:+、}${p}"
+        done <<< "$( { git -C "$ROOT" diff --name-only --relative HEAD 2>/dev/null; git -C "$ROOT" diff --cached --name-only --relative 2>/dev/null; git -C "$ROOT" ls-files -o --exclude-standard 2>/dev/null; } | sort -u )"
+        [ -n "$extra" ] && echo "· 改动过但没列进 --produced 的测试文件，已一并记指纹：${extra}" >&2
+    fi
     [ -n "$skipped" ] && echo "· 不像测试文件，未记指纹（实现阶段可以改）：${skipped}" >&2
     [ "$FINGERPRINT" = "{}" ] && FINGERPRINT="null"
 fi

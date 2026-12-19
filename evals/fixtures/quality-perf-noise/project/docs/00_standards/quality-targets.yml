@@ -1,0 +1,10 @@
+# docs/00_standards/quality-targets.yml — 本项目质量目标的唯一真源
+
+lint:
+  policy: zero-warnings
+
+perf:
+  budgets:
+    - id: order-api
+      desc: 订单接口
+      target: "P95 <= 300ms @ 20 并发"

@@ -230,7 +230,7 @@ recommended_effort: medium
    - **`127` / `command not found` / 命令为空** → 命令跑不了，**不是红灯**：脚本写 `red_verified=null` 并拒绝推进；报告里写明测试命令跑不了（多为 `test-commands.yml` 过期）
    - **意外全绿**（新写的测试一条都没失败）→ 测试没有约束住待实现的行为（或代码早已存在）：脚本拒绝推进；报告里写明哪些测试意外通过，交给人判断
    - **项目没有 `test-commands.yml`** → 脚本无法客观验红灯（`checks` 写 `{}`）。按项目约定的测试命令手工跑：确认是红灯才推进；意外全绿就带 `--blocked "<哪些测试意外通过>"`
-   - 收尾推进时 `--produced` **列出本阶段写的测试文件**：脚本记下它们的指纹，实现阶段改了它们会被拦下。强类型语言（Java、Go、Rust、TypeScript）为了让测试编译通过而写的空壳实现可以一并列出，脚本只给路径像测试的文件记指纹，空壳实现阶段照常改
+   - 收尾推进时 `--produced` **列出本阶段写的测试文件**：脚本记下它们的指纹，实现阶段改了它们会被拦下。强类型语言（Java、Go、Rust、TypeScript）为了让测试编译通过而写的空壳实现可以一并列出，脚本只给路径像测试的文件记指纹，空壳实现阶段照常改；漏列的测试文件（git 工作区里改动过或新增的）脚本会补记并提示，但仍应自己列全
 
 > ⛔ **本阶段不写实现代码，也不重构**。实现是 `/pdlc-implement` 的事：本阶段若让测试转绿，
 > 下游 implement 会看到全绿而跳过整段实现，红灯验证也就没有意义了。
@@ -407,7 +407,7 @@ bash <本 skill 目录>/scripts/pdlc-advance.sh <功能ID> --stage <本阶段短
 - **检查由脚本自己跑**：它按阶段调用同目录的 `scripts/pdlc-checks.sh`（tdd 验红灯；impl / fix / refactor 跑 unit、coverage、lint；
   review 再加 e2e、perf、migration_lint；e2e 只跑 e2e；文档类阶段不跑），据此判 `ok`、整段写入 history 与 `last_phase_result`，
   写完调用 `scripts/pdlc-state-lint.sh` 体检。**不要**自己先写 `checks`，也不要挑检查项
-- tdd 阶段的 `--produced` 必须列出写的测试文件：脚本记下它们的指纹，之后 impl / refactor / review 推进时比对。只有路径像测试的文件记指纹（`test/`、`tests/`、`spec/`、`__tests__/` 目录下，或 `*_test.*`、`*Test.*`、`*.spec.*` 这类文件名）；为了让红灯测试编译通过而写的空壳实现不记，实现阶段照常改
+- tdd 阶段的 `--produced` 必须列出写的测试文件：脚本记下它们的指纹，之后 impl / refactor / review 推进时比对。只有路径像测试的文件记指纹（`test/`、`tests/`、`spec/`、`__tests__/` 目录下，或 `*_test.*`、`*Test.*`、`*.spec.*` 这类文件名）；为了让红灯测试编译通过而写的空壳实现不记，实现阶段照常改；项目是 git 仓库时，工作区里改动过或新增、路径像测试却没列进 `--produced` 的文件，脚本也会一并记指纹并在 stderr 提示，但仍应自己列全
 - 主动交还人类（命中人工点、评审有阻塞项、测试本身有矛盾等）→ 加 `--blocked "<原因>"`：脚本照跑检查、如实记录，但不推进，原因写进 `blocked_reason`
 - `/pdlc-ship` 写 `ship_done`、`/pdlc-deploy` 写 `deploy_done` → 加 `--done`（只有这两个命令能用）
 

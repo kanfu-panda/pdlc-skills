@@ -556,6 +556,9 @@ JMH / `go test -bench` + benchstat / criterion / pytest-benchmark 加比对）�
 没填是 `null`，不影响推进。预算清单写在 `quality-targets.yml` 的 `perf.budgets`，`/pdlc-quality` 会拿 PRD 里的性能数字对账——写了数字没进预算的会提示。
 质量报告的「性能预算明细」逐个场景列出实测、上次（上一份报告的同名场景）、余量与判定。压测和别的重活同时跑在一台机器上时，所有场景会一起慢上几倍：
 `perf_pass` 红了而没超预算的场景里一半以上比上次慢到 1.5 倍以上，超预算的行会标「疑似环境噪声」——只是标注，总判定不变，重不重测由签字的人定。
+压测命令的输出里请打一行测量条件：`PDLC-PERF-CONDITIONS: rows=…; concurrency=…; rounds=…; cache=cold|warm|unknown; dataset=rebuilt|reused|unknown`（任何语言一行 print / echo 即可，示例见 `test-commands.yml` 模板）。
+`bin/pdlc-checks.sh` 跑 perf 时会在 stderr 单独回显这一行，没有就提示；报告的「测量条件」摘它的原文，缺失写「未核对（perf 输出没有测量条件行）」。
+本次与上次都写了测量条件、且 `cache` 或 `dataset` 明确不同（冷热、压测库是否重建）时，两次不可比，不据此标噪声也不据此判退步；任一次没写或是 `unknown`，照常判，只注明测量条件不全。
 
 **老项目的慢查询**：`/pdlc-adopt scan --slow-log <日志>` 读 MySQL 慢查询日志或 PostgreSQL 的 duration 日志（只读，不连库），
 按总耗时排出 Top 10，再对到代码位置与缺的索引。
@@ -572,8 +575,23 @@ PostgreSQL `EXPLAIN (ANALYZE, FORMAT JSON) <语句>`（ANALYZE 会真执行，�
 被关联的大表整表读、条件只剩 MySQL 自动加的「关联列 is not null」而另一张表有自己的筛选条件（关联列缺索引）；关联列有索引却整段扫描
 （多半是两边类型或字符集不一致）；条件里出现 `cast(列 as …)` / `(列)::类型`（类型转换让索引失效）；聚合查询里按非唯一索引关联了两张以上的表（可能扇出，`SUM` 会被放大）；
 排序列不在驱动表上（关联之后才排序）。MySQL 的字符集不一致在 EXPLAIN 里看不出来，EXPLAIN 之后紧接着执行 `SHOW WARNINGS`，把输出另存一个文件一起交给脚本，
-报 1739 就是确认了，这一条计入退出码 1；其余诊断只是提示，不单独决定退出码。PostgreSQL 的计划分不出一对多还是多对一，扇出和「关联后才排序」只查 MySQL。
+报 1739 就是确认了，这一条计入退出码 1；其余诊断只是提示，不单独决定退出码。PostgreSQL 的计划分不出一对多还是多对一，关联诊断里的扇出和「关联后才排序」只查 MySQL（PostgreSQL 的扇出在带 ANALYZE 时由下面的写法诊断按实测行数判断）。
 设计阶段的「查询清单」也有对应的核对项（关联列同类型同字符集、被关联一侧有索引、不同时关联两张一对多子表再聚合、分页排序列来自主表、ORM 不同时抓取多个集合）。
+
+**慢写法**：还有一段「写法诊断」，从扫描节点的条件和计划结构点名几种看着没毛病、跑起来很慢的写法，MySQL 与 PostgreSQL 各给改法：
+列上套函数（`DATE(created_at) = …`——MySQL 计划里显示成 `cast(… as date)`——改写成区间，或建函数 / 表达式索引）；`LIKE '%x'`（MySQL 用倒序生成列或 FULLTEXT，PostgreSQL 用 pg_trgm）；
+`OR` 连了两列以上、落到全表扫描（两边都建索引，MySQL 会走 index_merge、PostgreSQL 会走 BitmapOr；已经走 index_merge 的不报）；
+外层每行执行一次的子查询（MySQL 的依赖子查询、PostgreSQL 的 SubPlan，改成先 `GROUP BY` 的派生表再关联）；`OFFSET` 达到 1 万（只有 MySQL v2 格式看得出，改游标分页）；
+PostgreSQL 嵌套循环的内层是全表扫描或关联条件里有 `OR`（外层每行扫一遍内层，常见于外层预估只有 1 行）；PostgreSQL 扇出（只在带 ANALYZE 时判断：同一个聚合下两次关联按同一组相等的键各自放大了行数）。
+函数、`LIKE` 出现在 Index Cond / Recheck Cond 里说明索引已经用上，不报。写法诊断同样只是提示，不单独决定退出码。
+
+**死锁、长事务与锁等待**：接口偶发超时、日志里有死锁，单跑 SQL 却很快时，多半卡在锁上。`pdlc-locks.sh` 只读、不连库，认三种现场：
+MySQL 的 `SHOW ENGINE INNODB STATUS\G`（最近一次死锁 + ACTIVE 超过 10 秒的事务与锁等待，`--long-tx-sec` 可调）、`innodb_print_all_deadlocks`
+写进错误日志的全部死锁（要 `log_error_verbosity = 3`，默认的 2 不写事务分隔）、PostgreSQL 服务器日志（`deadlock detected`；开了 `log_lock_waits` 还有锁等待；消息要是英文，`lc_messages = 'C'`）。
+它列出死锁双方的语句、持有与等待的锁（记录锁、间隙锁、next-key、插入意向）、被回滚的一方，只在看得出依据时给建议：加锁顺序相反 → 统一顺序；
+等值条件却在主键上逐行加 next-key 锁 → 条件列疑似没有索引、全表扫描锁了一片；插入意向锁等间隙锁 → 「先查后插」改成直接插入靠唯一索引挡重复；
+事务开着却空闲 → 事务里夹着外部调用；外键检查等锁 → PostgreSQL 子表外键列建索引；改表结构等表锁 → 设 `lock_timeout`。
+`/pdlc-adopt scan --locks <文件>`、`/pdlc-perf` 和评审都会用它；退出码 3 是「认不出格式」，不是没问题。
 
 **迁移锁表**：`/pdlc-db-migrate` 给已有的表生成迁移时，先问清表在生产上有多少行，再逐条对照迁移安全清单——
 建索引不锁写（MySQL `ALGORITHM=INPLACE, LOCK=NONE`，PostgreSQL `CONCURRENTLY`）、加列用 `INSTANT`、加 NOT NULL 与外键分两步、

@@ -38,6 +38,71 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `tests/sql-tools-check.sh` +4：空文件、只有空白的文件、一份正常一份空，都退出 3
 - `tests/advance-check.sh` +3：本阶段的 `checks` 记进 history、review 之后仍能读到 tdd 当时的 `red_verified`、不跑检查的阶段记 `{}`
 
+## [1.7.32] - 2026-12-19
+
+上一版的关联诊断只管多表关联；团队常踩的还有列上套函数、依赖子查询、OR 跨列、前导通配、深分页这几类单表写法。这一版在 MySQL 8.4 与 PostgreSQL 17 上逐个复现、量了修前修后，把它们加进 EXPLAIN 检查。
+
+接着上一版的关联诊断，又在 MySQL 8.4.13 与 PostgreSQL 17.12 上建了一套实验库（users 20 万、orders 100 万、coupons 5 万且 user_id 无索引；PostgreSQL 另有 order_items 300 万、payments 200 万），把几种「看着没毛病、跑起来很慢」的写法逐个复现，修前修后都用真实执行耗时测了 3 次（MySQL 取 performance_schema 的语句耗时，PostgreSQL 取 psql `\timing`，下面写中间值）。没有一份计划是强制出来的。
+
+### Added
+
+- **`pdlc-explain.sh` 增加写法诊断**：从扫描节点的条件和计划结构认出慢写法，写在「写法诊断」一节，逐条带表名、条件原文，MySQL 与 PostgreSQL 各给改法。只作提示，不单独决定退出码：
+  - **列上套函数**：全表扫描 / 整段扫描索引的条件里，这张表的列被包进函数。MySQL `DATE(created_at) = …`（计划里显示成 `cast(… as date)`）77ms → 2.4ms（改成区间），`LOWER(email) = …` 19ms → 0.12ms（默认排序规则本就不分大小写，去掉函数）；PostgreSQL `date(created_at)` 17ms → 2.3ms，`lower(name)` 8.4ms → 0.33ms（表达式索引）。函数出现在 Index Cond / Recheck Cond 里说明索引已经用上，不报；`(列)::text` 不算函数
+  - **前导通配 `LIKE '%x'`**（PostgreSQL 显示成 `~~` / `~~*`）：MySQL 16ms → 0.12ms（倒序生成列 + 索引，查 `LIKE '54321%'`）；PostgreSQL 8.4ms → 0.77ms（pg_trgm GIN 索引，原句不改）
+  - **OR 跨列落到全表扫描**（同一列的 OR 不算）：MySQL 93ms → 1.4ms，PostgreSQL 14ms → 0.38ms，都是给 OR 另一边的列补索引，分别改走 index_merge union 与 BitmapOr。**已经走 index_merge 的不报**：两个区间条件的 sort_union 21.6ms，改写成 UNION ALL 反而 23.5ms，它就是 OR 的正解
+  - **外层每行执行一次的子查询**：MySQL 的依赖子查询（v1 `"dependent": true`、v2 的 dependent 子查询节点，ANALYZE 写出实测执行次数）2.7s → 19ms；PostgreSQL 的 SubPlan 1036ms → 9.0ms，都是改成先 `GROUP BY` 的派生表再 LEFT JOIN。hashed SubPlan 只执行一次，不报
+  - **深分页**：MySQL v2 的 `limit_offset` 达到 1 万就报。OFFSET 50 万 150ms → 2.5ms（游标分页）；延迟关联 24.5ms。游标条件写成 `(created_at, id) > (?, ?)` 的行比较时 MySQL 改走整段扫描索引，305ms，比原句还慢，所以改法里写明要拆成 `created_at >= ? AND (created_at > ? OR id > ?)`。v1 格式里没有 OFFSET，看不出来就不报
+  - **PostgreSQL 嵌套循环反复扫内层**：内层是全表扫描（含 Materialize 之下的），或关联条件里有 OR。实验里 `ON c.user_id = u.id OR c.code = u.email` 让哈希连接用不上，外层的 `id % 5 = 0 AND id % 7 = 0` 又没有统计信息，预估 1 行、实际 1428 行，内层 5 万行被扫了 1428 遍：2190ms → 11ms（拆成两段等值关联 UNION）；users 只取 2000 行时计划变成 coupons 5 万行逐行与物化的 2000 行两两比对，共 1 亿次，2470ms → 4.9ms。不带 ANALYZE、预估外层 1 行时提示这个预估可能偏小
+  - **PostgreSQL 扇出**（上一版只查 MySQL）：只在带 ANALYZE 时判断——同一个聚合下面两次内连接都把行数放大了一成以上，而且关联键落在同一组相等的列上。一周 1.4 万张订单同时关联明细（每单 3 条）和付款（每单 2 条）：数量合计放大 2 倍、付款合计放大 3 倍，49ms；两个 LATERAL 子查询各自汇总后结果正确，31ms。研究过的另两个信号不可靠、没有用：`Inner Unique` 只说内层唯一，付款 ⋈ 订单这种一对多照样是 true；不带 ANALYZE 的预估行数会把多对一估成放大。链式一对多（users → orders → order_items）关联键不在同一组，不报
+
+### Fixed
+
+- **MySQL 的 `DATE(列)` 被关联诊断报成「类型转换」**：计划里它显示成 `cast(列 as date)`，原来给的是「关联列两边类型不一致」的改法。现在归到写法诊断的「列上套函数」；PostgreSQL 的 `(列)::date` 同样处理
+- **PostgreSQL「关联列缺索引」在已有索引时说法不对**：扇出实验里 payments.order_id 有索引，优化器照样整表读进哈希连接（49ms；`SET enable_hashjoin = off` 后走索引 24ms）。提示补上「已经有索引的，是优化器估算整表读更便宜，先关掉哈希连接对比实测再定」
+
+### Tests
+
+- `tests/sql-tools-check.sh` +55：MySQL 8.4（v1、v2、v2 ANALYZE）与 PostgreSQL 17（带和不带 ANALYZE）上述写法的 37 份真实 EXPLAIN；不误报的样本：每种写法改好之后的计划、index_merge union / sort_union、表达式索引与 pg_trgm 索引用上后的计划、hashed SubPlan、链式一对多与多对一的关联，以及此前全部 54 份样本（含关联诊断与 SHOW WARNINGS 的）一份都不出写法诊断
+
+## [1.7.31] - 2026-12-19
+
+团队后端以 Java + MySQL 为主，死锁和长事务常常是线上才露头、日志里一大段看不懂。这一版加一个只读的诊断脚本：读 InnoDB 状态、错误日志或 PostgreSQL 日志，列出谁持有、谁在等、回滚了谁，看得出成因的给对症建议。
+
+### Added
+
+- **新脚本 `pdlc-locks.sh`：死锁、长事务与锁等待诊断**（只读，不连库，兼容 macOS 自带的 bash 3.2）。慢查询日志和 EXPLAIN 只看得到「语句慢」，接口偶发超时、日志里报死锁、单跑 SQL 却很快的情况要看锁现场。它认三种输入：
+  - MySQL 的 `SHOW ENGINE INNODB STATUS\G`（`mysql -e` 不带 `\G` 的单行转义输出也认）：LATEST DETECTED DEADLOCK 里两个事务各自的语句、持有与等待的锁（表、索引、X / S、记录锁 / 间隙锁 / next-key / 插入意向）、被回滚的一方；TRANSACTIONS 里 ACTIVE 达到阈值（默认 10 秒，`--long-tx-sec` 可调，只在等锁的时间不算）的长事务和 LOCK WAIT
+  - `innodb_print_all_deadlocks` 写进错误日志的全部死锁。实测 MySQL 8.4 默认的 `log_error_verbosity = 2` 只写锁的明细，事务分隔和「回滚了谁」都是 Note 级、被滤掉；这种日志按「认不出」处理并提示把它设为 3
+  - PostgreSQL 服务器日志：`deadlock detected` 与 DETAIL 里的 Process … waits for …、各进程的语句；`log_lock_waits` 的 still waiting / acquired（没有 acquired 的写明「超时、被取消或仍在等」）；idle-in-transaction 超时断开的连接。消息要是英文（`lc_messages = 'C'`），中文日志按「认不出」处理
+- 建议只在输出里看得出依据时才给：加锁顺序相反（双方等待的记录互为对方持有）→ 统一加锁顺序；等值条件却在主键上逐行加 next-key 锁 → 条件列疑似没有索引、全表扫描锁了整片，点名要建的索引；插入意向锁等间隙锁 → 「先查后插」改为直接插入靠唯一索引挡重复；事务开着却没在执行语句 → 事务里夹着外部调用；PostgreSQL 外键检查等锁 → 子表外键列建索引（父表一侧另给建议）；改表结构等 AccessExclusiveLock → 设 `lock_timeout`。看不出成因的如实写看不出。退出码：0 没发现、1 有、2 用法错误、3 认不出格式（不是没问题）
+- `/pdlc-adopt scan` 新增 `--locks <文件>...`，结果写进报告的「五、死锁与长事务」；`/pdlc-perf` 的「识别瓶颈」、`/pdlc-review` 的性能检查各加一条锁的检查项
+- 新测试 `tests/locks-check.sh`。样本全部真跑、原样内嵌：MySQL 8.4（Docker 官方镜像）两个会话交错执行，造出加锁顺序相反、条件列 `order_no` 无索引导致整表行被锁、`SELECT … FOR UPDATE` 后插入的间隙锁死锁、改完不提交的空闲长事务和一个锁等待，并分别导出 `SHOW ENGINE INNODB STATUS` 与错误日志；PostgreSQL 17 临时集群造出死锁、行锁等待、删父表 / 插子表时的外键检查等锁、`ALTER TABLE` 等表锁、`lock_timeout` 超时和事务空闲超时。每条对症建议都做过反向验证（去掉对应判断，断言变红）
+
+## [1.7.30] - 2026-12-19
+
+上几版加的「疑似环境噪声」判定、评审照抄关联诊断，都是模型照 SKILL.md 执行的规则，脚本断言测不到，之前只有一次手工真跑佐证。这一版给它们补上行为评测。
+
+### Added
+
+- **行为评测补三个场景**（只在发版前建议性真跑，不进 CI）：`quality-perf-noise` / `quality-perf-regress` 成对验 `/pdlc-quality` 的「疑似环境噪声」（没超预算的场景一起慢到 3 倍才标、只有超预算的场景变慢不标；不重跑 perf、总判定仍未达标），`review-explain-hints` 验 `/pdlc-review` 把 `pdlc-explain.sh` 的关联诊断逐条抄进评审报告并写处理方式。`tests/evals-scenario-check.sh` 里补了对应的判别桩测，断言写松、写严都有反例卡着
+
+## [1.7.29] - 2026-12-19
+
+真机跑时，tdd 阶段的子代理改了两个测试文件（单测和 E2E 测试），却只把单测文件写进了 `--produced`，E2E 那个就不受「实现阶段不许改测试」的保护。这一版让推进脚本自己从 git 工作区补上漏列的测试文件。
+
+### Fixed
+
+- **tdd 阶段改了测试却没列进 `--produced`，该测试不受指纹保护**：真机跑里子代理改了两个测试文件（单测和 E2E 测试），只把单测写进 `--produced`，E2E 测试实现阶段改了也不会被拦。现在项目根在 git 仓库里时，`pdlc-advance.sh` 会取工作区相对 HEAD 改动过或新增（含未跟踪）、路径像测试、又不在 `--produced` 里的文件一并记指纹，并在 stderr 列出；非 git 目录或没有 git 就跳过，已删除的文件不记。history 的 `produced` 仍只写模型自己列的清单
+
+## [1.7.28] - 2026-12-19
+
+真机跑时压测库有缓存、没重建，40 秒就跑完了，质量报告里「是不是热缓存」只能写「未核对」；上一版的「疑似环境噪声」判定也分不清两次是不是在同样的冷热条件下量的。这一版让压测命令自己报测量条件，报告直接摘原文。
+
+### Added
+
+- 压测命令输出测量条件的约定：打一行 `PDLC-PERF-CONDITIONS: rows=…; concurrency=…; rounds=…; cache=cold|warm|unknown; dataset=rebuilt|reused|unknown`。`bin/pdlc-checks.sh` 跑 perf 时在 stderr 单独回显这一行，没有就提示（stdout 的 JSON 与三态不变）；`/pdlc-quality` 的「测量条件」摘它的原文，缺失写「未核对」并提示怎么补；两次都写了测量条件、且 `cache` 或 `dataset` 明确不同时标「不可比」，不据此判噪声或退步；任一次没写或是 `unknown` 时照常判噪声，只注明测量条件不全
+- `/pdlc-test-setup` 填 `perf` 时检查这一行，缺就建议补；`/pdlc-perf` 的基线与复测要求记录这一行；`test-commands.yml` 模板的 `perf` 注释给出 k6、JMH、go、pytest-benchmark 的打印写法
+
 ## [1.7.27] - 2026-12-19
 
 团队反馈开发同学多表关联写多了、MySQL 上性能大幅下降。在 MySQL 8.4 与 PostgreSQL 17 上建了同一套实验库（users 2 万、orders 20 万、order_items 60 万、payments 40 万），复现了五种常见的慢关联，修前修后都实测过。表多本身不是原因：18 张表链式关联的规划耗时和 6 张差不多。

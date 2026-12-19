@@ -88,6 +88,46 @@ adv "$Q" "$FID" --stage impl --next pdlc-review >/dev/null; rc=$?
 eq "实现阶段填空壳实现 → 退出 0（不当成改测试）" 0 "$rc"
 eq "不误记「改动 tdd 写的测试」" 0 "$(st "$Q" '.history[-1].auto_decisions // [] | length')"
 
+echo "Test: tdd 漏列进 --produced 的测试文件也记指纹（git 工作区）"
+G="$(mkproj)"
+mkdir -p "$G/web/e2e" "$G/src/main"
+( cd "$G" && git init -q . && git add -A && git -c user.name=t -c user.email=t@t.invalid commit -qm init ) >/dev/null 2>&1
+echo 1 > "$G/.unit_rc"
+adv "$G" "$FID" --stage requirements --next pdlc-design --name calc-x >/dev/null
+echo 'echo new unit' > "$G/tests/test_b.sh"
+echo 'echo e2e' > "$G/web/e2e/flow.spec.ts"
+echo 'echo changed tracked' > "$G/tests/test_a.sh"
+echo 'impl' > "$G/src/main/Calc.java"
+echo 'echo deleted' > "$G/tests/test_gone.sh"
+( cd "$G" && git add tests/test_gone.sh && git -c user.name=t -c user.email=t@t.invalid commit -qm gone && rm tests/test_gone.sh ) >/dev/null 2>&1
+adv "$G" "$FID" --stage tdd --next pdlc-implement --produced tests/test_b.sh >/dev/null; rc=$?
+eq "漏列测试文件时 tdd 仍正常推进 → 退出 0" 0 "$rc"
+eq "漏列的未跟踪测试、改动过的已跟踪测试都记指纹，非测试路径与已删除文件不记" \
+    '["tests/test_a.sh","tests/test_b.sh","web/e2e/flow.spec.ts"]' \
+    "$(st "$G" '.history[-1].tests_fingerprint | keys | sort | tojson')"
+grep -q '改动过但没列进 --produced 的测试文件，已一并记指纹：.*web/e2e/flow.spec.ts' "$TMP/adv.err" \
+    && ok "stderr 列出自动补记的测试文件" || bad "stderr 没列出补记的文件" "$(cat "$TMP/adv.err")"
+grep -q 'tests/test_b.sh、\|、tests/test_b.sh' "$TMP/adv.err" && bad "已列进 --produced 的文件不该出现在补记提示里" "$(cat "$TMP/adv.err")" || ok "已列进 --produced 的文件不重复提示"
+echo 0 > "$G/.unit_rc"
+echo 'echo tampered' > "$G/web/e2e/flow.spec.ts"
+adv "$G" "$FID" --stage impl --next pdlc-review >/dev/null; rc=$?
+eq "实现阶段改了漏列的 E2E 测试 → 退出 3" 3 "$rc"
+
+echo "Test: tdd 没有漏列时不出补记提示；非 git 目录不报错"
+H="$(mkproj)"
+( cd "$H" && git init -q . && git add -A && git -c user.name=t -c user.email=t@t.invalid commit -qm init ) >/dev/null 2>&1
+echo 1 > "$H/.unit_rc"
+echo 'echo x' > "$H/tests/test_c.sh"
+adv "$H" "$FID" --stage requirements --next pdlc-design --name calc-x >/dev/null
+adv "$H" "$FID" --stage tdd --next pdlc-implement --produced tests/test_c.sh >/dev/null; rc=$?
+eq "没有漏列 → 退出 0" 0 "$rc"
+grep -q '没列进 --produced' "$TMP/adv.err" && bad "没有漏列却出了补记提示" "$(cat "$TMP/adv.err")" || ok "没有漏列不出提示"
+N="$(mkproj)"; echo 1 > "$N/.unit_rc"
+adv "$N" "$FID" --stage requirements --next pdlc-design --name calc-x >/dev/null
+adv "$N" "$FID" --stage tdd --next pdlc-implement --produced tests/test_a.sh >/dev/null; rc=$?
+eq "非 git 目录 → 退出 0 不报错" 0 "$rc"
+eq "非 git 目录只记列出的测试" '["tests/test_a.sh"]' "$(st "$N" '.history[-1].tests_fingerprint | keys | tojson')"
+
 echo "Test: impl——检查红了不推进，测试被改不推进"
 adv "$P" "$FID" --stage impl --next pdlc-review >/dev/null; rc=$?
 eq "unit 仍红 → 退出 3" 3 "$rc"

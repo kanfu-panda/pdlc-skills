@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# pdlc-explain.sh — 检查 EXPLAIN 的 JSON 输出里有没有大表全表扫描、整段扫描索引和大排序（只读，不连库）
+# pdlc-explain.sh — 检查 EXPLAIN 的 JSON 输出里有没有大表全表扫描、整段扫描索引和大排序，并点名关联与写法上的常见原因（只读，不连库）
 #
 # 用法：pdlc-explain.sh [--min-rows N] [--min-sort-rows N] <explain.json>...
 #
@@ -140,19 +140,20 @@ end
 #           PostgreSQL 是大表整表读进哈希连接、另一侧行数不到它的 1/10      （细节：关联列、行数 / 另一侧行数）
 #   CONVIDX MySQL 整段扫描索引、条件只剩「列 is not null」：关联列上有索引却没拿来查找，多半是两边类型或字符集不一致
 #   CAST    条件里对列做了类型转换（MySQL cast(列 as …)；PostgreSQL (列)::类型，不算 ::text 这类不影响索引的转换，
-#           也不看 Index Cond——出现在那里说明索引照样用上了）
+#           也不看 Index Cond——出现在那里说明索引照样用上了；转成 date 的是 DATE(列) 这类写法，归写法诊断的 FUNC）
 #   TMPSORT MySQL 在关联之后才排序：v1 是临时表 + filesort（有 GROUP BY 的不算，按聚合结果排序本来就要先关联），
 #           v2 是排序列不在驱动表上
 #   FANOUT  MySQL 聚合查询里有两张以上按非唯一索引关联的表（可能是一对多扇出，结果会被放大）
-# PostgreSQL 的计划看不出关系是一对多还是多对一，扇出和「关联后排序」只查 MySQL。
+# PostgreSQL 的计划看不出关系是一对多还是多对一，扇出和「关联后排序」只查 MySQL（PostgreSQL 带 ANALYZE 时的扇出见下面写法诊断的 FANOUT）。
 # shellcheck disable=SC2016  # jq 程序里的 $min 等是 jq 变量
 JQJ='
 def num: if . == null then null else (. | tonumber? // null) end;
 def nc: gsub("`"; "");
 def onlynn: (nc | gsub("[A-Za-z0-9_$.]+ is not null"; "") | gsub("\\band\\b|[()\\s]"; "")) == "";
 def nncols: [nc | scan("([A-Za-z0-9_$]+) is not null") | .[0]] | unique | join("、");
-def mycasts: [nc | scan("cast\\((?:[A-Za-z_][A-Za-z0-9_$]*\\.)+[A-Za-z_][A-Za-z0-9_$]* as [A-Za-z]+")] | map(. + ")");
-def pgcasts: [scan("\\((?:[A-Za-z_][A-Za-z0-9_$]*\\.)?[A-Za-z_][A-Za-z0-9_$]*\\)::(?!text\\b|character varying|bpchar|character\\b|name\\b)[A-Za-z_][A-Za-z0-9_]*")];
+# DATE(列) 在 MySQL 计划里显示成 cast(列 as date)，那是列上套函数，归写法诊断（FUNC），这里不算
+def mycasts: [nc | scan("cast\\((?:[A-Za-z_][A-Za-z0-9_$]*\\.)+[A-Za-z_][A-Za-z0-9_$]* as [A-Za-z]+") | select(endswith(" as date") | not)] | map(. + ")");
+def pgcasts: [scan("\\((?:[A-Za-z_][A-Za-z0-9_$]*\\.)?[A-Za-z_][A-Za-z0-9_$]*\\)::(?!text\\b|character varying|bpchar|character\\b|name\\b|date\\b)[A-Za-z_][A-Za-z0-9_]*")];
 def conds: [.. | objects | to_entries[] | select(.key | test("condition$")) | .value | strings];
 def out(k; f; t; a; b): [k, f, (t // "" | tostring), (a // "" | tostring), (b // "" | tostring)] | join("\u001f");
 def rr: if . == null then "" else (round | tostring) end;
@@ -212,6 +213,123 @@ elif type == "object" and ([.. | objects | select(has("operation"))] | length > 
 else empty end
 '
 
+# 写法诊断（v1.7.28）：第三遍，从条件文本和计划结构认出几种「看着没毛病、跑起来很慢」的写法，每处输出一行：
+# 类型、格式、表、细节一、细节二、细节三（\x1f 分隔）。只作提示，不决定退出码。类型：
+#   FUNC    全表扫描 / 整段扫描索引的条件里，这张表的列被包进函数：MySQL lower(t.c)、DATE() 显示成的 cast(t.c as date)；
+#           PostgreSQL lower((c)::text)、date(c)、(c)::date。只看扫描节点自己的条件（PostgreSQL 的 Filter），
+#           Index Cond / Recheck Cond 里有函数说明表达式索引已经用上了，不报
+#   LIKE    同上的扫描条件里有以 % 开头的 LIKE（PostgreSQL 显示成 ~~ / ~~*）
+#   ORSCAN  全表扫描的条件用 OR 连了这张表的两列以上（同一列的 OR 不算——那是没索引，不是 OR 的事）。
+#           MySQL 走了 index_merge（union / sort_union）的不报：实测它就是 OR 的正解（见 CHANGELOG）
+#   DEPSUB  MySQL 依赖子查询（v1 的 "dependent": true、v2 的 dependent 子查询节点）：外层每行执行一次
+#   SUBPLAN PostgreSQL 的 SubPlan（相关子查询，外层每行执行一次）；hashed SubPlan 只执行一次，不报
+#   OFFSET  MySQL v2 的 limit_offset 达到 10000：要先读出再丢掉这么多行。v1 格式里没有 OFFSET，看不出来，不报
+#   NLOOP   PostgreSQL 嵌套循环的内层是全表扫描（含 Materialize 之下的），或关联条件（Join Filter）里有 OR——
+#           外层每行把内层扫一遍 / 两两比对；带 ANALYZE 用实测次数，不带时用外层预估行数
+#   FANOUT  PostgreSQL 扇出，只在带 ANALYZE 时判断：同一个聚合下面两次内连接都把行数放大了（输出比较小一侧的输入多出一成以上），
+#           而且两次关联的键落在同一组相等的列上（如 p.order_id = o.id、i.order_id = p.order_id）——同一个父行按两张子表的行数相乘。
+#           Inner Unique 不能用：它只说内层唯一，p ⋈ o 这种一对多照样是 true；不带 ANALYZE 的预估行数也不可靠，不判断
+# shellcheck disable=SC2016  # jq 程序里的 $min 等是 jq 变量
+JQP='
+def num: if . == null then null else (. | tonumber? // null) end;
+def nc: gsub("`"; "");
+def out(k; f; t; a; b; c): [k, f, (t // "" | tostring), (a // "" | tostring), (b // "" | tostring), (c // "" | tostring)] | map(gsub("[\n\t\u001f]"; " ")) | join("\u001f");
+def rr: if . == null then "" else (round | tostring) end;
+def big: . == null or . >= $min;
+def esc: gsub("(?<c>[.$])"; "\\\(.c)");
+def isagg: ascii_downcase | IN("count", "sum", "avg", "min", "max", "group_concat");
+# MySQL：条件里套在 $a 这张表的列上的函数（DATE() 在计划里是 cast(列 as date)）
+def myfuncs($a): [nc | scan("\\b([A-Za-z_][A-Za-z0-9_]*)\\(((?:[A-Za-z0-9_$]+\\.)*" + ($a | esc) + "\\.[A-Za-z0-9_$]+)( as [A-Za-z]+)?([,)]?)") |
+    select((.[0] | isagg | not) and (.[0] != "cast" or .[2] == " as date")) |
+    .[0] + "(" + .[1] + (.[2] // "") + (if .[3] == "," then ", …)" else ")" end)] +
+  [nc | scan("\\bextract\\(\\w+ from (?:[A-Za-z0-9_$]+\\.)*" + ($a | esc) + "\\.[A-Za-z0-9_$]+\\)")] | unique;
+def mylikes($a): [nc | scan("(?:[A-Za-z0-9_$]+\\.)*" + ($a | esc) + "\\.[A-Za-z0-9_$]+ (?:not )?like (?:_[a-z0-9]+)?\u0027%[^\u0027]*\u0027")] | unique;
+def mycols($a): [nc | scan("(?:[A-Za-z0-9_$]+\\.)*" + ($a | esc) + "\\.([A-Za-z0-9_$]+)") | .[0]] | unique;
+# PostgreSQL：扫描节点的 Filter 里列不带表名；varchar 会显示成 (列)::text，不算函数
+def pgfuncs: [scan("\\b([a-z_][a-z0-9_]*)\\((?:\u0027[^\u0027]*\u0027(?:::[a-z ]+)?, )?\\(?([a-z_][a-z0-9_]*)\\)?(?:::[a-z ]+?)?([,)])") |
+    select((.[0] | isagg | not) and (.[0] | IN("any", "all", "row", "array") | not) and (.[1] | IN("hashed") | not)) | .[0] + "(" + .[1] + (if .[2] == "," then ", …)" else ")" end)] +
+  [scan("\\(([a-z_][a-z0-9_]*)\\)::date\\b") | "(" + .[0] + ")::date"] +
+  [scan("EXTRACT\\(\\w+ FROM [a-z_][a-z0-9_]*\\)")] | unique;
+def pglikes: [scan("\\(?[a-z_][a-z0-9_]*\\)?(?:::[a-z ]+?)? !?~~\\*? \u0027%[^\u0027]*\u0027")] | unique;
+def pgcols: [scan("\\(?([a-z_][a-z0-9_]*)\\)?(?:::[a-z ]+?)? (?:=|<>|<=|>=|<|>|!?~~\\*?|IS) ") | .[0]] | unique;
+def pgread: if has("Actual Rows") then (((."Actual Rows" // 0) + (."Rows Removed by Filter" // 0)) * (."Actual Loops" // 1))
+            elif has("Filter") then null else ."Plan Rows" end;
+def tot: ((."Actual Rows" // 0) * (."Actual Loops" // 1));
+# 扫描节点上的三种条件写法；$f 是格式，$t 表名，$c 条件，$r 读的行数（空 = 看不出），$cols 函数 / LIKE / OR 的识别结果
+def scanpats($f; $t; $c; $r; $funcs; $likes; $cols; $scan):
+  ( $funcs | select(length > 0) | out("FUNC"; $f; $t; join("、"); $scan; ($r | rr)) ),
+  ( $likes | select(length > 0) | out("LIKE"; $f; $t; join("、"); $scan; ($r | rr)) ),
+  ( select($scan == "全表扫描" and ($c | test(" (or|OR) ")) and ($cols | length) >= 2) | out("ORSCAN"; $f; $t; $c; ($cols | join("、")); ($r | rr)) );
+if type == "array" and length > 0 and (.[0] | type) == "object" and (.[0] | has("Plan")) then
+  (tostring) as $all |
+  [.[].Plan | .. | objects | select(has("Node Type"))] as $nodes |
+  ( $nodes[] | select(has("Filter") and (."Node Type" == "Seq Scan" or ((."Node Type" | test("^Index (Only )?Scan$")) and (has("Index Cond") | not)))) |
+    (.Filter) as $c | pgread as $r | select($r | big) |
+    scanpats("pg"; (."Relation Name" // "?"); $c; $r; ($c | pgfuncs); ($c | pglikes); ($c | pgcols); (if ."Node Type" == "Seq Scan" then "全表扫描" else "整段扫描索引" end)) ),
+  ( $nodes[] | select(."Parent Relationship" == "SubPlan") | (."Subplan Name" // "SubPlan") as $sn |
+    select($all | contains("hashed " + $sn) | not) |
+    (if has("Actual Loops") then ."Actual Loops" else null end) as $loops | select($loops == null or $loops >= 2) |
+    ([.. | objects | select(."Node Type" == "Seq Scan") |
+      ((."Relation Name" // "?") + " 每次全表扫描" + (if has("Actual Rows") then " " + (((."Actual Rows" // 0) + (."Rows Removed by Filter" // 0)) | rr) + " 行" elif has("Filter") then "" else "约 " + (."Plan Rows" | rr) + " 行" end))] | join("、")) as $inner |
+    out("SUBPLAN"; "pg"; $sn; ""; ($loops | rr); $inner) ),
+  ( $nodes[] | select(."Node Type" == "Nested Loop" and ((.Plans // []) | length) == 2) |
+    .Plans[0] as $o | .Plans[1] as $x | (if $x."Node Type" == "Materialize" then ($x.Plans[0] // {}) else $x end) as $b |
+    ($b."Node Type" == "Seq Scan") as $seq | (."Join Filter" // "") as $jf | ($jf | test(" OR ")) as $or |
+    select($seq or $or) |
+    (if ($x | has("Actual Loops")) then
+       {m: "实测", loops: $x."Actual Loops",
+        n: ((if $x."Node Type" == "Seq Scan" then (($x."Actual Rows" // 0) + ($x."Rows Removed by Filter" // 0)) else ($x."Actual Rows" // 0) end) * $x."Actual Loops")}
+     else {m: "估算", loops: $o."Plan Rows", n: ($o."Plan Rows" * $x."Plan Rows")} end) as $e |
+    select(($e.m == "估算" or $e.loops >= 2) and $e.n >= $min) |
+    out("NLOOP"; "pg"; (if $seq then ($b."Relation Name" // "?") else "" end); (if $or then $jf else "" end); ($e.m + "/" + ($e.loops | rr)); ($e.n | rr)) ),
+  ( def keys($j): (if $j."Node Type" == "Nested Loop" then
+        ([$j.Plans[1] | .. | objects | select(has("Index Cond"))] | first // {}) as $ix |
+        [($ix."Index Cond" // "") | scan("\\(([a-z_][a-z0-9_]*) = ") | ($ix.Alias // "?") + "." + .[0]] + [($ix."Index Cond" // "") + " " + ($j."Join Filter" // "") | scan("[a-z_][a-z0-9_]*\\.[a-z_][a-z0-9_]*")]
+      else [($j."Hash Cond" // $j."Merge Cond" // "") | scan("[a-z_][a-z0-9_]*\\.[a-z_][a-z0-9_]*")] end) | unique;
+    def below: (.Plans // [])[] | select((."Parent Relationship" // "") | IN("SubPlan", "InitPlan") | not) |
+      if ."Node Type" == "Aggregate" then empty elif (."Node Type" | IN("Hash Join", "Merge Join", "Nested Loop")) then ., below else below end;
+    $nodes[] | select(."Node Type" == "Aggregate" and has("Actual Rows")) |
+    [below | select((."Join Type" // "") == "Inner" and ((.Plans // []) | length) == 2) |
+      ([(.Plans[0] | tot), (.Plans[1] | tot)] | min) as $in | tot as $o |
+      select($in > 0 and $o > $in * 1.1) | {k: keys(.), i: $in, o: $o}] as $amp |
+    [range(0; $amp | length) as $i | range($i + 1; $amp | length) as $j |
+      select(([$amp[$i].k[] | . as $x | $amp[$j].k | index([$x])] | map(select(. != null)) | length) > 0) | [$i, $j]] |
+    first // empty | . as [$i, $j] |
+    out("FANOUT"; "pg"; ""; (($amp[$i].k + $amp[$j].k) | unique | join(" = "));
+        (($amp[$j].i | rr) + "→" + ($amp[$j].o | rr) + "、" + ($amp[$i].i | rr) + "→" + ($amp[$i].o | rr)); "") )
+elif type == "object" and has("query_block") then
+  ( [.. | objects | select(has("table_name") and ((.table_name | tostring) | startswith("<") | not) and (.access_type == "ALL" or .access_type == "index") and .attached_condition != null)] | .[] |
+    (if has("r_rows") then (((.r_rows | num) // 0) * ((.r_loops | num) // 1)) else ((.rows_examined_per_scan // .rows) | num) end) as $r | select($r | big) |
+    (.attached_condition | nc) as $c | .table_name as $t |
+    scanpats("v1"; $t; $c; $r; ($c | myfuncs($t)); ($c | mylikes($t)); ($c | mycols($t)); (if .access_type == "ALL" then "全表扫描" else "整段扫描索引" end)) ),
+  ( . as $root | [paths(type == "object" and .dependent == true and has("query_block"))] | .[] | . as $p | ($root | getpath($p)) as $q |
+    ({select_list_subqueries: "SELECT 列表", attached_subqueries: "WHERE / 关联条件", having_subqueries: "HAVING", order_by_subqueries: "ORDER BY", group_by_subqueries: "GROUP BY"}[$p[-2] | tostring] // "子查询") as $loc |
+    ([$q.query_block | .. | objects | select(has("table_name") and (.access_type == "ALL" or .access_type == "index")) |
+      .table_name + " 每次" + (if .access_type == "ALL" then "全表扫描" else "整段扫描索引" end) + (((.rows_examined_per_scan // .rows) | num) as $n | if $n == null then "" else "约 " + ($n | rr) + " 行" end)] | join("、")) as $inner |
+    out("DEPSUB"; "v1"; ("select #" + ($q.query_block.select_id | tostring)); $loc; ""; $inner) )
+elif type == "object" and ([.. | objects | select(has("operation"))] | length > 0) then
+  . as $root |
+  ( [paths(type == "object")] | .[] | . as $p | ($root | getpath($p)) as $n |
+    ($n.operation // "" | tostring) as $op |
+    select(($op | startswith("Table scan on")) or ($op | test("^(Covering )?[Ii]ndex scan on "))) |
+    (if ($p | length) >= 2 then ($root | getpath($p[:-2])) else null end) as $up |
+    select(($up | type) == "object" and $up.access_type == "filter" and $up.condition != null) |
+    (if ($n | has("actual_rows")) then ((($n.actual_rows | num) // 0) * (($n.actual_loops | num) // 1)) else ($n.estimated_rows | num) end) as $r | select($r | big) |
+    ($up.condition | nc) as $c | ($n.alias // $n.table_name // "?") as $a |
+    scanpats("v2"; ($n.table_name // "?"); $c; $r; ($c | myfuncs($a)); ($c | mylikes($a)); ($c | mycols($a)); (if ($op | startswith("Table scan on")) then "全表扫描" else "整段扫描索引" end)) ),
+  ( [.. | objects | select(.subquery == true and .dependent == true)] | .[] |
+    ((.heading // "") | capture("Select #(?<n>[0-9]+)").n // "?") as $sid |
+    ({projection: "SELECT 列表", condition: "WHERE / 关联条件"}[.subquery_location // ""] // (.subquery_location // "子查询")) as $loc |
+    ([.. | objects | select((.operation // "" | tostring) | test("^(Table scan on |(Covering )?[Ii]ndex scan on )")) |
+      (.table_name // "?") + " 每次" + (if (.operation | startswith("Table")) then "全表扫描" else "整段扫描索引" end) +
+      ((if has("actual_rows") then (.actual_rows | num) else (.estimated_rows | num) end) as $n | if $n == null then "" else "约 " + ($n | rr) + " 行" end)] | join("、")) as $inner |
+    out("DEPSUB"; "v2"; ("select #" + $sid); $loc; (if has("actual_loops") then (.actual_loops | rr) else "" end); $inner) ),
+  ( [.. | objects | select(.access_type == "limit" and ((.limit_offset | num) // 0) >= 10000)] | .[] |
+    ([.. | objects | .table_name? // empty] | first // "?") as $t |
+    out("OFFSET"; "v2"; $t; (.limit_offset | num | rr); ""; "") )
+else empty end
+'
+
 # SHOW WARNINGS 的输出（表格、制表符、\G 竖排都行）：认出 1739「因类型或排序规则转换用不上索引」
 is_warnings() { grep -Eq '(^|[|[:space:]])(Note|Warning|Error)[[:space:]|]+[0-9]{4}([[:space:]|]|$)|^[[:space:]]*Code:[[:space:]]*[0-9]{4}' "$1"; }
 
@@ -228,6 +346,9 @@ notes=""
 hints=""     # 关联诊断
 nhint=0
 hint() { hints="${hints}- 🔗 $1"$'\n'; nhint=$((nhint + 1)); }
+pats=""      # 写法诊断
+npat=0
+pat() { pats="${pats}- 🐢 $1"$'\n'; npat=$((npat + 1)); }
 for f in "${FILES[@]}"; do
     name="$(basename "$f")"
     # 空文件：jq 读空输入不报错、什么也不输出，会被当成「没有问题」。多半是导出 EXPLAIN 的命令没跑成
@@ -293,13 +414,57 @@ for f in "${FILES[@]}"; do
         c=""; [ -n "$cond" ] && c="\`${cond}\`"
         rows_md="${rows_md}| ${name} | ${tbl} | ${what} | ${rows} | ${src} | ${c} |"$'\n'
     done <<< "$out"
+    pout="$(jq -r --argjson min "$MIN" "$JQP" "$f" 2>/dev/null)" || pout=""
+    while IFS=$'\x1f' read -r pk pf pt pa pb pc; do
+        my=1; [ "$pf" = pg ] && my=0
+        rows=""; [ -n "$pc" ] && rows="（${pc} 行）"
+        case "$pk" in
+            FUNC)
+                if [ "$my" = 1 ]; then
+                    dnote=""; case "$pa" in *" as date)"*) dnote="（DATE(列) 在 MySQL 计划里显示成 cast(列 as date)）" ;; esac
+                    pat "列上套了函数：${name} 的 ${pt} 是${pb}${rows}，条件 \`${pa}\` 把列包进函数，这一列上的索引用不上${dnote}。把函数挪到常量一侧：DATE(created_at) = '2025-06-01' 写成 created_at >= '2025-06-01' AND created_at < '2025-06-02'；LOWER(email) = 'x' 在默认不区分大小写的排序规则下直接写 email = 'x'。非套不可时 MySQL 8.0.13+ 建函数索引，如 ALTER TABLE users ADD INDEX ((LOWER(email)))，查询原样写"
+                else
+                    pat "列上套了函数：${name} 的 ${pt} 是${pb}${rows}，条件 \`${pa}\` 把列包进函数，这一列上的普通索引用不上。把函数挪到常量一侧：date(created_at) = '2025-06-01' 写成 created_at >= '2025-06-01' AND created_at < '2025-06-02'；非套不可时建表达式索引，如 CREATE INDEX ON users (lower(name))，查询里的表达式要与索引一字不差"
+                fi ;;
+            LIKE)
+                if [ "$my" = 1 ]; then
+                    pat "前导通配：${name} 的 ${pt} 是${pb}${rows}，条件 \`${pa}\` 以 % 开头，B-tree 索引只能按前缀找，用不上。能改成前缀匹配（'abc%'）就改；只要后缀匹配时加一列倒序的生成列并建索引（name_rev VARCHAR(50) AS (REVERSE(name)) STORED），查 name_rev LIKE '54321%'；要包含匹配用 FULLTEXT 索引（中文加 WITH PARSER ngram）配 MATCH … AGAINST"
+                else
+                    pat "前导通配：${name} 的 ${pt} 是${pb}${rows}，条件 \`${pa}\` 以 % 开头（~~ 是 LIKE、~~* 是 ILIKE），B-tree 索引用不上。能改成前缀匹配（'abc%'）就改；要后缀 / 包含匹配时装 pg_trgm 建 GIN 索引：CREATE EXTENSION pg_trgm; CREATE INDEX ON users USING gin (name gin_trgm_ops)，原句不用改"
+                fi ;;
+            ORSCAN)
+                if [ "$my" = 1 ]; then
+                    pat "OR 跨列落到全表扫描：${name} 的 ${pt}${rows}，条件 \`${pa}\` 用 OR 连了 ${pb} 几列，只要有一列没有能用的索引，整个条件就只能逐行判断。给 OR 两边的列都建索引，优化器会改走 index_merge（union / sort_union，分别查两个索引再按行号合并）；或拆成 UNION（两段各走各的索引，UNION 去重，确定不重复时用 UNION ALL）"
+                else
+                    pat "OR 跨列落到全表扫描：${name} 的 ${pt}${rows}，条件 \`${pa}\` 用 OR 连了 ${pb} 几列，只要有一列没有能用的索引，整个条件就只能逐行判断。给 OR 两边的列都建索引，优化器会改走 BitmapOr（两个索引各查一遍再合并）；或拆成 UNION"
+                fi ;;
+            DEPSUB)
+                n=""; [ -n "$pb" ] && n="，实测执行了 ${pb} 次"
+                inner=""; [ -n "$pc" ] && inner="；子查询里 ${pc}"
+                pat "依赖子查询：${name} 的 ${pt}（在 ${pa}）引用了外层的列，外层每出一行就执行一次${n}${inner}。改写成关联：子查询按关联列 GROUP BY 先算一遍，作派生表 LEFT JOIN 回来（SELECT u.id, COALESCE(c.n, 0) FROM users u LEFT JOIN (SELECT user_id, COUNT(*) n FROM coupons GROUP BY user_id) c ON c.user_id = u.id）；EXISTS / IN 的可改成 JOIN 或半连接写法。至少给子查询里的关联列建索引，让每次执行变成一次索引查找" ;;
+            SUBPLAN)
+                n=""; [ -n "$pb" ] && n="，实测执行了 ${pb} 次"
+                inner=""; [ -n "$pc" ] && inner="；子查询里 ${pc}"
+                pat "相关子查询：${name} 的 ${pt} 引用了外层的列，外层每出一行就执行一次${n}${inner}。改写成关联：子查询按关联列 GROUP BY 先算一遍，作派生表 LEFT JOIN 回来（LEFT JOIN (SELECT user_id, count(*) AS n FROM coupons GROUP BY user_id) c ON c.user_id = u.id）；EXISTS / IN 的 PostgreSQL 多半会自己转成半连接，转不了的改写成 JOIN。至少给子查询里的关联列建索引" ;;
+            OFFSET)
+                pat "深分页：${name} 的 OFFSET 是 ${pa}，要先按顺序读出 ${pt} 的前 ${pa} 行再丢掉，越往后翻越慢。改成游标分页：记住上一页最后一行的排序列和 id，下一页写 WHERE created_at >= ? AND (created_at > ? OR id > ?) ORDER BY created_at, id LIMIT 20（MySQL 的 (created_at, id) > (?, ?) 行比较走不了索引区间，要拆开写）；必须按页码跳转时，先在覆盖索引上取这一页的 id 再关联回表（延迟关联），能少读回表的行，但跳过的索引项照样要读" ;;
+            NLOOP)
+                m="${pb%%/*}"; loops="${pb#*/}"
+                if [ "$m" = 实测 ]; then times="实测外层 ${loops} 行、内层共读 ${pc} 行"; else times="外层预估 ${loops} 行、内层至少要读 ${pc} 行"; [ "$loops" = 1 ] && times="${times}——预估外层只有 1 行才选了嵌套循环，多个相关条件或表达式条件没有统计信息时这个预估常常偏小，用 EXPLAIN (ANALYZE) 看内层的 Actual Loops"; fi
+                if [ -n "$pt" ]; then what="嵌套循环的内层 ${pt} 是全表扫描，外层每出一行就把它整表扫一遍"; else what="嵌套循环的内层要和外层每一行两两比对"; fi
+                orc=""; [ -n "$pa" ] && orc="。关联条件 \`${pa}\` 里有 OR，哈希连接、归并连接和索引都用不上，拆成两段等值关联再 UNION"
+                pat "嵌套循环反复扫内层：${name} 的${what}（${times}）${orc}。给内层的关联列建索引，内层就变成按索引逐行取；外层预估偏小的，用 CREATE STATISTICS 给相关的列建扩展统计，或把表达式条件改成能用上统计信息的写法" ;;
+            FANOUT)
+                pat "扇出（实测）：${name} 的一次聚合下面有两次内连接都把行数放大了（${pb} 行），而且关联键是同一组相等的列（${pa}）——每个父行按两张子表的行数相乘，SUM / COUNT 被重复计算，读的行也成倍增加。子表各自先按关联列汇总再关联（CROSS JOIN LATERAL (SELECT sum(qty) FROM order_items WHERE order_id = o.id)，或派生表 GROUP BY 关联列），或拆成几条查询" ;;
+        esac
+    done <<< "$pout"
     jout="$(jq -r --argjson min "$MIN" "$JQJ" "$f" 2>/dev/null)" || jout=""
     [ -n "$jout" ] || continue
     while IFS=$'\x1f' read -r jk jf jt ja jb; do
         case "$jk" in
             NOKEY)
                 if [ "$jf" = pg ]; then
-                    hint "关联列缺索引：${name} 的 ${jt} 整表读进哈希连接（${jb%%/*} 行），另一侧只有约 ${jb#*/} 行，按 ${ja} 关联。给 ${jt}.${ja} 建索引，优化器就能改成按索引逐行取，不必整表读"
+                    hint "关联列缺索引：${name} 的 ${jt} 整表读进哈希连接（${jb%%/*} 行），另一侧只有约 ${jb#*/} 行，按 ${ja} 关联。给 ${jt}.${ja} 建索引，优化器就能改成按索引逐行取，不必整表读。已经有索引的，是优化器估算整表读更便宜（另一侧行数预估偏大时常见），先 SET enable_hashjoin = off 对比实测耗时再定"
                 else
                     hint "关联列缺索引：${name} 的 ${jt} 整表读了 ${jb} 行，条件只剩 MySQL 自动给关联列加的 \`${ja} is not null\`——${jt} 是被关联的一侧，${ja} 上没有能用的索引。给 ${jt}.${ja} 建索引（联合索引里放最左），优化器就能先按别的条件筛出少量行、再按索引逐行关联"
                 fi ;;
@@ -337,10 +502,20 @@ if [ "$nhint" -gt 0 ]; then
     printf '%s' "$hints"
     echo ""
 fi
+if [ "$npat" -gt 0 ]; then
+    [ "$nhint" -gt 0 ] || echo ""
+    echo "写法诊断（${npat} 条，按条件写法与计划结构推断原因，只作提示，不单独决定退出码）："
+    printf '%s' "$pats"
+    echo ""
+fi
 if [ "$total" -gt 0 ]; then
     # v1 格式（MariaDB 同构）只有 table_name，写的是查询里的别名；ORM 几乎总起别名，光看 o1_0 不知道该给哪张表建索引
     [ "$alias_v1" -eq 1 ] && echo "- v1 格式里「表」是查询里的别名（如 Hibernate 的 o1_0，没写别名时就是表名）：对照原句的 FROM 找真实表名；MySQL 8.3+ 可先执行 \`SET explain_json_format_version = 2\` 再导出，v2 带真实表名"
-    [ "$nhint" -gt 0 ] && echo "- 关联诊断已点名原因的表，以关联诊断为准；下面几条是通用建议"
+    if [ "$npat" -gt 0 ]; then
+        echo "- 关联诊断 / 写法诊断已点名原因的表，以诊断为准；下面几条是通用建议"
+    elif [ "$nhint" -gt 0 ]; then
+        echo "- 关联诊断已点名原因的表，以关联诊断为准；下面几条是通用建议"
+    fi
     [ "$nocond" -gt 0 ] && echo "- 其中 ${nocond} 处全表扫描没有过滤条件（只剩关联列的 is not null 也算）：整表都要读，建索引帮不上。分页列表先取出这一页再关联、聚合（不要聚合全表再 LIMIT）；确实要全量的（报表、批处理）在查询清单里写明"
     # 真机实测：ORDER BY … LIMIT 让优化器改走排序列的索引、整段倒扫边扫边过滤，窗口落在老数据时要先跨过之后的全部数据（500 万订单读 238 万行）
     [ "$idx_found" -gt 0 ] && echo "- 整段扫描索引 ${idx_found} 处：多半是 ORDER BY … LIMIT 让优化器改走排序列的索引、边扫边过滤，过滤条件挑中的行越靠后读得越多。让 WHERE 条件用上索引区间（联合索引等值列在前、排序列在后），必要时用索引提示固定成区间扫描"
@@ -360,5 +535,8 @@ if [ "$unknown" -gt 0 ]; then
     echo "⚠️ ${unknown} 处无法判定——这不等于没问题"
     exit 3
 fi
-echo "✅ 没有超过 ${MIN} 行的全表扫描、整段扫描索引，也没有超过 ${SORT_MIN} 行的排序${nhint:+}$([ "$nhint" -gt 0 ] && echo "（另有 ${nhint} 条关联诊断，见上）")"
+extra=""
+[ "$nhint" -gt 0 ] && extra="${nhint} 条关联诊断"
+[ "$npat" -gt 0 ] && extra="${extra}${extra:+、}${npat} 条写法诊断"
+echo "✅ 没有超过 ${MIN} 行的全表扫描、整段扫描索引，也没有超过 ${SORT_MIN} 行的排序${extra:+（另有 ${extra}，见上）}"
 exit 0
