@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.7.28] - 2026-12-19
+
+真机跑时压测库有缓存、没重建，40 秒就跑完了，质量报告里「是不是热缓存」只能写「未核对」；上一版的「疑似环境噪声」判定也分不清两次是不是在同样的冷热条件下量的。这一版让压测命令自己报测量条件，报告直接摘原文。
+
 ### Added
 
 - 压测命令输出测量条件的约定：打一行 `PDLC-PERF-CONDITIONS: rows=…; concurrency=…; rounds=…; cache=cold|warm|unknown; dataset=rebuilt|reused|unknown`。`bin/pdlc-checks.sh` 跑 perf 时在 stderr 单独回显这一行，没有就提示（stdout 的 JSON 与三态不变）；`/pdlc-quality` 的「测量条件」摘它的原文，缺失写「未核对」并提示怎么补；两次都写了测量条件、且 `cache` 或 `dataset` 明确不同时标「不可比」，不据此判噪声或退步；任一次没写或是 `unknown` 时照常判噪声，只注明测量条件不全
