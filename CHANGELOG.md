@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.7.25] - 2026-12-19
+
+本版来自一次 Java + MySQL 的端到端验证：临时搭了一个 Hibernate 6.6 + MySQL 8.4 的小项目（users 2000 行、orders 5 万行，`use_sql_comments` 与服务端预编译都开着），把「条数断言抓 N+1 → 慢日志 Top N → `--sample` 取原句 → EXPLAIN → 安全加索引 → 同一负载复测」整条链路走了一遍。链路走通了，改了三处提示。仍 38 个命令，升级不需要迁移。
+
+### Fixed
+
+- **`pdlc-explain.sh`：MySQL v1 格式下提示「表」是别名**。v1 格式（`EXPLAIN FORMAT=JSON` 在 8.x 的默认格式，MariaDB 同构）的 JSON 里只有查询里写的别名，ORM 几乎总起别名，报告里只看到 `o1_0`，不知道该给哪张表建索引。现在有 v1 格式的全表扫描时加一行提示：对照原句的 FROM 找真实表名，或在 MySQL 8.3+ 先 `SET explain_json_format_version = 2` 再导出（v2 带真实表名）。
+- **`pdlc-explain.sh`：没有过滤条件的全表扫描给对症的建议**。以前一律说「给条件列建索引」，可没有过滤条件时建索引帮不上。实测中，把 N+1 改成 `LEFT JOIN … GROUP BY … LIMIT 20` 后，users 表 2000 行全表扫描、每次扫 5 万行订单，正是这种情况。现在单独列出没有过滤条件的几处，建议分页列表先取出这一页再关联、聚合；全是这种时，结尾不再说「给条件列建索引」。
+- **SQL 条数断言补「条数对了不等于快」**（`/pdlc-tdd`、`/pdlc-review` 共用的片段）。上面那种改写后条数成了常数，条数断言是绿的，但每次照样扫全表。写明分页列表先取这一页再关联或子查询计数，改写后跑一次 EXPLAIN。
+
+### Tests
+
+- `tests/sql-tools-check.sh` 新增 12 条（73 → 85）。样本是这次 MySQL 8.4 + Hibernate 真跑出来的 EXPLAIN JSON（v1 带别名、无条件全表扫描、v2 带真实表名），只压成一行，内容未改。
+
+### 验证记录（Java + MySQL）
+
+- 条数断言照 `/pdlc-tdd` 的写法（Hibernate `Statistics.getPrepareStatementCount()`，N 行与 2N 行），在 N+1 实现上变红（「N=5 时 6 条，2N 时 11 条」），修好后变绿。故意把计数器挂在另一个 SessionFactory 上：只断言相等的旧写法在 N+1 代码上照样通过，加上 v1.7.24 的「条数大于 0」后当场变红。
+- 慢日志：Hibernate 注释被正确去掉；服务端预编译的语句在 MySQL 慢日志里是代入值后的原句，`--sample` 取出来直接 EXPLAIN。Top 1 是 600 次逐用户计数（30 轮 × 每页 20 人）、平均扫描 5 万行。
+- 按迁移安全清单加联合索引（`ALGORITHM=INPLACE, LOCK=NONE`）后，EXPLAIN 检查由退出 1 变 0，访问方式变成 `ref`、每次 25 行；最终改成「先取一页、子查询按索引计数」，同一负载下相关查询总耗时从约 1.6 秒降到 0.005 秒。
+
 ## [1.7.24] - 2026-12-19
 
 本版来自一次真机试跑：拿一个 Python（SQLAlchemy 异步）+ PostgreSQL 17 的真实项目，开全量语句日志把后端测试跑一遍（约 99 万行日志、19 万条语句），再走「Top N → EXPLAIN」和「SQL 条数断言」两条链路。修了两处走不通或会失效的地方。仍 38 个命令，升级不需要迁移。

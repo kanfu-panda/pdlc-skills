@@ -314,6 +314,34 @@ hasnt "不套用 PostgreSQL 的提示" "PostgreSQL" "$out"
 printf '{"query_block":{"table":{"table_name":"t","access_type":"ALL","rows_examined_per_scan":5000,"attached_condition":"(a = 1) | (b = 2)"}}}\n' > "$TMP/my-pipe.json"
 has "条件里的 | 转义，不拆坏 Markdown 表格" '`(a = 1) \| (b = 2)`' "$(explain "$TMP/my-pipe.json")"
 
+echo "Test: pdlc-explain.sh · Hibernate 别名与没有过滤条件（MySQL 8.4 实际输出）"
+# 以下 JSON 是 v1.7.25 时用 MySQL 8.4 + Hibernate 6.6 真跑的 EXPLAIN FORMAT=JSON 输出（users 2000 行、orders 5 万行），
+# 只用 jq -c 压成一行，内容未改。Hibernate 给每张表起别名（o1_0、u1_0）
+cat > "$TMP/my-hib-alias.json" <<'EOF'
+{"query_block":{"select_id":1,"cost_info":{"query_cost":"5069.45"},"table":{"table_name":"o1_0","access_type":"ALL","rows_examined_per_scan":50132,"rows_produced_per_join":5013,"filtered":"10.00","cost_info":{"read_cost":"4568.13","eval_cost":"501.32","prefix_cost":"5069.45","data_read_per_join":"469K"},"used_columns":["id","user_id"],"attached_condition":"(`shop`.`o1_0`.`user_id` = 1)"}}}
+EOF
+cat > "$TMP/my-hib-groupby.json" <<'EOF'
+{"query_block":{"select_id":1,"cost_info":{"query_cost":"7245.16"},"ordering_operation":{"using_filesort":false,"grouping_operation":{"using_temporary_table":true,"using_filesort":true,"nested_loop":[{"table":{"table_name":"u1_0","access_type":"ALL","rows_examined_per_scan":2000,"rows_produced_per_join":2000,"filtered":"100.00","cost_info":{"read_cost":"1.75","eval_cost":"200.00","prefix_cost":"201.75","data_read_per_join":"531K"},"used_columns":["id","name"]}},{"table":{"table_name":"o1_0","access_type":"ref","possible_keys":["idx_orders_user_created"],"key":"idx_orders_user_created","used_key_parts":["user_id"],"key_length":"8","ref":["shop.u1_0.id"],"rows_examined_per_scan":24,"rows_produced_per_join":49415,"filtered":"100.00","using_index":true,"cost_info":{"read_cost":"2101.87","eval_cost":"4941.55","prefix_cost":"7245.16","data_read_per_join":"4M"},"used_columns":["id","user_id"]}}]}}}}
+EOF
+cat > "$TMP/my-hib-v2.json" <<'EOF'
+{"query":"/* select#1 */ select count(`o1_0`.`id`) AS `count(o1_0.id)` from `shop`.`orders` `o1_0` where (`o1_0`.`user_id` = 1)","inputs":[{"inputs":[{"alias":"o1_0","operation":"Table scan on o1_0","table_name":"orders","access_type":"table","schema_name":"shop","used_columns":["id","user_id"],"estimated_rows":50132.0,"estimated_total_cost":5069.45}],"condition":"(o1_0.user_id = 1)","operation":"Filter: (o1_0.user_id = 1)","access_type":"filter","estimated_rows":5013.200074702501,"estimated_total_cost":5069.45}],"functions":["count(o1_0.id)"],"operation":"Aggregate: count(o1_0.id)","query_type":"select","access_type":"aggregate","estimated_rows":1.0,"estimated_total_cost":5570.77000747025}
+EOF
+out="$(explain "$TMP/my-hib-alias.json")"; rc=$?
+eq "Hibernate 查询缺索引 → 退出 1" 1 "$rc"
+has "v1 格式的表列是别名，提示去原句 FROM 找真实表名、或改用 v2" "v1 格式里「表」是查询里的别名" "$out"
+has "提示里给出切到 v2 的写法" "explain_json_format_version = 2" "$out"
+has "有过滤条件时仍是建索引的建议" "给条件列建索引" "$out"
+hasnt "有过滤条件时不出「没有过滤条件」的提示" "没有过滤条件" "$out"
+out="$(explain "$TMP/my-hib-groupby.json")"; rc=$?
+eq "全表聚合再 LIMIT（users 无条件全扫 2000 行）→ 退出 1" 1 "$rc"
+has "无条件全表扫描：条件列为空" '| my-hib-groupby.json | u1_0 | 全表扫描 | 2000 | 估算 |  |' "$out"
+has "无条件全表扫描给对症的建议：先取这一页再关联、聚合" "没有过滤条件" "$out"
+hasnt "全是无条件扫描时不说「给条件列建索引」" "给条件列建索引" "$out"
+out="$(explain "$TMP/my-hib-v2.json")"
+has "v2 格式报真实表名 orders" '| my-hib-v2.json | orders | 全表扫描 | 50132 | 估算 |' "$out"
+hasnt "v2 格式不出别名提示" "别名" "$out"
+hasnt "PostgreSQL 不出别名提示" "别名" "$(explain "$TMP/pga-seqscan.json")"
+
 echo "Test: pdlc-explain.sh · 认不出与用错"
 printf '{"hello": 1}\n' > "$TMP/junk.json"
 explain "$TMP/junk.json" >/dev/null; eq "认不出的 JSON → 无法判定 3（不是假装没问题）" 3 "$?"
