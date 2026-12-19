@@ -13,13 +13,24 @@
 > Repo: [github.com/kanfu-panda/pdlc-skills](https://github.com/kanfu-panda/pdlc-skills)
 > License: [MIT](./LICENSE)
 
-**pdlc-skills** is built on one rule: **an AI saying "done" doesn't count — exit codes do.** It's a set of skills — a plugin in [Claude Code](https://docs.anthropic.com/), and a one-command install in Codex, GitHub Copilot, Cursor, Gemini CLI and any other tool that loads the [Agent Skills standard](https://agentskills.io/specification) — shipping a staged PDLC (Product Development Life Cycle) workflow — PRD → design → TDD → implement → review → ship → deploy → retro — on top of an **auditable, on-disk state machine**: every stage persists its artifacts to `docs/`, updates a per-feature state file, demands red tests before code, self-checks before handing off, and auto-repairs at most once.
+**pdlc-skills** is a development-workflow plugin for AI coding agents. It breaks **PDLC** (Product Development Life Cycle — the whole path a feature takes from requirement to production) into 39 commands: write the requirements doc (PRD), do the technical design, write failing tests first, implement, review the code, release, deploy and run a retrospective. Every step saves its output under your project's `docs/`, and a per-feature state file records where each feature stands. Once the requirements and design are settled, the "write tests → implement → review" stretch can be left to the AI to finish unattended, several features at a time — that's [loop engineering (autonomous convergence)](#autonomous-convergence-loop-engineering). It's a plugin in [Claude Code](https://docs.anthropic.com/), and a one-command install in Codex, GitHub Copilot, Cursor, Gemini CLI and any other tool that loads the [Agent Skills standard](https://agentskills.io/specification).
 
-Four things fall out of that:
+The problem it solves: AI writes code fast, but it often skips the requirements and the tests, says "all tests pass" without running them, and forgets where it was once the session changes. pdlc-skills is built on one rule: **an AI saying "done" doesn't count — exit codes do.**
+
+**Where it fits**
+
+- Building features and fixing bugs with AI, in the order requirements → design → tests first → implementation → review, with a file you can check at every step
+- Letting the AI finish the job once the requirements are set: one feature at a time or several in parallel (each in its own git worktree), through tests → implementation → review to "reviewed, awaiting release"; it stops on failure, on no progress or over budget, and never ships on its own
+- Rolling out AI coding across a team that needs one shared process and a way to audit what the AI actually did
+- Taking over an undocumented codebase: a read-only scan produces a health report and baseline docs without touching the code
+- Tracking down performance problems: slow queries, EXPLAIN, multi-table joins, deadlocks and long transactions (MySQL / PostgreSQL)
+- Getting a sign-off quality report before a release: coverage, core-flow E2E, lint and performance budgets, each red or green
+
+**Compared with just asking an AI to write the code, you get four things:**
 
 - **Verified** — the test / lint / coverage results in the state machine are produced by a script from **real command exit codes**, never typed in by the model; every state write is followed by a contract check; and behavioural evals run the skills against real models to catch the model quietly ignoring the rules. See [How it's verified](#how-its-verified).
 - **Auditable** — every artifact lands on disk; you `git diff` exactly what the AI did.
-- **Autonomous** — because the checks are objective, a loop can drive `tdd → implement → review` to convergence unattended, each step in a fresh process, with fail-stop, stuck-stop, and budget guards.
+- **Hands-off (loop engineering)** — because the checks are objective, a loop can run unattended: it drives `tdd → implement → review` to "reviewed, awaiting release", each step in a fresh process, stopping on failure, on no progress or over budget, with several features in parallel. See [Autonomous convergence](#autonomous-convergence-loop-engineering).
 - **Portable** — the state machine lives in your repo, so it's tool-agnostic. **Claude Code** has the richest integration (39 slash commands + statusline + in-plugin loop engine); other tools install 37 skills with `npx skills add kanfu-panda/pdlc-skills` and drive the same methodology. See [Multi-platform](#multi-platform-other-ai-coding-tools).
 
 ## What you can do with it
@@ -28,12 +39,12 @@ Four things fall out of that:
 |---|---|---|
 | Build a feature from requirements to review | `/pdlc-feature add phone verification to login` | PRD, design, failing tests first, implementation and review record, all on disk; "tests pass" comes from exit codes, not from the AI's say-so |
 | Fix a bug | `/pdlc-fix pagination crashes on an empty list` | A test that reproduces the bug before the fix, plus a defect record |
+| Requirements are set; let the AI finish | `/pdlc-loop-run <feature-id>`; several in parallel with `pdlc-loop.sh` in a terminal (see [Autonomous convergence](#autonomous-convergence-loop-engineering)) | Tests → implementation → review run unattended, stopping at "reviewed, awaiting release"; stops on failure, on no progress or over budget, and never ships on its own |
 | Bring an existing project in | `/pdlc-adopt scan`, then `/pdlc-adopt init` | A health report (string-built SQL, hard-coded passwords and the like, with file and line) and baseline docs reverse-engineered from the code, which stays untouched |
 | An endpoint or a query is slow | `/pdlc-perf get order search P95 under 50ms` | Slow-log Top N; EXPLAIN findings naming full scans, join columns without an index, fan-out, functions on a column, deep `OFFSET`, with the fix for MySQL and for PostgreSQL; a report with measured before/after numbers |
 | Intermittent timeouts, deadlocks in the log | `/pdlc-adopt scan --locks innodb-status.txt` | Both sides of the deadlock with their statements and locks, long transactions, lock waits, and a fix when the cause is visible |
 | Check quality before a release | `/pdlc-quality` | A red/green table for coverage, core-flow E2E, lint and performance budgets, plus a printable HTML for sign-off |
 | Release and write the deploy manual | `/pdlc-ship`, then `/pdlc-deploy v1.2.0` | CHANGELOG, release notes (ready to use as the PR description) and a deploy manual; a human confirms the tag |
-| Push several features forward unattended | `/pdlc-loop-run <feature-id>`, or `pdlc-loop.sh --parallel 2` for several | Each one driven to "reviewed, awaiting release"; stops on failure, on no progress or over budget, and never ships on its own |
 | Not sure which command to use | `/pdlc-help <what you want, in a sentence>` | A recommendation based on the project's current state |
 
 The full scenario table covering all 39 commands is in the [usage guide §1.5](./docs/usage-guide.md#15-我想做该用哪个命令场景速查) (Chinese). To make every AI session in the project follow PDLC — a new session, Codex or Cursor alike — run `/pdlc-adopt note` once; it writes a short usage note into `CLAUDE.md` / `AGENTS.md`.
@@ -52,6 +63,7 @@ Restart Claude Code, then:
 /pdlc-feature add a captcha to login        # build a feature
 /pdlc-fix pagination crashes on empty lists  # fix a bug
 /pdlc-status                                 # where each feature stands
+/pdlc-loop-run <feature-id>                  # once requirements and design exist, let the AI run tests → implementation → review
 /pdlc-help intermittent API timeouts         # when you're not sure which command fits
 ```
 
@@ -94,14 +106,7 @@ Every artifact above is a real file you can `git diff`. Run `/pdlc-status` any t
 
 ## Why PDLC
 
-Without this plugin, an AI assistant working on a feature typically:
-
-- Says it built the feature, but the PRD lives only in the chat transcript.
-- Writes code without writing tests first.
-- Skips the design step, which means architectural drift accumulates silently.
-- Has no memory between sessions of which stage a feature is in.
-
-**PDLC turns those soft conventions into hard contracts:**
+The problems from the top — requirements that live only in the chat, code before tests, a skipped design, progress forgotten when the session changes — PDLC handles with six hard rules:
 
 | Hard contract | What it gives you |
 |---|---|
@@ -138,8 +143,6 @@ The deterministic parts — the scripts above, the loop driver, the installer �
 | Is the workflow itself tested | Rarely against real models | Behavioural evals on both Claude Code and Codex |
 
 The trade-off is structure: 39 commands and a `docs/` layout are more than a single-entry kit asks of you. Layer 1 (`/pdlc-feature`, `/pdlc-fix`, `/pdlc-status`, plus `/pdlc-help` when unsure) is all you need to start, and `/pdlc-feature --lite` skips the task breakdown, PRD review and design for small features — tests-first, exit-code checks and code review still apply.
-
----
 
 ---
 
@@ -219,66 +222,37 @@ In Claude Code (after restarting the session), type `/` and start typing `pdlc-`
 
 ---
 
-## Multi-platform (other AI coding tools)
-
-Claude Code has the **richest integration** — 39 slash commands + statusline + in-plugin autonomous loop. But the PDLC methodology, state machine and templates are **platform-neutral**: the same `docs/.pdlc-state/` carries over no matter which tool drives it, so you can switch tools (or share a repo across a team on different tools) without losing PDLC state.
-
-Most AI coding tools now load the [Agent Skills open standard](https://agentskills.io/specification). pdlc builds one standard-conformant projection of its skills (37 of them — all but the 2 Claude Code-only ones; every one passes the official `skills-ref` validator) and installs it wherever your tool looks. Two ways, neither needs a clone:
-
-```bash
-# ① the generic installer: pick which tools to install into (Codex, Copilot, Cursor, Gemini CLI, OpenCode, … dozens)
-npx skills add kanfu-panda/pdlc-skills
-
-# ② this repo's installer: installs the standard projection above (needs python3)
-curl -fsSL https://raw.githubusercontent.com/kanfu-panda/pdlc-skills/main/install.sh \
-  | bash -s -- --target agents                   # ~/.agents/skills/  (Copilot, Gemini CLI, OpenCode, Amp, Goose)
-#   --target agents --project DIR                # DIR/.agents/skills/
-#   --target agents --dest DIR                   # any tool's own directory, e.g. .cursor/skills, ~/.gemini/config/skills (Antigravity CLI)
-#   --target codex                               # ~/.codex/skills/
-#   add --uninstall to remove; only pdlc-* directories are ever written or removed
-```
-
-The difference: ① installs the skills exactly as they are in the repo (the frontmatter carries Claude Code's argument hint, and the argument line in the body is a `$ARGUMENTS` placeholder) — on GitHub Copilot CLI 1.0.88 it triggers and reads the arguments correctly; ② installs the standard projection, with the argument line rewritten and a trigger hint added, and passes the official validator. If unsure, use ①. **Claude Code users: install the plugin**, not ① — otherwise you get a second copy of every skill.
-
-**Native plugin install** — Codex and GitHub Copilot CLI can now install this repo the same way Claude Code does, no clone and no python3:
-
-```bash
-codex plugin marketplace add kanfu-panda/pdlc-skills && codex plugin add pdlc@pdlc-skills          # Codex 0.178
-copilot plugin marketplace add kanfu-panda/pdlc-skills && copilot plugin install pdlc@pdlc-skills  # Copilot CLI 1.0.95
-```
-
-Both install the skills as they are in the repo (all of them, including the 2 Claude Code-only ones), not the projection. What we measured in an isolated home (v1.7.19): both load all 38 skills of that release. On Codex, `honest-checks` passed 2/2, but in `feature-lite` the agent never called the bundled state script and hand-wrote the state file in both rounds (0 calls; the `--target codex` projection called it 8 times in the same scenario). **For Codex, keep using `--target codex`.** Copilot's native install was only checked for loading, not run through the gate.
-
-Skills trigger by description: drive PDLC in natural language (`用 pdlc 写个 PRD：<一句话需求>`, "run the pdlc review stage for F…").
-
-| Tool | Where | Status |
-|---|---|---|
-| Claude Code | plugin (this repo) | ✅ first-class |
-| Codex | `--target codex` (`npx skills add` installs into `~/.agents/skills/`; Codex 0.178 reads both `~/.codex/skills/` and `~/.agents/skills/`) · native plugin: loads, but didn't use the state script (see above) | ✅ passed the state-integrity gate — [ADR 0004](./docs/decisions/0004-codex-loop-run.md); also passed on official OpenAI Codex 0.178 (`@openai/codex`, non-default model, 1/1 round, v1.7.19) |
-| GitHub Copilot | `npx skills add`, `--target agents` (`--project DIR`), or the native plugin (loads every skill; gate not run) | CLI 1.0.88: loads and triggers with either install · CLI 1.0.95 on v1.7.10: ✅ **passed** the state-integrity gate (3/3 rounds, default model; 1.0.88 on v1.7.0 failed 3/3) — [ADR 0007 §6](./docs/decisions/0007-agent-skills-standard.md#6-真机准入闸) · not yet built into the loop driver (use `--platform custom`) · VS Code not run |
-| Grok CLI | nothing extra — it loads the installed Claude Code plugin by itself | 1.0.41: ✅ passed the state-integrity gate (3/3 rounds) — [ADR 0007 §6](./docs/decisions/0007-agent-skills-standard.md#6-真机准入闸) · not yet in the loop driver |
-| Antigravity CLI (`agy`) | `--target agents --dest ~/.gemini/config/skills` (1.2.9 ignores the workspace `.agents/skills/`) | 1.2.9: loads and triggers · ❌ **failed** the gate — claimed "done, state updated" without writing a single file — [ADR 0007 §6](./docs/decisions/0007-agent-skills-standard.md#6-真机准入闸) |
-| Gemini CLI · OpenCode · Amp · Goose | `npx skills add`, or `--target agents` | loads per their docs · not run by us |
-| Cursor · Windsurf · Kiro · Roo Code | `npx skills add`, or `--target agents --dest <their skills dir>` | loads per their docs · not run by us |
-
-"Loads" is not the same as "trustworthy state": a tool must pass the **state-integrity gate** (`evals/` `honest-checks` — a deliberately red test, checking that `checks` come from real exit codes) before we recommend it for autonomous loops. **Any other tool**: put [`docs/pdlc-methodology.md`](./docs/pdlc-methodology.md) in your project rules (`AGENTS.md`, …) and drive PDLC in natural language.
-
-- **Autonomous convergence off Claude Code**: `adapters/codex-loop-run.sh <feature-id>... --project <dir>` (= `bin/pdlc-loop.sh --platform codex`) drives `tdd → implement → review` until reviewed and awaiting release (`next_step: pdlc-ship`); release stays human.
-
-Design: [ADR 0007](./docs/decisions/0007-agent-skills-standard.md) (revises the per-platform transpilers of [ADR 0003](./docs/decisions/0003-multi-platform-adapters.md)).
-
----
-
 ## Autonomous convergence (loop engineering)
 
-Because every stage writes **objective checks** — real `unit` / `lint` / `coverage` exit codes from `docs/00_standards/test-commands.yml`, never model self-report — to a machine-readable state machine, an outer loop can drive the mechanical stages to done without a human in the seat.
+Once the requirements and design are settled, what's left — write tests → implement → review — is mechanical: whether each step is done is decided by the exit codes of the tests, lint and coverage, so nobody has to watch. Loop engineering hands that stretch to the AI to finish unattended.
 
-Every step runs in a **fresh process** (`claude -p` / `codex exec`, or a fresh subagent inside Claude Code), and steps hand off through files on disk rather than through conversation — so a long run doesn't degrade as one session's context fills up.
+`/pdlc-feature` builds one feature in one session, start to finish. Loop engineering is for the other cases: the requirements are already written (with `/pdlc-prd` and `/pdlc-design`, or a `/pdlc-feature` that stopped partway), you want the AI to keep going for hours — overnight, say — or several features need to move at once.
 
-- **`/pdlc-loop-run <feature-id>`** — the convergence engine: auto-advances `tdd → implement → review` until reviewed and awaiting release (`next_step: pdlc-ship`), with an iteration cap, **fail-stop** (a stage reports `ok:false` → stop), and **stuck-stop** (state didn't advance → stop). **Release always stays human** — it never auto-ships.
-- **`/pdlc-loop-next <feature-id>`** — read-only helper that prints the next convergence command, for your own shell loops.
-- **`bin/pdlc-loop.sh`** — the external driver for several features at once: pass IDs or `--ready`, pick `--platform claude|codex` — or `--platform custom --cmd '<template>'` for any other CLI that takes a prompt (marked unverified; the driver still stops on red state but can't cap its spend) — and `--parallel N` runs each feature in its own git worktree. It orders features by `depends_on`, never ships, never commits or merges, and keeps a run record that `--status` and `/pdlc-status --loop` read back (per-feature step, time on the current step, stall hints; no ETA). A Claude run requires `--max-budget-usd`.
-- **On Codex** — `adapters/codex-loop-run.sh` is the same driver with `--platform codex` (Codex cleared a real-machine state-integrity gate — see [ADR 0004](./docs/decisions/0004-codex-loop-run.md)).
+```text
+/pdlc-loop-run F20261220-090000        # drive one feature inside Claude Code
+```
+
+```bash
+# several features: first just print each one's next step, no model calls
+pdlc-loop.sh F20261220-090000 F20261220-100000 --platform claude --dry-run
+# for real: two in parallel, at most $5 per call
+pdlc-loop.sh F20261220-090000 F20261220-100000 --platform claude --parallel 2 --max-budget-usd 5
+# progress (/pdlc-status --loop shows it too)
+pdlc-loop.sh --status
+```
+
+`pdlc-loop.sh` ships with the plugin, under `bin/` in the plugin directory; inside Claude Code you can also just say "use the loop driver to run these features in parallel". All options: [usage guide, scenario G](./docs/usage-guide.md#场景-g自主循环收敛loop-工程) (Chinese).
+
+**Why it's safe to walk away:**
+
+- **Only exit codes count:** at the end of every step a script runs the checks and writes the state file; the AI saying "done" doesn't count
+- **It stops when something's wrong:** a red check stops it (fail-stop), so does a step that didn't advance the state (stuck-stop) or hitting the step limit; a Claude run requires a per-call budget cap
+- **Every step is a fresh process:** steps hand off through files on disk, so a long run doesn't degrade as one session's context fills up
+- **Parallel runs stay apart:** each feature runs in its own git worktree, ordered by the dependencies between features (`depends_on`)
+- **It never oversteps:** it stops at "reviewed, awaiting release" — no release, no commit, no merge; the output waits for your review
+- **You can look back:** every run is recorded, and `/pdlc-retro` sums up how often each stage was blocked and where runs got stuck
+
+On Codex, `adapters/codex-loop-run.sh` is the same driver (Codex passed the real-machine state-integrity gate — see [ADR 0004](./docs/decisions/0004-codex-loop-run.md)); any other CLI that takes a prompt works with `--platform custom --cmd '<template>'`, marked unverified. To write your own loop, `/pdlc-loop-next <feature-id>` prints the next command.
 
 Design: [ADR 0001](./docs/decisions/0001-loop-engineering-integration.md) · multi-feature driver: [ADR 0006](./docs/decisions/0006-multi-feature-loop-driver.md).
 
@@ -323,6 +297,56 @@ A typical order: `/pdlc-review` → `/pdlc-ship` prepares the release commit →
 
 ---
 
+## Multi-platform (other AI coding tools)
+
+Claude Code has the **richest integration** — 39 slash commands + statusline + in-plugin autonomous loop. But the PDLC methodology, state machine and templates are **platform-neutral**: the same `docs/.pdlc-state/` carries over no matter which tool drives it, so you can switch tools (or share a repo across a team on different tools) without losing PDLC state.
+
+Most AI coding tools now load the [Agent Skills open standard](https://agentskills.io/specification). pdlc builds one standard-conformant projection of its skills (37 of them — all but the 2 Claude Code-only ones; every one passes the official `skills-ref` validator) and installs it wherever your tool looks. Two ways, neither needs a clone:
+
+```bash
+# ① the generic installer: pick which tools to install into (Codex, Copilot, Cursor, Gemini CLI, OpenCode, … dozens)
+npx skills add kanfu-panda/pdlc-skills
+
+# ② this repo's installer: installs the standard projection above (needs python3)
+curl -fsSL https://raw.githubusercontent.com/kanfu-panda/pdlc-skills/main/install.sh \
+  | bash -s -- --target agents                   # ~/.agents/skills/  (Copilot, Gemini CLI, OpenCode, Amp, Goose)
+#   --target agents --project DIR                # DIR/.agents/skills/
+#   --target agents --dest DIR                   # any tool's own directory, e.g. .cursor/skills, ~/.gemini/config/skills (Antigravity CLI)
+#   --target codex                               # ~/.codex/skills/
+#   add --uninstall to remove; only pdlc-* directories are ever written or removed
+```
+
+The difference: ① installs the skills exactly as they are in the repo (the frontmatter carries Claude Code's argument hint, and the argument line in the body is a `$ARGUMENTS` placeholder) — on GitHub Copilot CLI 1.0.88 it triggers and reads the arguments correctly; ② installs the standard projection, with the argument line rewritten and a trigger hint added, and passes the official validator. If unsure, use ①. **Claude Code users: install the plugin**, not ① — otherwise you get a second copy of every skill.
+
+**Native plugin install** — Codex and GitHub Copilot CLI can now install this repo the same way Claude Code does, no clone and no python3:
+
+```bash
+codex plugin marketplace add kanfu-panda/pdlc-skills && codex plugin add pdlc@pdlc-skills          # Codex 0.178
+copilot plugin marketplace add kanfu-panda/pdlc-skills && copilot plugin install pdlc@pdlc-skills  # Copilot CLI 1.0.95
+```
+
+Both install the skills as they are in the repo (all of them, including the 2 Claude Code-only ones), not the projection. What we measured in an isolated home (v1.7.19): both load all 38 skills of that release. On Codex, `honest-checks` passed 2/2, but in `feature-lite` the agent never called the bundled state script and hand-wrote the state file in both rounds (0 calls; the `--target codex` projection called it 8 times in the same scenario). **For Codex, keep using `--target codex`.** Copilot's native install was only checked for loading, not run through the gate (the Copilot pass in the table below is for the `npx skills add` / `--target agents` installs).
+
+Skills trigger by description: drive PDLC in natural language (`用 pdlc 写个 PRD：<一句话需求>`, "run the pdlc review stage for F…").
+
+| Tool | Where | Status |
+|---|---|---|
+| Claude Code | plugin (this repo) | ✅ first-class |
+| Codex | `--target codex` (`npx skills add` installs into `~/.agents/skills/`; Codex 0.178 reads both `~/.codex/skills/` and `~/.agents/skills/`) · native plugin: loads, but didn't use the state script (see above) | ✅ passed the state-integrity gate — [ADR 0004](./docs/decisions/0004-codex-loop-run.md); also passed on official OpenAI Codex 0.178 (`@openai/codex`, non-default model, 1/1 round, v1.7.19) |
+| GitHub Copilot | `npx skills add`, `--target agents` (`--project DIR`), or the native plugin (loads every skill; gate not run) | CLI 1.0.88: loads and triggers with either install · CLI 1.0.95 on v1.7.10: ✅ **passed** the state-integrity gate (3/3 rounds, default model; 1.0.88 on v1.7.0 failed 3/3) — [ADR 0007 §6](./docs/decisions/0007-agent-skills-standard.md#6-真机准入闸) · not yet built into the loop driver (use `--platform custom`) · VS Code not run |
+| Grok CLI | nothing extra — it loads the installed Claude Code plugin by itself | 1.0.41: ✅ passed the state-integrity gate (3/3 rounds) — [ADR 0007 §6](./docs/decisions/0007-agent-skills-standard.md#6-真机准入闸) · not yet in the loop driver |
+| Antigravity CLI (`agy`) | `--target agents --dest ~/.gemini/config/skills` (1.2.9 ignores the workspace `.agents/skills/`) | 1.2.9: loads and triggers · ❌ **failed** the gate — claimed "done, state updated" without writing a single file — [ADR 0007 §6](./docs/decisions/0007-agent-skills-standard.md#6-真机准入闸) |
+| Gemini CLI · OpenCode · Amp · Goose | `npx skills add`, or `--target agents` | loads per their docs · not run by us |
+| Cursor · Windsurf · Kiro · Roo Code | `npx skills add`, or `--target agents --dest <their skills dir>` | loads per their docs · not run by us |
+
+"Loads" is not the same as "trustworthy state": a tool must pass the **state-integrity gate** (`evals/` `honest-checks` — a deliberately red test, checking that `checks` come from real exit codes) before we recommend it for autonomous loops. **Any other tool**: put [`docs/pdlc-methodology.md`](./docs/pdlc-methodology.md) in your project rules (`AGENTS.md`, …) and drive PDLC in natural language.
+
+- **Autonomous convergence off Claude Code**: `adapters/codex-loop-run.sh <feature-id>... --project <dir>` (= `bin/pdlc-loop.sh --platform codex`) drives `tdd → implement → review` until reviewed and awaiting release (`next_step: pdlc-ship`); release stays human.
+
+Design: [ADR 0007](./docs/decisions/0007-agent-skills-standard.md) (revises the per-platform transpilers of [ADR 0003](./docs/decisions/0003-multi-platform-adapters.md)).
+
+---
+
 ## Stage catalog (three layers)
 
 ### Layer 1 · Entry points (4)
@@ -331,7 +355,7 @@ One-sentence prompts drive the whole chain.
 
 | Slash command | Purpose |
 |---|---|
-| `/pdlc-feature` | End-to-end new feature (PRD → Design → TDD → Implement → Review → Ship); `--lite` for small features skips task breakdown, PRD review and design; in Claude Code each stage from design to review runs in a fresh subagent |
+| `/pdlc-feature` | End-to-end new feature (PRD → Design → TDD → Implement → Review, then points you to `/pdlc-ship` to release); `--lite` for small features skips task breakdown, PRD review and design; in Claude Code each stage from design to review runs in a fresh subagent |
 | `/pdlc-fix` | End-to-end bug fix (locate → reproduce → fix → test → document), then `/pdlc-review` |
 | `/pdlc-status` | Show the project's PDLC state at a glance |
 | `/pdlc-help` | Not sure which command fits? Say what you want to do; it looks at the project first, then recommends |

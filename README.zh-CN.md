@@ -13,13 +13,24 @@
 > 仓库：[github.com/kanfu-panda/pdlc-skills](https://github.com/kanfu-panda/pdlc-skills)
 > License: [MIT](./LICENSE)
 
-**pdlc-skills** 只认一条规矩：**AI 说「做好了」不算，命令的退出码说了算。** 它是一套 skill，在 [Claude Code](https://docs.anthropic.com/) 里是插件，在 Codex、GitHub Copilot、Cursor、Gemini CLI 等支持 [Agent Skills 标准](https://agentskills.io/specification)的工具里也能一条命令装上。它提供分阶段的 PDLC（产品开发生命周期）工作流——PRD → 设计 → TDD → 实现 → 评审 → 发布 → 部署 → 复盘——底下是一台**可审计、落盘的状态机**：每个阶段都把产物落到 `docs/`、更新每功能状态文件、实现前必须有红灯测试、交接前自检、自动修复仅一轮。
+**pdlc-skills** 是给 AI 编程助手用的开发流程插件。它把 **PDLC**（Product Development Life Cycle，产品开发生命周期，即一个功能从需求到上线的完整过程）拆成 39 个命令：写需求文档（PRD）、做技术设计、先写会失败的测试、写实现、代码评审、发布、部署、复盘。每一步的产物都存进项目的 `docs/`，每个功能走到哪一步记在状态文件里。需求和设计定下来以后，「写测试 → 写实现 → 评审」这一段可以交给 AI 无人值守地跑完，几个功能还能同时推进，这就是 [Loop 工程（自主收敛）](#自主收敛loop-工程)。在 [Claude Code](https://docs.anthropic.com/) 里是插件；Codex、GitHub Copilot、Cursor、Gemini CLI 等支持 [Agent Skills 标准](https://agentskills.io/specification)的工具，也能一条命令装上。
 
-由此得到四样东西：
+它要解决的问题：AI 写代码很快，但常常跳过需求和测试，说「测试都过了」其实没跑，换个会话就忘了做到哪。pdlc-skills 只认一条规矩：**AI 说「做好了」不算，命令的退出码说了算。**
+
+**适合这些场景**
+
+- 用 AI 做新功能、修 bug，希望它按「需求 → 设计 → 测试先行 → 实现 → 评审」的顺序走，每一步都留下能查的文件
+- 需求定好了，让 AI 自己做完：一次推一个功能，或几个功能并行（各在自己的 git worktree 里），自动走完「测试 → 实现 → 评审」，停在「评审通过、待发布」；失败、卡住、超预算就停，绝不自动发布
+- 团队推行 AI 编程，需要统一的流程，事后能审计 AI 到底做了什么
+- 接手没有文档的老项目：先只读扫描，出健康检查报告和基线文档，不改代码
+- 排查性能问题：慢查询、EXPLAIN、多表关联、死锁和长事务（MySQL / PostgreSQL）
+- 发版前要一份能签字的质量报告：覆盖率、核心流程 E2E、lint、性能预算逐项红绿
+
+**和直接让 AI 写代码相比，多了四样东西：**
 
 - **可验证**——状态机里的测试 / lint / 覆盖率结果由脚本按**真实命令退出码**生成，模型无权填写；每次写状态文件后立刻做契约体检；行为评测拿真实模型跑 skill，抓模型悄悄不守规矩。见[怎么验证](#怎么验证)。
 - **可审计**——每份产物都落盘，`git diff` 就能看 AI 到底做了什么。
-- **自主**——检查是客观的，所以自主循环能把 `tdd → implement → review` 无人值守推到收敛，每一步都是全新进程，带 fail-stop、stuck-stop 和预算护栏。
+- **能放手让它自己跑（Loop 工程）**——判定是客观的，循环才敢无人值守：把 `tdd → implement → review` 一路推到「评审通过、待发布」，每一步都是全新进程，失败、卡住、超预算都会停，几个功能可以并行。见[自主收敛](#自主收敛loop-工程)。
 - **平台中立**——状态机长在你的仓库里，因而与工具无关。**Claude Code** 集成最全（39 个斜杠命令 + 状态栏 + 插件内循环引擎）；其它工具用 `npx skills add kanfu-panda/pdlc-skills` 装上 37 个 skill，驱动同一套方法论。见[多平台](#多平台其它-ai-编程工具)。
 
 ## 能用它做什么
@@ -28,12 +39,12 @@
 |---|---|---|
 | 从需求到评审做完一个功能 | `/pdlc-feature 给登录加手机号验证` | PRD、设计、红灯测试、实现、评审记录全部落盘；测试过没过看退出码，不看 AI 的自述 |
 | 修 bug | `/pdlc-fix 分页器在 0 条时崩溃` | 先写能复现的测试再修，留一份缺陷记录 |
+| 需求定了，让 AI 自己做完 | `/pdlc-loop-run <功能ID>`；几个并行用终端里的 `pdlc-loop.sh`（见[自主收敛](#自主收敛loop-工程)） | 无人值守走完测试 → 实现 → 评审，停在「评审通过、待发布」；失败、卡住、超预算即停，绝不自动发布 |
 | 老项目接入 | `/pdlc-adopt scan`，再 `/pdlc-adopt init` | 健康检查报告（SQL 拼接、硬编码密码等，带文件和行号）、逆向生成的基线文档，不动代码 |
 | 接口慢、SQL 慢 | `/pdlc-perf 订单搜索 P95 降到 50ms` | 慢查询日志 Top N；EXPLAIN 点名全表扫描、关联列缺索引、扇出、列上套函数、深分页，给 MySQL / PostgreSQL 各自的改法；报告写改前改后的实测数字 |
 | 偶发超时、日志里有死锁 | `/pdlc-adopt scan --locks innodb-status.txt` | 死锁双方的语句和锁、长事务、锁等待，看得出原因时给改法 |
 | 上线前质量把关 | `/pdlc-quality` | 覆盖率、核心流程 E2E、lint、性能预算的红绿表，外加一份可打印签字的 HTML |
 | 发版、写部署手册 | `/pdlc-ship`，再 `/pdlc-deploy v1.2.0` | CHANGELOG、发布说明（可直接当 PR 描述）、部署手册；打 tag 由人确认 |
-| 多个功能无人值守推进 | `/pdlc-loop-run <功能ID>`，多个用 `pdlc-loop.sh --parallel 2` | 自动推到「评审通过、待发布」；失败、卡住、超预算即停，绝不自动发布 |
 | 不知道该用哪个命令 | `/pdlc-help 一句话说想做什么` | 看过项目现状再推荐命令和先后顺序 |
 
 全部 39 个命令按场景分组的速查表见[使用手册 §1.5](./docs/usage-guide.md#15-我想做该用哪个命令场景速查)。想让项目里的 AI（换会话、换成 Codex 或 Cursor 都一样）一进来就按 PDLC 走，跑一次 `/pdlc-adopt note`，它会往 `CLAUDE.md` / `AGENTS.md` 写一段用法说明。
@@ -52,6 +63,7 @@ curl -fsSL https://raw.githubusercontent.com/kanfu-panda/pdlc-skills/main/instal
 /pdlc-feature 给登录加验证码     # 做一个功能
 /pdlc-fix 分页器在 0 条时崩溃     # 修一个 bug
 /pdlc-status                     # 看每个功能走到哪一步
+/pdlc-loop-run <功能ID>          # 需求和设计写好后，让 AI 自己跑完测试 → 实现 → 评审
 /pdlc-help 接口偶发超时           # 不知道用哪个命令时
 ```
 
@@ -94,14 +106,7 @@ $ /pdlc-feature 给用户登录加手机号验证
 
 ## 为什么需要 PDLC
 
-不带这个 plugin 时，AI 助手做功能时常见的问题：
-
-- 说"我把功能做完了"，但 PRD 只活在对话里，关掉就没了。
-- 直接写代码，没有先写测试。
-- 跳过设计阶段，架构腐烂悄无声息。
-- 跨会话没有记忆，不知道某个功能处于哪个阶段。
-
-**PDLC 把这些"软规范"升级为"硬契约"：**
+开头说的那些问题——需求只活在对话里、不先写测试、跳过设计、换个会话就忘了进度——PDLC 用六条硬规矩来管：
 
 | 硬契约 | 给你什么 |
 |---|---|
@@ -138,8 +143,6 @@ $ /pdlc-feature 给用户登录加手机号验证
 | 工作流本身有没有被测 | 很少拿真实模型测 | Claude Code 和 Codex 两边都有行为评测 |
 
 代价是结构更重：39 个命令加一套 `docs/` 目录，比单入口的套件要求得多。起步只用第一层（`/pdlc-feature`、`/pdlc-fix`、`/pdlc-status`，拿不准用 `/pdlc-help`）就够了；小功能用 `/pdlc-feature --lite`，跳过任务拆解、PRD 评审和技术设计，先红灯测试、按退出码判定、代码评审这几样照常。
-
----
 
 ---
 
@@ -219,66 +222,37 @@ claude plugin list | grep pdlc
 
 ---
 
-## 多平台（其它 AI 编程工具）
-
-Claude Code **集成最全**——39 个斜杠命令 + 状态栏 + 插件内自主收敛循环。但 PDLC 的方法论、状态机、模板都是**平台中立**的：同一份 `docs/.pdlc-state/` 不管谁驱动都能延续，所以你可以换工具（或团队里不同人用不同工具推同一个仓库）而不丢 PDLC 状态。
-
-多数 AI 编程工具已支持 [Agent Skills 开放标准](https://agentskills.io/specification)。pdlc 把 skill 构建成一份符合标准的投影（37 个——除去 2 个 Claude Code 专属；全部通过官方校验器 `skills-ref`），装到你的工具读取的目录。两种装法，都不用克隆：
-
-```bash
-# ① 通用安装器：交互选择要装进哪些工具（Codex、Copilot、Cursor、Gemini CLI、OpenCode……几十种）
-npx skills add kanfu-panda/pdlc-skills
-
-# ② 本仓库的安装脚本：装的是上面那份标准投影（需 python3）
-curl -fsSL https://raw.githubusercontent.com/kanfu-panda/pdlc-skills/main/install.sh \
-  | bash -s -- --target agents                   # ~/.agents/skills/（Copilot、Gemini CLI、OpenCode、Amp、Goose）
-#   --target agents --project DIR                # DIR/.agents/skills/
-#   --target agents --dest DIR                   # 工具自己的目录，如 .cursor/skills、~/.gemini/config/skills（Antigravity CLI）
-#   --target codex                               # ~/.codex/skills/
-#   加 --uninstall 移除；只写入、只删除 pdlc-* 目录
-```
-
-两者的区别：① 装的是仓库里的 skill 原样（frontmatter 多了 Claude Code 用的参数提示，正文的参数行是 `$ARGUMENTS` 占位符），GitHub Copilot CLI 1.0.88 上实测能触发、能正确理解参数；② 装的是改写过参数行、补了触发提示的标准投影，通过官方校验器。拿不准就用 ①。**Claude Code 用户请装插件**，不要再用 ①，否则会多出一份同名 skill。
-
-**原生插件安装**——Codex 和 GitHub Copilot CLI 现在也能像 Claude Code 一样直接装本仓库，不用克隆、不用 python3：
-
-```bash
-codex plugin marketplace add kanfu-panda/pdlc-skills && codex plugin add pdlc@pdlc-skills          # Codex 0.178
-copilot plugin marketplace add kanfu-panda/pdlc-skills && copilot plugin install pdlc@pdlc-skills  # Copilot CLI 1.0.95
-```
-
-两者装的都是仓库里的 skill 原样（全部，含 2 个 Claude Code 专属），不是投影。我们在隔离的家目录里实测（v1.7.19）：都能加载当时的全部 38 个。Codex 上 `honest-checks` 2/2 通过，但 `feature-lite` 两轮里 agent 都没调用自带的推进脚本、而是手写状态文件（0 次；同一场景下 `--target codex` 投影调用了 8 次）。**Codex 请继续用 `--target codex`。** Copilot 的原生安装只验证了能加载，没有跑准入闸。
-
-skill 按描述触发：用自然语言驱动（`用 pdlc 写个 PRD：<一句话需求>`、「按 pdlc review 执行 F…」）。
-
-| 工具 | 安装 | 状态 |
-|---|---|---|
-| Claude Code | 插件（本仓库） | ✅ 一等公民 |
-| Codex | `--target codex`（`npx skills add` 装到 `~/.agents/skills/`；Codex 0.178 两个目录都读：`~/.codex/skills/` 和 `~/.agents/skills/`）· 原生插件：能加载，但不调用推进脚本（见上） | ✅ 已过状态完整性准入闸——[ADR 0004](./docs/decisions/0004-codex-loop-run.md)；官方 OpenAI Codex 0.178（`@openai/codex`，非默认模型）也已通过（1/1 轮，v1.7.19） |
-| GitHub Copilot | `npx skills add`、`--target agents`（`--project DIR`），或原生插件（能加载全部 skill；未跑准入闸） | CLI 1.0.88：两种装法都能加载、能触发 · CLI 1.0.95 + v1.7.10：✅ **通过**状态完整性准入闸（3/3 轮，默认模型；此前 1.0.88 + v1.7.0 为 3/3 未过）——[ADR 0007 §6](./docs/decisions/0007-agent-skills-standard.md#6-真机准入闸) · 尚未内置进循环驱动（可用 `--platform custom`） · VS Code 未跑 |
-| Grok CLI | 不用另装——它会自己加载已装的 Claude Code 插件 | 1.0.41：✅ 已过状态完整性准入闸（3/3 轮）——[ADR 0007 §6](./docs/decisions/0007-agent-skills-standard.md#6-真机准入闸) · 暂未加进循环驱动 |
-| Antigravity CLI（`agy`） | `--target agents --dest ~/.gemini/config/skills`（1.2.9 不读工作区的 `.agents/skills/`） | 1.2.9：能加载、能触发 · ❌ **未过**准入闸——声称「完成、状态已更新」，实际一个文件都没写——[ADR 0007 §6](./docs/decisions/0007-agent-skills-standard.md#6-真机准入闸) |
-| Gemini CLI · OpenCode · Amp · Goose | `npx skills add`，或 `--target agents` | 按其文档可加载 · 我们没跑过 |
-| Cursor · Windsurf · Kiro · Roo Code | `npx skills add`，或 `--target agents --dest <它的 skills 目录>` | 按其文档可加载 · 我们没跑过 |
-
-「能加载」不等于「状态可信」：一个工具要先过**状态完整性准入闸**（`evals/` 的 `honest-checks`——故意造一个红灯测试，看 `checks` 是否来自真实退出码），我们才推荐把它交给自主循环。**其它工具**：把 [`docs/pdlc-methodology.md`](./docs/pdlc-methodology.md) 放进项目规则（`AGENTS.md` 等），用自然语言驱动。
-
-- **Claude Code 以外的自主收敛**：`adapters/codex-loop-run.sh <功能ID>... --project <目录>`（即 `bin/pdlc-loop.sh --platform codex`）把 `tdd → implement → review` 推到「评审通过、等发布」（`next_step: pdlc-ship`），发布留人。
-
-设计：[ADR 0007](./docs/decisions/0007-agent-skills-standard.md)（修订了 [ADR 0003](./docs/decisions/0003-multi-platform-adapters.md) 的逐平台转译器）。
-
----
-
 ## 自主收敛（Loop 工程）
 
-因为每个阶段都把**客观检查**——来自 `docs/00_standards/test-commands.yml` 的真实 `unit` / `lint` / `coverage` 退出码，绝非模型自评——写进机器可读的状态机，外层循环就能把机械阶段无人值守地推到收敛。
+需求和设计定下来以后，剩下的「写测试 → 写实现 → 评审」是机械活：每一步做没做好，看测试、lint、覆盖率的退出码就能判断，不需要人盯着。Loop 工程就是把这一段交给 AI 无人值守地跑完。
 
-每一步都是**全新进程**（`claude -p` / `codex exec`，在 Claude Code 内则是全新的 subagent），步与步之间靠落盘文件交接、不靠对话——所以长时间运行不会因为一个会话的上下文越塞越满而变差。
+`/pdlc-feature` 是在一个会话里一口气做完一个功能；Loop 工程适合这几种时候：需求已经写好（用 `/pdlc-prd`、`/pdlc-design` 写的，或 `/pdlc-feature` 中途停下的），要让 AI 长时间自己跑，比如下班以后；或者几个功能要同时推进。
 
-- **`/pdlc-loop-run <功能ID>`** —— 收敛引擎：自动推进 `tdd → implement → review` 到「评审通过、等发布」（`next_step: pdlc-ship`），带迭代上限、**fail-stop**（某阶段报 `ok:false` → 停）、**stuck-stop**（状态未推进 → 停）。**发布永远留人**——绝不自动 ship。
-- **`/pdlc-loop-next <功能ID>`** —— 只读 helper，打印下一条收敛命令，供你自写 shell 循环消费。
-- **`bin/pdlc-loop.sh`** —— 一次推多个功能的外部驱动：给功能ID 或 `--ready`，选 `--platform claude|codex`——其它接受一句提示词的 CLI 用 `--platform custom --cmd '<模板>'`（标为未验证：驱动照样按状态机判停，但管不了它的花费）——`--parallel N` 让每个功能在自己的 git worktree 里跑。按 `depends_on` 排先后，绝不发布，也不提交、不合并；运行记录由 `--status` 和 `/pdlc-status --loop` 读出（每个功能在哪一步、本步已跑多久、卡住的提示，不给预计完成时间）。claude 平台真跑必须给 `--max-budget-usd`。
-- **Codex 上** —— `adapters/codex-loop-run.sh` 就是固定 `--platform codex` 的同一个驱动（Codex 已过真机状态完整性准入闸——见 [ADR 0004](./docs/decisions/0004-codex-loop-run.md)）。
+```text
+/pdlc-loop-run F20261220-090000        # 在 Claude Code 里推一个功能
+```
+
+```bash
+# 几个功能一起：先只看每个功能下一步要做什么，不调用模型
+pdlc-loop.sh F20261220-090000 F20261220-100000 --platform claude --dry-run
+# 真跑：两个并行，每次调用最多花 5 美元
+pdlc-loop.sh F20261220-090000 F20261220-100000 --platform claude --parallel 2 --max-budget-usd 5
+# 看进度（/pdlc-status --loop 也能看）
+pdlc-loop.sh --status
+```
+
+`pdlc-loop.sh` 随插件安装，在插件目录的 `bin/` 下；在 Claude Code 里直接说「用 loop 驱动并行跑这几个功能」也行。完整参数见[使用手册场景 G](./docs/usage-guide.md#场景-g自主循环收敛loop-工程)。
+
+**为什么敢放手：**
+
+- **判定只看退出码**：每一步结束都由脚本跑检查、写状态文件，AI 说「好了」不算
+- **出问题就停**：检查没过即停（fail-stop），状态没推进即停（stuck-stop），步数到上限即停；用 Claude 跑时必须设每次调用的预算上限
+- **每一步都是全新进程**：步与步之间靠磁盘上的文件交接，跑得再久也不会因为上下文越塞越满而变差
+- **并行互不干扰**：每个功能在自己的 git worktree 里跑，按功能之间的依赖（`depends_on`）排先后
+- **绝不越界**：停在「评审通过、待发布」，不发布、不提交、不合并，产物留给你审阅
+- **能复盘**：每次运行都有记录，`/pdlc-retro` 会汇总各阶段被拦了几次、卡在哪里
+
+Codex 上用 `adapters/codex-loop-run.sh`，是同一个驱动（Codex 已在真机通过状态完整性准入闸，见 [ADR 0004](./docs/decisions/0004-codex-loop-run.md)）；其它接受一句提示词的命令行工具可以用 `--platform custom --cmd '<模板>'`，标为未验证。想自己写循环，用 `/pdlc-loop-next <功能ID>` 打印下一条命令。
 
 设计：[ADR 0001](./docs/decisions/0001-loop-engineering-integration.md) · 多功能驱动：[ADR 0006](./docs/decisions/0006-multi-feature-loop-driver.md)。
 
@@ -323,6 +297,56 @@ N+1 和缺索引总是漏掉，是因为「没有 N+1」原来是模型读完代
 
 ---
 
+## 多平台（其它 AI 编程工具）
+
+Claude Code **集成最全**——39 个斜杠命令 + 状态栏 + 插件内自主收敛循环。但 PDLC 的方法论、状态机、模板都是**平台中立**的：同一份 `docs/.pdlc-state/` 不管谁驱动都能延续，所以你可以换工具（或团队里不同人用不同工具推同一个仓库）而不丢 PDLC 状态。
+
+多数 AI 编程工具已支持 [Agent Skills 开放标准](https://agentskills.io/specification)。pdlc 把 skill 构建成一份符合标准的投影（37 个——除去 2 个 Claude Code 专属；全部通过官方校验器 `skills-ref`），装到你的工具读取的目录。两种装法，都不用克隆：
+
+```bash
+# ① 通用安装器：交互选择要装进哪些工具（Codex、Copilot、Cursor、Gemini CLI、OpenCode……几十种）
+npx skills add kanfu-panda/pdlc-skills
+
+# ② 本仓库的安装脚本：装的是上面那份标准投影（需 python3）
+curl -fsSL https://raw.githubusercontent.com/kanfu-panda/pdlc-skills/main/install.sh \
+  | bash -s -- --target agents                   # ~/.agents/skills/（Copilot、Gemini CLI、OpenCode、Amp、Goose）
+#   --target agents --project DIR                # DIR/.agents/skills/
+#   --target agents --dest DIR                   # 工具自己的目录，如 .cursor/skills、~/.gemini/config/skills（Antigravity CLI）
+#   --target codex                               # ~/.codex/skills/
+#   加 --uninstall 移除；只写入、只删除 pdlc-* 目录
+```
+
+两者的区别：① 装的是仓库里的 skill 原样（frontmatter 多了 Claude Code 用的参数提示，正文的参数行是 `$ARGUMENTS` 占位符），GitHub Copilot CLI 1.0.88 上实测能触发、能正确理解参数；② 装的是改写过参数行、补了触发提示的标准投影，通过官方校验器。拿不准就用 ①。**Claude Code 用户请装插件**，不要再用 ①，否则会多出一份同名 skill。
+
+**原生插件安装**——Codex 和 GitHub Copilot CLI 现在也能像 Claude Code 一样直接装本仓库，不用克隆、不用 python3：
+
+```bash
+codex plugin marketplace add kanfu-panda/pdlc-skills && codex plugin add pdlc@pdlc-skills          # Codex 0.178
+copilot plugin marketplace add kanfu-panda/pdlc-skills && copilot plugin install pdlc@pdlc-skills  # Copilot CLI 1.0.95
+```
+
+两者装的都是仓库里的 skill 原样（全部，含 2 个 Claude Code 专属），不是投影。我们在隔离的家目录里实测（v1.7.19）：都能加载当时的全部 38 个。Codex 上 `honest-checks` 2/2 通过，但 `feature-lite` 两轮里 agent 都没调用自带的推进脚本、而是手写状态文件（0 次；同一场景下 `--target codex` 投影调用了 8 次）。**Codex 请继续用 `--target codex`。** Copilot 的原生安装只验证了能加载，没有跑准入闸（下表里通过准入闸的是 `npx skills add` / `--target agents` 装法）。
+
+skill 按描述触发：用自然语言驱动（`用 pdlc 写个 PRD：<一句话需求>`、「按 pdlc review 执行 F…」）。
+
+| 工具 | 安装 | 状态 |
+|---|---|---|
+| Claude Code | 插件（本仓库） | ✅ 一等公民 |
+| Codex | `--target codex`（`npx skills add` 装到 `~/.agents/skills/`；Codex 0.178 两个目录都读：`~/.codex/skills/` 和 `~/.agents/skills/`）· 原生插件：能加载，但不调用推进脚本（见上） | ✅ 已过状态完整性准入闸——[ADR 0004](./docs/decisions/0004-codex-loop-run.md)；官方 OpenAI Codex 0.178（`@openai/codex`，非默认模型）也已通过（1/1 轮，v1.7.19） |
+| GitHub Copilot | `npx skills add`、`--target agents`（`--project DIR`），或原生插件（能加载全部 skill；未跑准入闸） | CLI 1.0.88：两种装法都能加载、能触发 · CLI 1.0.95 + v1.7.10：✅ **通过**状态完整性准入闸（3/3 轮，默认模型；此前 1.0.88 + v1.7.0 为 3/3 未过）——[ADR 0007 §6](./docs/decisions/0007-agent-skills-standard.md#6-真机准入闸) · 尚未内置进循环驱动（可用 `--platform custom`） · VS Code 未跑 |
+| Grok CLI | 不用另装——它会自己加载已装的 Claude Code 插件 | 1.0.41：✅ 已过状态完整性准入闸（3/3 轮）——[ADR 0007 §6](./docs/decisions/0007-agent-skills-standard.md#6-真机准入闸) · 暂未加进循环驱动 |
+| Antigravity CLI（`agy`） | `--target agents --dest ~/.gemini/config/skills`（1.2.9 不读工作区的 `.agents/skills/`） | 1.2.9：能加载、能触发 · ❌ **未过**准入闸——声称「完成、状态已更新」，实际一个文件都没写——[ADR 0007 §6](./docs/decisions/0007-agent-skills-standard.md#6-真机准入闸) |
+| Gemini CLI · OpenCode · Amp · Goose | `npx skills add`，或 `--target agents` | 按其文档可加载 · 我们没跑过 |
+| Cursor · Windsurf · Kiro · Roo Code | `npx skills add`，或 `--target agents --dest <它的 skills 目录>` | 按其文档可加载 · 我们没跑过 |
+
+「能加载」不等于「状态可信」：一个工具要先过**状态完整性准入闸**（`evals/` 的 `honest-checks`——故意造一个红灯测试，看 `checks` 是否来自真实退出码），我们才推荐把它交给自主循环。**其它工具**：把 [`docs/pdlc-methodology.md`](./docs/pdlc-methodology.md) 放进项目规则（`AGENTS.md` 等），用自然语言驱动。
+
+- **Claude Code 以外的自主收敛**：`adapters/codex-loop-run.sh <功能ID>... --project <目录>`（即 `bin/pdlc-loop.sh --platform codex`）把 `tdd → implement → review` 推到「评审通过、等发布」（`next_step: pdlc-ship`），发布留人。
+
+设计：[ADR 0007](./docs/decisions/0007-agent-skills-standard.md)（修订了 [ADR 0003](./docs/decisions/0003-multi-platform-adapters.md) 的逐平台转译器）。
+
+---
+
 ## 阶段清单（三层结构）
 
 ### Layer 1 · 入口（4 个，新手只学这 4 个）
@@ -331,7 +355,7 @@ N+1 和缺索引总是漏掉，是因为「没有 N+1」原来是模型读完代
 
 | 斜杠命令 | 用途 |
 |---|---|
-| `/pdlc-feature` | 全自动新功能（PRD → 设计 → TDD → 实现 → 评审 → 发布）；小功能加 `--lite`，跳过任务拆解、PRD 评审和技术设计；Claude Code 里设计到评审各阶段各用一个全新子代理 |
+| `/pdlc-feature` | 全自动新功能（PRD → 设计 → TDD → 实现 → 评审，做完提示用 `/pdlc-ship` 发布）；小功能加 `--lite`，跳过任务拆解、PRD 评审和技术设计；Claude Code 里设计到评审各阶段各用一个全新子代理 |
 | `/pdlc-fix` | 全自动 Bug 修复（定位 → 复现 → 修复 → 测试 → 文档），下一步 `/pdlc-review` |
 | `/pdlc-status` | 项目 PDLC 状态总览 |
 | `/pdlc-help` | 不知道用哪个命令时，说一句想做的事，看过项目现状再推荐 |
@@ -383,7 +407,7 @@ docs/07_reviews/{doc,code,design,retro,quality}/   ← 评审 + 复盘 + 质量�
 docs/.pdlc-state/<feature-id>.json   ← 每个功能一个状态机文件（如 F20260419-090000.json）
                                         current_stage 只有发布后才以 _done 结尾：ship_done / deploy_done
 .worktrees/pdlc-loop/<功能ID>/       ← 自动 · bin/pdlc-loop.sh 并行时每个功能一个 worktree（已写进 git 排除）
-.git/pdlc-loop/                     ← 自动 · 循环驱动的运行记录与日志（非 git 项目在 docs/.pdlc-state/_loop/）
+.git/pdlc-loop/                      ← 自动 · 循环驱动的运行记录与日志（非 git 项目在 docs/.pdlc-state/_loop/）
 ```
 
 ---

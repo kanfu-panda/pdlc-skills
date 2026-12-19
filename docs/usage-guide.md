@@ -24,7 +24,7 @@
 
 ## 1. 5 分钟上手
 
-pdlc-skills 是一个 Claude Code plugin，给 Claude 加上完整的 PDLC（产品开发生命周期）工作流——39 个标准化阶段，全部以斜杠命令暴露。
+pdlc-skills 是一个 Claude Code plugin，给 Claude 加上完整的 PDLC（Product Development Life Cycle，产品开发生命周期）工作流——39 个标准化阶段，全部以斜杠命令暴露。
 
 最常用的几件事：
 
