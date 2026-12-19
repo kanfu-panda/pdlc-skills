@@ -15,6 +15,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **tdd 阶段改了测试却没列进 `--produced`，该测试不受指纹保护**：真机跑里子代理改了两个测试文件（单测和 E2E 测试），只把单测写进 `--produced`，E2E 测试实现阶段改了也不会被拦。现在项目根在 git 仓库里时，`pdlc-advance.sh` 会取工作区相对 HEAD 改动过或新增（含未跟踪）、路径像测试、又不在 `--produced` 里的文件一并记指纹，并在 stderr 列出；非 git 目录或没有 git 就跳过，已删除的文件不记。history 的 `produced` 仍只写模型自己列的清单
 
+## [1.7.28] - 2026-12-19
+
+真机跑时压测库有缓存、没重建，40 秒就跑完了，质量报告里「是不是热缓存」只能写「未核对」；上一版的「疑似环境噪声」判定也分不清两次是不是在同样的冷热条件下量的。这一版让压测命令自己报测量条件，报告直接摘原文。
+
+### Added
+
+- 压测命令输出测量条件的约定：打一行 `PDLC-PERF-CONDITIONS: rows=…; concurrency=…; rounds=…; cache=cold|warm|unknown; dataset=rebuilt|reused|unknown`。`bin/pdlc-checks.sh` 跑 perf 时在 stderr 单独回显这一行，没有就提示（stdout 的 JSON 与三态不变）；`/pdlc-quality` 的「测量条件」摘它的原文，缺失写「未核对」并提示怎么补；两次都写了测量条件、且 `cache` 或 `dataset` 明确不同时标「不可比」，不据此判噪声或退步；任一次没写或是 `unknown` 时照常判噪声，只注明测量条件不全
+- `/pdlc-test-setup` 填 `perf` 时检查这一行，缺就建议补；`/pdlc-perf` 的基线与复测要求记录这一行；`test-commands.yml` 模板的 `perf` 注释给出 k6、JMH、go、pytest-benchmark 的打印写法
+
 ## [1.7.27] - 2026-12-19
 
 团队反馈开发同学多表关联写多了、MySQL 上性能大幅下降。在 MySQL 8.4 与 PostgreSQL 17 上建了同一套实验库（users 2 万、orders 20 万、order_items 60 万、payments 40 万），复现了五种常见的慢关联，修前修后都实测过。表多本身不是原因：18 张表链式关联的规划耗时和 6 张差不多。
