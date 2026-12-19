@@ -57,7 +57,7 @@ terminal_state: null
    - 怀疑缺索引的查询：在能连的库上导出 EXPLAIN JSON（MySQL `EXPLAIN FORMAT=JSON …`，PostgreSQL `EXPLAIN (ANALYZE, FORMAT JSON) …`——ANALYZE 会真执行，写语句包在 `BEGIN … ROLLBACK` 里，
      每条一个文件；MySQL 带关联的查询在 EXPLAIN 之后紧接着执行 `SHOW WARNINGS`，输出另存一个文件），跑 `bash <本 skill 目录>/scripts/pdlc-explain.sh <文件>...`
      找出大表全表扫描、整段扫描索引、大排序和 1739（关联列类型或字符集不一致）；多表关联还会给「关联诊断」，点名关联列缺索引、类型转换、可能扇出、
-     关联后才排序这几种原因和改法。改完后再导一次、再跑一次，前后两次的输出都贴进报告。`scripts/pdlc-explain.sh` 退出 3 是「无法判定」，不是没问题
+     关联后才排序这几种原因和改法；「写法诊断」点名列上套函数、前导通配 LIKE、OR 跨列、相关子查询、深分页、嵌套循环反复扫内层，并给出 MySQL 与 PostgreSQL 各自的改法。改完后再导一次、再跑一次，前后两次的输出都贴进报告。`scripts/pdlc-explain.sh` 退出 3 是「无法判定」，不是没问题
    - 加索引、改表结构要写成迁移，走 `/pdlc-db-migrate`（它会对照迁移安全清单，大表加索引不锁写）
 4. **一次只改一项**：按投入产出比排序，逐项实施
 5. **复测**：同一命令、同一环境、同样次数；**没有可测提升的改动回退**，不留「理论上更快」的改动
