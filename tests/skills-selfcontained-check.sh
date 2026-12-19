@@ -77,7 +77,7 @@ def outside_regions(body):
     return REGION.sub("", body)
 
 bad_old, bad_pair, bad_content, bad_tpl, bad_asset, bad_stray = [], [], [], [], [], []
-bad_script, bad_meta, bad_args, bad_xref = [], [], [], []
+bad_script, bad_meta, bad_args, bad_xref, bad_posarg = [], [], [], [], []
 writers = 0
 
 for d in sorted(SK.iterdir()):
@@ -166,6 +166,12 @@ for d in sorted(SK.iterdir()):
         if not re.fullmatch(r"\s*(?:(?:\*\*)?[^`$*]{1,20}(?:\*\*)?\s*[:：]\s*)?\$ARGUMENTS\s*", l):
             bad_args.append(f"{name}: 嵌在句子里：{l.strip()}")
 
+    # 6b. 位置参数：Claude Code 把正文里的 $0、$1… 和 $ARGUMENTS[N] 当作第 N 个参数替换（v1.7.24 写进 pdlc-perf 的
+    #     「PostgreSQL 的 $1」运行时变成了用户参数的第二个词）。要提 PostgreSQL 的占位参数就用文字描述
+    for l in body.splitlines():
+        if re.search(r"\$[0-9]|\$ARGUMENTS\[", l):
+            bad_posarg.append(f"{name}: {l.strip()[:60]}")
+
     # 7. 交叉引用：正文（含内联片段）提到的片段文件名，必须也内联在本 skill 里
     for frag in FRAGS:
         if frag in inlined:
@@ -188,6 +194,7 @@ if writers == 11: ok("写状态机的命令共 11 个（pdlc-task 不写）")
 else: bad("写状态机的命令共 11 个（pdlc-task 不写）", f"实际 {writers}")
 report(bad_meta, "写状态机的命令正文里有 stage / next_step（frontmatter 对模型不可见）")
 report(bad_args, "$ARGUMENTS 至多一处且独占一行")
+report(bad_posarg, "正文无 $数字 / $ARGUMENTS[N]（会被当成位置参数替换掉）")
 report(bad_xref, "提到的片段文件名都内联在本 skill 里")
 print("\n".join(out))
 PY

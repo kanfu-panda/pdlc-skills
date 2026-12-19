@@ -157,7 +157,7 @@ PostgreSQL 的 duration 日志（`log_min_duration_statement`），把语句归�
 
 总耗时排前三、且看得出原因的，同时记进健康检查的 🟠 严重级。写「需 EXPLAIN 确认」的，在报告里给出下一步：
 指纹里的 `?` 没法直接 EXPLAIN，先用 `bash <本 skill 目录>/scripts/pdlc-slowlog.sh --sample <排名> <日志文件>...` 取出这一名里
-耗时最长那次的原句（PostgreSQL 扩展协议的 `$1` 已换成日志里的参数值），再在库上执行 `EXPLAIN FORMAT=JSON <原句>`（MySQL）或
+耗时最长那次的原句（PostgreSQL 扩展协议的占位参数已换成日志里的参数值），再在库上执行 `EXPLAIN FORMAT=JSON <原句>`（MySQL）或
 `EXPLAIN (ANALYZE, FORMAT JSON) <原句>`（PostgreSQL，注意 ANALYZE 会真执行，写语句先放进事务再回滚），每条存成一个文件，交给 `/pdlc-perf` 分析。
 原句带真实参数值，可能含个人信息：报告里只写排名和指纹，不贴原句。
 
