@@ -133,25 +133,120 @@ else
 end
 '
 
+# 关联诊断（v1.7.27）：同一份 EXPLAIN 再过一遍，找多表关联里几种常见的慢写法，每处输出一行：
+# 类型、格式、表、细节一、细节二（\x1f 分隔）。类型：
+#   NOKEY   被关联的大表整表读：MySQL 的条件只剩它自动给关联列加的「列 is not null」，而别的表有自己的筛选条件
+#           （本可以先从那边筛出少量行再按关联列逐行查，缺的就是这一侧关联列上的索引）；
+#           PostgreSQL 是大表整表读进哈希连接、另一侧行数不到它的 1/10      （细节：关联列、行数 / 另一侧行数）
+#   CONVIDX MySQL 整段扫描索引、条件只剩「列 is not null」：关联列上有索引却没拿来查找，多半是两边类型或字符集不一致
+#   CAST    条件里对列做了类型转换（MySQL cast(列 as …)；PostgreSQL (列)::类型，不算 ::text 这类不影响索引的转换，
+#           也不看 Index Cond——出现在那里说明索引照样用上了）
+#   TMPSORT MySQL 在关联之后才排序：v1 是临时表 + filesort（有 GROUP BY 的不算，按聚合结果排序本来就要先关联），
+#           v2 是排序列不在驱动表上
+#   FANOUT  MySQL 聚合查询里有两张以上按非唯一索引关联的表（可能是一对多扇出，结果会被放大）
+# PostgreSQL 的计划看不出关系是一对多还是多对一，扇出和「关联后排序」只查 MySQL。
+# shellcheck disable=SC2016  # jq 程序里的 $min 等是 jq 变量
+JQJ='
+def num: if . == null then null else (. | tonumber? // null) end;
+def nc: gsub("`"; "");
+def onlynn: (nc | gsub("[A-Za-z0-9_$.]+ is not null"; "") | gsub("\\band\\b|[()\\s]"; "")) == "";
+def nncols: [nc | scan("([A-Za-z0-9_$]+) is not null") | .[0]] | unique | join("、");
+def mycasts: [nc | scan("cast\\((?:[A-Za-z_][A-Za-z0-9_$]*\\.)+[A-Za-z_][A-Za-z0-9_$]* as [A-Za-z]+")] | map(. + ")");
+def pgcasts: [scan("\\((?:[A-Za-z_][A-Za-z0-9_$]*\\.)?[A-Za-z_][A-Za-z0-9_$]*\\)::(?!text\\b|character varying|bpchar|character\\b|name\\b)[A-Za-z_][A-Za-z0-9_]*")];
+def conds: [.. | objects | to_entries[] | select(.key | test("condition$")) | .value | strings];
+def out(k; f; t; a; b): [k, f, (t // "" | tostring), (a // "" | tostring), (b // "" | tostring)] | join("\u001f");
+def rr: if . == null then "" else (round | tostring) end;
+def pgout: if has("Actual Rows") then (((."Actual Rows" // 0) + (."Rows Removed by Filter" // 0)) * (."Actual Loops" // 1)) else ."Plan Rows" end;
+if type == "array" and length > 0 and (.[0] | type) == "object" and (.[0] | has("Plan")) then
+  [.[].Plan | .. | objects | select(has("Node Type"))] as $nodes |
+  ( [$nodes[] | (."Hash Cond", ."Merge Cond", ."Join Filter", .Filter) | strings | pgcasts[]] | unique |
+    select(length > 0) | out("CAST"; "pg"; ""; join("、"); "") ),
+  ( $nodes[] | select(."Node Type" == "Hash Join" and ((.Plans // []) | length) == 2) | . as $j |
+    [.Plans[] | if ."Node Type" == "Hash" then (.Plans[0] // {}) else . end] as $k |
+    range(0; 2) as $i | $k[$i] as $s | $k[1 - $i] as $o |
+    select($s."Node Type" == "Seq Scan") |
+    ($s | pgout) as $sr | ($o | pgout) as $or |
+    select($sr != null and $or != null and $sr >= $min and $or * 10 <= $sr) |
+    ($s.Alias // $s."Relation Name") as $a | ($j."Hash Cond" // "") as $hc |
+    ([$hc | scan("\\b" + $a + "\\.([A-Za-z_][A-Za-z0-9_$]*)") | .[0]] | unique |
+      map(select(. as $c | $hc | contains("(" + $a + "." + $c + ")::") | not)) | join("、")) as $c |
+    select($c != "") | out("NOKEY"; "pg"; $s."Relation Name"; $c; (($sr | rr) + "/" + ($or | rr))) )
+elif type == "object" and has("query_block") then
+  [.. | objects | select(has("table_name") and ((.table_name | tostring) | startswith("<") | not))] as $ts |
+  ([$ts[] | select(.attached_condition != null and (.attached_condition | onlynn | not)) | .table_name]) as $filtered |
+  ( $ts[] | select(($ts | length) >= 2 and (.access_type == "ALL" or .access_type == "index") and .attached_condition != null and (.attached_condition | onlynn)) |
+    .table_name as $me | select([$filtered[] | select(. != $me)] | length > 0) |
+    (if has("r_rows") then (((.r_rows | num) // 0) * ((.r_loops | num) // 1)) else ((.rows_examined_per_scan // .rows) | num) end) as $r |
+    select($r != null and $r >= $min) |
+    if .access_type == "index" then out("CONVIDX"; "v1"; .table_name; (.attached_condition | nncols); (($r | rr) + "/" + (.key // "?")))
+    else out("NOKEY"; "v1"; .table_name; (.attached_condition | nncols); ($r | rr)) end ),
+  ( [conds[] | mycasts[]] | unique | select(length > 0) | out("CAST"; "v1"; ""; join("、"); "") ),
+  ( select(($ts | length) >= 2 and ([.. | objects | select(has("grouping_operation"))] | length) == 0 and
+      ([.. | objects | select(.using_filesort == true and .using_temporary_table == true)] | length) > 0) |
+    out("TMPSORT"; "v1"; $ts[0].table_name; ""; "") ),
+  ( [$ts[] | select(.access_type == "ref" or .access_type == "ref_or_null") | .table_name] as $refs |
+    select(([.. | objects | select(has("grouping_operation"))] | length) > 0 and ($refs | length) >= 2) |
+    out("FANOUT"; "v1"; ($refs | join("、")); ""; "") )
+elif type == "object" and ([.. | objects | select(has("operation"))] | length > 0) then
+  . as $root |
+  ([.. | objects | select(has("table_name") and ((.table_name | tostring) | startswith("<") | not))] | length) as $nt |
+  ([.. | objects | select(.access_type == "filter" and (.condition // "" | onlynn | not)) | .condition] | length) as $nf |
+  ( select($nt >= 2 and $nf > 0) | [paths(type == "object")] | .[] | . as $p | ($root | getpath($p)) as $n |
+    ($n.operation // "" | tostring) as $op |
+    select(($op | startswith("Table scan on")) or ($op | test("^(Covering )?[Ii]ndex scan on "))) |
+    (if ($p | length) >= 2 then ($root | getpath($p[:-2])) else null end) as $up |
+    select(($up | type) == "object" and $up.access_type == "filter" and ($up.condition // "" | onlynn)) |
+    (if ($n | has("actual_rows")) then ((($n.actual_rows | num) // 0) * (($n.actual_loops | num) // 1)) else ($n.estimated_rows | num) end) as $r |
+    select($r != null and $r >= $min) |
+    if ($op | startswith("Table scan on")) then out("NOKEY"; "v2"; ($n.table_name // "?"); ($up.condition | nncols); ($r | rr))
+    else out("CONVIDX"; "v2"; ($n.table_name // "?"); ($up.condition | nncols); (($r | rr) + "/" + ($n.index_name // "?"))) end ),
+  ( [conds[] | mycasts[]] | unique | select(length > 0) | out("CAST"; "v2"; ""; join("、"); "") ),
+  ( select($nt >= 2) | [.. | objects | select(.access_type == "sort" and (.sort_fields | type) == "array")] | .[] |
+    ([.inputs[0] // {} | .. | objects | .alias? // empty] | first // null) as $drive |
+    ([.inputs[0] // {} | .. | objects | select(has("table_name")) | .table_name] | first // "?") as $dt |
+    [.sort_fields[] | nc | select(test("^[A-Za-z_][A-Za-z0-9_$]*\\.")) | select(split(".")[0] != $drive)] as $off |
+    select($drive != null and ($off | length) > 0) | out("TMPSORT"; "v2"; $dt; ($off | join("、")); "") ),
+  ( [.. | objects | .operation? // empty | strings | select(test("^(Covering )?[Ii]ndex lookup on "))] as $lk |
+    select(([.. | objects | .operation? // empty | strings | select(test("^(Aggregate|Group aggregate)"))] | length) > 0 and ($lk | length) >= 2) |
+    out("FANOUT"; "v2"; ([$lk[] | capture("lookup on (?<a>[^ ]+)").a] | join("、")); ""; "") )
+else empty end
+'
+
+# SHOW WARNINGS 的输出（表格、制表符、\G 竖排都行）：认出 1739「因类型或排序规则转换用不上索引」
+is_warnings() { grep -Eq '(^|[|[:space:]])(Note|Warning|Error)[[:space:]|]+[0-9]{4}([[:space:]|]|$)|^[[:space:]]*Code:[[:space:]]*[0-9]{4}' "$1"; }
+
 found=0      # 超阈值的全表扫描
 nocond=0     # 其中没有过滤条件的（整表都要读，建索引帮不上）
 alias_v1=0   # 超阈值的项里来自 MySQL v1 / MariaDB 格式的（表名是别名）
 idx_found=0  # 超阈值的整段索引扫描
 sort_found=0 # 排序前要读的行数超阈值
 unknown=0    # 判断不了的
+conv_found=0 # SHOW WARNINGS 里确认用不上索引的（1739）
 small=""     # 小表，列出但忽略
 rows_md=""
 notes=""
+hints=""     # 关联诊断
+nhint=0
+hint() { hints="${hints}- 🔗 $1"$'\n'; nhint=$((nhint + 1)); }
 for f in "${FILES[@]}"; do
     name="$(basename "$f")"
     if ! out="$(jq -r --argjson min "$MIN" "$JQ" "$f" 2>/dev/null)"; then
+        if is_warnings "$f"; then
+            # 竖排（\G）时 Code 和 Message 分在两行，只认 Message 原文
+            while IFS=$'\x1f' read -r w_idx w_col; do
+                [ -n "$w_idx" ] || continue
+                conv_found=$((conv_found + 1))
+                rows_md="${rows_md}| ${name} | — | 用不上索引（1739） | — | SHOW WARNINGS | 索引 \`${w_idx}\`，列 \`${w_col}\` |"$'\n'
+            done <<< "$(sed -nE "s/.*Cannot use [a-z]+ access on index '([^']+)' due to type or collation conversion on field '([^']+)'.*/\1$(printf '\037')\2/p" "$f")"
+            continue
+        fi
         unknown=$((unknown + 1))
         echo "· ${name}：不是 JSON。文本格式的 EXPLAIN 看不出结构，请改用 MySQL 的 EXPLAIN FORMAT=JSON 或 PostgreSQL 的 EXPLAIN (ANALYZE, FORMAT JSON)" >&2
         notes="${notes}- ⚠️ ${name}：不是 JSON，无法判定（改用 FORMAT=JSON 输出）"$'\n'
         continue
     fi
-    [ -n "$out" ] || continue
     while IFS=$'\x1f' read -r tbl rows src cond kind how; do
+        [ -n "$tbl" ] || continue  # 主检查没输出时 here-string 给一行空行，关联诊断照常往下走
         if [ "$tbl" = "FORMAT" ]; then
             unknown=$((unknown + 1))
             echo "· ${name}：${rows}" >&2
@@ -181,17 +276,44 @@ for f in "${FILES[@]}"; do
         case "$how" in
             INDEX) idx_found=$((idx_found + 1)) ;;
             SORT)  sort_found=$((sort_found + 1)) ;;
-            *)     found=$((found + 1)); [ -z "$cond" ] && nocond=$((nocond + 1)) ;;
+            *)     found=$((found + 1))
+                   # 只剩关联列的 is not null（MySQL 自动加的）等于没有过滤条件
+                   [ -z "$(printf '%s' "$cond" | sed -E 's/[A-Za-z0-9_$.]+ is not null//g; s/and|[()[:space:]]//g')" ] && nocond=$((nocond + 1)) ;;
         esac
         [ "$kind" = v1 ] && alias_v1=1
         c=""; [ -n "$cond" ] && c="\`${cond}\`"
         rows_md="${rows_md}| ${name} | ${tbl} | ${what} | ${rows} | ${src} | ${c} |"$'\n'
     done <<< "$out"
+    jout="$(jq -r --argjson min "$MIN" "$JQJ" "$f" 2>/dev/null)" || jout=""
+    [ -n "$jout" ] || continue
+    while IFS=$'\x1f' read -r jk jf jt ja jb; do
+        case "$jk" in
+            NOKEY)
+                if [ "$jf" = pg ]; then
+                    hint "关联列缺索引：${name} 的 ${jt} 整表读进哈希连接（${jb%%/*} 行），另一侧只有约 ${jb#*/} 行，按 ${ja} 关联。给 ${jt}.${ja} 建索引，优化器就能改成按索引逐行取，不必整表读"
+                else
+                    hint "关联列缺索引：${name} 的 ${jt} 整表读了 ${jb} 行，条件只剩 MySQL 自动给关联列加的 \`${ja} is not null\`——${jt} 是被关联的一侧，${ja} 上没有能用的索引。给 ${jt}.${ja} 建索引（联合索引里放最左），优化器就能先按别的条件筛出少量行、再按索引逐行关联"
+                fi ;;
+            CONVIDX)
+                hint "关联列有索引却没拿来查找：${name} 的 ${jt} 整段扫描了索引 ${jb#*/}（${jb%%/*} 行），条件只剩 \`${ja} is not null\`。多半是关联列两边类型或字符集 / 排序规则不一致（utf8mb3 对 utf8mb4、字符串对整数）。EXPLAIN 之后紧接着执行 SHOW WARNINGS，把输出存成文件一起交给本脚本，报 1739 就是确认了。修法：两边改成同类型、同字符集与排序规则" ;;
+            CAST)
+                ex='o.user_code = CAST(u.id AS CHAR)'; [ "$jf" = pg ] && ex='o.user_code = u.id::text'
+                hint "条件里对列做了类型转换：${name} 的 \`${ja}\`——被转换那一侧的索引用不上。多半是关联列两边类型不一致（字符串对整数、整数对小数），把两边改成同类型；改不了表结构时把转换挪到另一侧（如 \`${ex}\`）" ;;
+            TMPSORT)
+                if [ -n "$ja" ]; then
+                    hint "关联之后才排序：${name} 按 ${ja} 排序，这一列不在驱动表 ${jt} 上，要先把整个关联结果做出来再排。改成按驱动表的列排序；或者先在驱动表上按条件和顺序取出这一页的 id，再关联其它表取字段"
+                else
+                    hint "关联之后才排序：${name} 要把关联结果整个写进临时表再 filesort（驱动表是 ${jt}），多半是 ORDER BY / GROUP BY 用了非驱动表的列。改成按驱动表的列排序；或者先在驱动表上按条件和顺序取出这一页的 id，再关联其它表取字段"
+                fi ;;
+            FANOUT)
+                hint "可能扇出：${name} 在一次聚合里按非唯一索引关联了 ${jt}——如果它们都是一对多的子表，每个父行会按各子表行数相乘，COUNT / SUM 被放大、读的行数成倍增加。子表各自先按关联列汇总（派生表 GROUP BY 关联列，或标量子查询）再关联，或拆成几条查询。这些关联其实是多对一的话，可以忽略" ;;
+        esac
+    done <<< "$jout"
 done
 
 echo "EXPLAIN 检查：${#FILES[@]} 个文件，全表扫描 / 整段扫描索引阈值 ${MIN} 行，排序阈值 ${SORT_MIN} 行"
 echo ""
-total=$((found + idx_found + sort_found))
+total=$((found + idx_found + sort_found + conv_found))
 if [ "$total" -gt 0 ]; then
     echo "| 文件 | 表 | 扫描方式 | 行数 | 依据 | 条件 |"
     echo "|---|---|---|---:|---|---|"
@@ -200,10 +322,17 @@ if [ "$total" -gt 0 ]; then
 fi
 [ -n "$notes" ] && printf '%s' "$notes"
 [ -n "$small" ] && echo "- 小表全表扫描，忽略：${small}"
+if [ "$nhint" -gt 0 ]; then
+    echo ""
+    echo "关联诊断（${nhint} 条，按 EXPLAIN 的结构推断原因，只作提示，不单独决定退出码）："
+    printf '%s' "$hints"
+    echo ""
+fi
 if [ "$total" -gt 0 ]; then
     # v1 格式（MariaDB 同构）只有 table_name，写的是查询里的别名；ORM 几乎总起别名，光看 o1_0 不知道该给哪张表建索引
     [ "$alias_v1" -eq 1 ] && echo "- v1 格式里「表」是查询里的别名（如 Hibernate 的 o1_0，没写别名时就是表名）：对照原句的 FROM 找真实表名；MySQL 8.3+ 可先执行 \`SET explain_json_format_version = 2\` 再导出，v2 带真实表名"
-    [ "$nocond" -gt 0 ] && echo "- 其中 ${nocond} 处全表扫描没有过滤条件：整表都要读，建索引帮不上。分页列表先取出这一页再关联、聚合（不要聚合全表再 LIMIT）；确实要全量的（报表、批处理）在查询清单里写明"
+    [ "$nhint" -gt 0 ] && echo "- 关联诊断已点名原因的表，以关联诊断为准；下面几条是通用建议"
+    [ "$nocond" -gt 0 ] && echo "- 其中 ${nocond} 处全表扫描没有过滤条件（只剩关联列的 is not null 也算）：整表都要读，建索引帮不上。分页列表先取出这一页再关联、聚合（不要聚合全表再 LIMIT）；确实要全量的（报表、批处理）在查询清单里写明"
     # 真机实测：ORDER BY … LIMIT 让优化器改走排序列的索引、整段倒扫边扫边过滤，窗口落在老数据时要先跨过之后的全部数据（500 万订单读 238 万行）
     [ "$idx_found" -gt 0 ] && echo "- 整段扫描索引 ${idx_found} 处：多半是 ORDER BY … LIMIT 让优化器改走排序列的索引、边扫边过滤，过滤条件挑中的行越靠后读得越多。让 WHERE 条件用上索引区间（联合索引等值列在前、排序列在后），必要时用索引提示固定成区间扫描"
     # InnoDB 二级索引末尾隐含主键：(created_at) 等于 (created_at, id)，(created_at, status, …) 就不再能免排序 ORDER BY created_at, id
@@ -215,11 +344,12 @@ if [ "$total" -gt 0 ]; then
     fi
     [ "$idx_found" -gt 0 ] && echo "❌ ${idx_found} 处整段扫描索引超过 ${MIN} 行"
     [ "$sort_found" -gt 0 ] && echo "❌ ${sort_found} 处排序前要读超过 ${SORT_MIN} 行"
+    [ "$conv_found" -gt 0 ] && echo "❌ ${conv_found} 处 SHOW WARNINGS 报 1739：索引因关联列类型或字符集 / 排序规则转换用不上。把两边的列改成同类型、同字符集与排序规则"
     exit 1
 fi
 if [ "$unknown" -gt 0 ]; then
     echo "⚠️ ${unknown} 处无法判定——这不等于没问题"
     exit 3
 fi
-echo "✅ 没有超过 ${MIN} 行的全表扫描、整段扫描索引，也没有超过 ${SORT_MIN} 行的排序"
+echo "✅ 没有超过 ${MIN} 行的全表扫描、整段扫描索引，也没有超过 ${SORT_MIN} 行的排序${nhint:+}$([ "$nhint" -gt 0 ] && echo "（另有 ${nhint} 条关联诊断，见上）")"
 exit 0
