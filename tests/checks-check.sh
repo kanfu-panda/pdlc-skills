@@ -72,6 +72,30 @@ assert_out "超出预算（退出非 0）→ perf_pass=false" '{"perf_pass":fals
 P6="$(new_proj 'unit: "exit 0"')"
 run --only unit,perf "$P6"
 assert_out "老的 yml 没有 perf 这一项 → perf_pass=null，不是 false" '{"tests_pass":true,"perf_pass":null}'
+echo "Test: perf 测量条件行（PDLC-PERF-CONDITIONS）"
+P5C="$(new_proj 'unit: "exit 0"
+perf: "bash scripts/perf.sh"')"
+printf '%s\n' 'echo p95=6ms' 'echo "PDLC-PERF-CONDITIONS: rows=2000000; concurrency=32; rounds=3; cache=cold; dataset=rebuilt"' 'exit 1' > "$P5C/scripts/perf.sh"
+run --only perf "$P5C"
+assert_out "perf 有测量条件行：stdout 的 JSON 不变（仍按退出码判 false）" '{"perf_pass":false}'
+assert_err "perf 有测量条件行：stderr 单独回显一行「测量条件：」" "测量条件：PDLC-PERF-CONDITIONS: rows=2000000; concurrency=32; rounds=3; cache=cold; dataset=rebuilt"
+if grep -qF "没有测量条件行" <<< "${ERR}"; then bad "perf 有测量条件行时不应提示缺失" "$ERR"; else ok "perf 有测量条件行时不提示缺失"; fi
+P5D="$(new_proj 'unit: "exit 0"
+perf: "echo p95=6ms; exit 0"')"
+run --only perf "$P5D"
+assert_out "perf 没有测量条件行：三态不变（退出 0 → true）" '{"perf_pass":true}'
+assert_err "perf 没有测量条件行：提示「perf 输出没有测量条件行」" "perf 输出没有测量条件行"
+P5E="$(new_proj 'unit: "exit 0"
+perf: "echo PDLC-PERF-CONDITIONS: rounds=1; echo PDLC-PERF-CONDITIONS: rounds=5; exit 0"')"
+run --only perf "$P5E"
+assert_err "perf 打了多行测量条件：取最后一行" "测量条件：PDLC-PERF-CONDITIONS: rounds=5"
+# BSD sed 的方括号里 \t 不是制表符：曾用 [ \t]* 去前导空白，把开头的 t 一起吃掉（tps=1 → ps=1）
+P5F="$(new_proj 'unit: "exit 0"
+perf: "echo PDLC-PERF-CONDITIONS: tps=1200; exit 0"')"
+run --only perf "$P5F"
+assert_err "测量条件以 t 开头的键不被截掉" "测量条件：PDLC-PERF-CONDITIONS: tps=1200"
+run --only unit "$P5D"
+if grep -qF "测量条件" <<< "${ERR}"; then bad "不跑 perf 时不应出现测量条件提示" "$ERR"; else ok "不跑 perf 时不出现测量条件提示"; fi
 echo "Test: migration_lint（迁移安全检查，可选项）"
 P7="$(new_proj 'unit: "exit 0"
 migration_lint: "exit 1"')"

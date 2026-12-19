@@ -193,6 +193,8 @@ stderr，报告里引用那几行即可。脚本退出码 `2`（没有 yml 等�
 **`perf`（性能预算）不按技术栈套模板**：只有项目里**已经有**一条超出预算就退出非 0 的性能测试（如带 `thresholds` 的 k6 脚本、
 带比对的 JMH / `go test -bench` + benchstat / criterion / pytest-benchmark），并且能在本地独立跑完（自己起服务，或只测函数级基准），
 才填进 `perf`；没有就留空，报告里写怎么补。不要新写一个性能测试来填它，也不要填一条跑完必然退出 0 的命令。
+填 `perf` 时看一眼它的输出里有没有 `PDLC-PERF-CONDITIONS:` 行（`rows=…; concurrency=…; rounds=…; cache=cold|warm|unknown; dataset=rebuilt|reused|unknown`）；
+缺这一行就在报告的「待人工」里建议加（不替项目改压测脚本）：没有它，质量报告的「测量条件」只能写「未核对」，也看不出压测库是冷是热、有没有重建。
 
 **`migration_lint`（迁移安全检查）同理**：项目里已经在用迁移检查工具（如 squawk、`atlas migrate lint`）才填，而且要写成**只查本分支新增的迁移**、
 没有新增时退出 0 的形式，真跑验证后再写入；没有就留空，报告里提一句可以用哪个工具。项目没有数据库迁移的，留空并写「不涉及」。
