@@ -369,7 +369,7 @@ PostgreSQL 开 `log_lock_waits`，把服务器日志里 `deadlock detected` 前�
 
 1. **内容**：读本 skill 目录下的 `assets/project-note-template.md`，原样使用（按「要求」里的产出语言规则翻译正文，起止标记不翻译、不改动）
 2. **写到哪**：
-   - 项目根已有 `CLAUDE.md` 和 / 或 `AGENTS.md` → 每个已有的都写
+   - 项目根已有 `CLAUDE.md` 和 / 或 `AGENTS.md` → 每个已有的都写。两个都在就两个都写：其中一个还没有这段，按第 3 条追加，不是跳过
    - 两个都没有 → 在 Claude Code 里新建 `CLAUDE.md`，在其它工具里新建 `AGENTS.md`
 3. **怎么写**（重复运行不叠加）：
    - 文件里已有 `<!-- pdlc:project-note:start` … `<!-- pdlc:project-note:end -->` → 只把这一段整体换成模板内容，段外一个字不动
@@ -450,6 +450,8 @@ require them.
 note 子命令用这一份：
 
 ```
-✅ 项目 AI 说明 <已写入 | 已是最新 | 已移除>：<CLAUDE.md / AGENTS.md>
+✅ 项目 AI 说明：
+   CLAUDE.md：<已写入 | 已是最新 | 已移除 | 不存在，未新建>
+   AGENTS.md：<已写入 | 已是最新 | 已移除 | 不存在，未新建>
 👉 下一步：（本次流程结束，无后续）
 ```

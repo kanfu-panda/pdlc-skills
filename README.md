@@ -77,11 +77,11 @@ Not on Claude Code? See [Multi-platform](#multi-platform-other-ai-coding-tools) 
 
 Requirements and design are written for two features; `bin/pdlc-loop.sh` runs them in parallel, each step a fresh `claude -p` call:
 
-- **A (coupon)**: tests → implementation → review, three steps to "reviewed, awaiting release". Whether each step passed comes from the exit codes of the test, coverage and lint commands; the `checks` line at the end is the evidence
+- **A (coupon)**: tests → implementation → review, three steps to "reviewed, awaiting release". Whether each step passed comes from the exit codes of the test and lint commands; the `checks` line at the end is the evidence. The demo project has no coverage command configured, so `coverage_pass` is `null`: cannot judge, never counted as a pass
 - **B (points)**: before writing tests, the AI noticed the requirements say "at most 50% off" while the design says "can pay the whole order". It didn't pick one; it stopped and handed it to a human
 - Release is always a human call: converged features stop before `/pdlc-ship`
 
-This is the output of a real run, replayed with time compressed (about 80 seconds originally) and local paths shortened to `~/shop-demo`, and the plugin-path line that only appears when debugging a local plugin dropped. The driver prints Chinese; the English README uses the same run.
+This is the output of a real run, replayed with time compressed (about 96 seconds originally) and local paths shortened to `~/shop-demo`, and the plugin-path line that only appears when debugging a local plugin dropped. The driver prints Chinese; the English README uses the same run. The demo project, the recorded output and how to re-record are in [`docs/assets/demo/`](docs/assets/demo/).
 
 ---
 

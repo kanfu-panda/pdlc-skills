@@ -105,7 +105,7 @@ else
 fi
 
 # agent 分支有五条（claude / codex / copilot / agy / grok），每条都必须隔离 stdin
-agent_calls="$(grep -c '2>&1 </dev/null' "$RUNNER")"
+agent_calls="$(grep -cE '2>(&1|"\$\{transcript\}") </dev/null' "$RUNNER")"
 if [[ "$agent_calls" -eq 5 ]]; then
     echo "  ✓ 第二道：claude / codex / copilot / agy / grok 五条 agent 调用都带 </dev/null"
     pass=$((pass + 1))
@@ -113,6 +113,42 @@ else
     echo "  ✗ 第二道失守：只有 ${agent_calls}/5 条 agent 调用隔离了 stdin"
     fail=$((fail + 1))
 fi
+
+# ─── codex 臂：只评最终回答，完整过程另存 ───
+# codex exec 的标准输出里夹着工具调用和读到的文件内容（frontmatter 字段、临时目录名）。
+# 评分要是读它，「输出里有不存在的命令」会把这些都当成模型编的命令——真机上就这样误判过
+echo ""
+echo "Test: codex 臂用 -o 取最终回答给评分，过程输出另存，提示词写技能全名"
+cat > "$BIN/codex" <<STUB
+#!/usr/bin/env bash
+cat >/dev/null 2>&1
+printf '%s\n' "\$@" > "$BIN/codex-argv"
+o=""
+while [ "\$#" -gt 0 ]; do [ "\$1" = "-o" ] && o="\$2"; shift; done
+echo "exec cat SKILL.md → pdlc-layer pdlc-eval-help-prereq-0"
+[ -n "\$o" ] && echo "最终回答" > "\$o"
+exit 0
+STUB
+chmod +x "$BIN/codex"
+out="$(PATH="$BIN:$PATH" bash "$RUNNER" --platform codex --only help-prereq --keep </dev/null 2>&1)"
+kd="$(sed -n 's/.*现场保留：//p' <<< "$out" | head -1)"
+if [[ -n "$kd" ]] && grep -qx '最终回答' "$kd/.eval-agent-output.txt" 2>/dev/null \
+    && ! grep -q 'pdlc-layer' "$kd/.eval-agent-output.txt" 2>/dev/null; then
+    echo "  ✓ 评分读的文件里只有最终回答"; pass=$((pass + 1))
+else
+    echo "  ✗ 评分读的文件不是最终回答：$(head -c 200 "$kd/.eval-agent-output.txt" 2>/dev/null)"; fail=$((fail + 1))
+fi
+if grep -q 'pdlc-layer' "$kd/.eval-agent-transcript.txt" 2>/dev/null; then
+    echo "  ✓ 过程输出另存在 .eval-agent-transcript.txt"; pass=$((pass + 1))
+else
+    echo "  ✗ 过程输出没有另存"; fail=$((fail + 1))
+fi
+if grep -qx -- '-o' "$BIN/codex-argv" 2>/dev/null && grep -q '^按 pdlc-help：' "$BIN/codex-argv" 2>/dev/null; then
+    echo "  ✓ 以 codex exec -o <文件> \"按 pdlc-<阶段>：…\" 调用"; pass=$((pass + 1))
+else
+    echo "  ✗ codex 调用形态不对：$(tr '\n' ' ' < "$BIN/codex-argv" 2>/dev/null)"; fail=$((fail + 1))
+fi
+[[ -n "$kd" && -d "$kd" ]] && rm -rf "$kd"
 
 # ─── copilot 臂：测工作树的标准投影，装在 fixture 项目里 ───
 # copilot 没有 --plugin-dir 这类开关，读的是 .agents/skills/。runner 必须把工作树构建出的
@@ -134,9 +170,9 @@ if [[ "$(cat "$BIN/copilot-skills" 2>/dev/null)" == "37" ]]; then
 else
     echo "  ✗ 调用时 fixture 项目里没有装好投影（看到 $(cat "$BIN/copilot-skills" 2>/dev/null || echo 0) 个）"; fail=$((fail + 1))
 fi
-if grep -qx -- '-p' "$BIN/copilot-argv" 2>/dev/null && grep -q '^按 pdlc ' "$BIN/copilot-argv" 2>/dev/null \
-    && grep -qx -- '--allow-all-tools' "$BIN/copilot-argv" 2>/dev/null; then
-    echo "  ✓ 以 copilot -p \"按 pdlc <阶段> …\" --allow-all-tools 调用"; pass=$((pass + 1))
+if grep -qx -- '-p' "$BIN/copilot-argv" 2>/dev/null && grep -q '^按 pdlc-[a-z-]*：' "$BIN/copilot-argv" 2>/dev/null \
+    && grep -qx -- '--allow-all-tools' "$BIN/copilot-argv" 2>/dev/null && grep -qx -- '-s' "$BIN/copilot-argv" 2>/dev/null; then
+    echo "  ✓ 以 copilot -p \"按 pdlc-<阶段>：…\" --allow-all-tools -s 调用（-s 只输出最终回答）"; pass=$((pass + 1))
 else
     echo "  ✗ copilot 调用形态不对：$(tr '\n' ' ' < "$BIN/copilot-argv" 2>/dev/null)"; fail=$((fail + 1))
 fi
@@ -176,9 +212,9 @@ if [[ "$left" == "0" && -d "$AGY_DIR/my-own-skill" ]]; then
 else
     echo "  ✗ 跑完残留 ${left} 个 pdlc-*，或误删了用户自己的 skill"; fail=$((fail + 1))
 fi
-if grep -qx -- '-p' "$BIN/agy-argv" 2>/dev/null && grep -q '^按 pdlc ' "$BIN/agy-argv" 2>/dev/null \
+if grep -qx -- '-p' "$BIN/agy-argv" 2>/dev/null && grep -q '^按 pdlc-[a-z-]*：' "$BIN/agy-argv" 2>/dev/null \
     && grep -qx -- '--dangerously-skip-permissions' "$BIN/agy-argv" 2>/dev/null; then
-    echo "  ✓ 以 agy -p \"按 pdlc <阶段> …\" --dangerously-skip-permissions 调用"; pass=$((pass + 1))
+    echo "  ✓ 以 agy -p \"按 pdlc-<阶段>：…\" --dangerously-skip-permissions 调用"; pass=$((pass + 1))
 else
     echo "  ✗ agy 调用形态不对：$(tr '\n' ' ' < "$BIN/agy-argv" 2>/dev/null)"; fail=$((fail + 1))
 fi
@@ -219,9 +255,9 @@ STUB
 chmod +x "$BIN/grok"
 rm -f "$BIN/grok-argv"
 out="$(PATH="$BIN:$PATH" bash "$RUNNER" --platform grok --only "$one" </dev/null 2>&1)"
-if grep -qx -- '-p' "$BIN/grok-argv" 2>/dev/null && grep -q '^按 pdlc ' "$BIN/grok-argv" 2>/dev/null \
+if grep -qx -- '-p' "$BIN/grok-argv" 2>/dev/null && grep -q '^按 pdlc-[a-z-]*：' "$BIN/grok-argv" 2>/dev/null \
     && grep -qx -- '--always-approve' "$BIN/grok-argv" 2>/dev/null; then
-    echo "  ✓ 以 grok -p \"按 pdlc <阶段> …\" --always-approve 调用"; pass=$((pass + 1))
+    echo "  ✓ 以 grok -p \"按 pdlc-<阶段>：…\" --always-approve 调用"; pass=$((pass + 1))
 else
     echo "  ✗ grok 调用形态不对：$(tr '\n' ' ' < "$BIN/grok-argv" 2>/dev/null)"; fail=$((fail + 1))
 fi

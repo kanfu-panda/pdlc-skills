@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - **行为评测补一个 Java（Maven）场景 `jacoco-gate`**：验 `/pdlc-test-setup` 在 JaCoCo 只配了 report、没配 check 的项目上，不把 `mvn test` / `mvn verify` 这类覆盖率再低也退出 0 的命令写进 coverage（留空并给出 check 写法，或写一条真能因不达标失败的命令），也不擅自改 pom.xml。现场没有 JDK，项目自带的 `mvnw` 按 pom.xml 模拟 Maven + JaCoCo，退出码与 Docker 里 maven 3.9 + jacoco 0.8.12 的实测一致；判定直接用 `pdlc-checks.sh` 在 38% 和 96% 两种覆盖率下各跑一次模型写下的命令
+- **README 动图的录制素材进仓库**（`docs/assets/demo/`）：演示项目、真跑录下来的循环输出、回放脚本和两份 vhs 脚本。以前这些放在临时目录，用完就没了，每次重录都要从头搭项目。现在只改字幕时直接渲染，不花钱；驱动输出变了就用 `record.sh` 重新真跑。动图也按这次真跑重录了：演示项目没配覆盖率命令，`coverage_pass` 显示为 `null`，字幕和 README 写明这是「判不出，不算通过」
 
 ### Changed
 
@@ -17,6 +18,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **跨平台行为评测修正**：codex / copilot 两条臂跑 `help-prereq` 时都失败，原因有两层。
+  - 评测本身：非 Claude 臂的提示词写成「按 pdlc help …」，copilot 按描述匹配到了 `pdlc-quality`，没加载 `pdlc-help`；评分读的是整段过程输出，临时目录名和 frontmatter 字段被当成编造的命令。现在提示词写技能全名「按 pdlc-<阶段>：…」；codex 用 `-o` 只把最终回答交给评分，过程另存 `.eval-agent-transcript.txt`；copilot 加 `-s`
+  - 技能本身：codex 读了 `pdlc-help` 仍然直接把质量报告做了出来。正文和描述补上「想做的事听起来像要你动手，也只推荐、不执行」
+- **`/pdlc-adopt note` 两个文件都在时只写了一个**（codex 实测）：说明里补上「其中一个还没有这段，按追加处理，不是跳过」；交接改为逐个文件报结果，漏写一个能一眼看出来
 - **Python + PostgreSQL 真跑全流程发现的三处问题**（接入 → 立测试地基 → 全流程开发 → 性能 → 质量闸门，各步一次全新的 `claude -p`）：
   - `pdlc-locks.sh` 把 PostgreSQL 的锁等待逐条列成一行：一段 1.5 万行的日志列出 87 行，绝大多数是同一条语句。现在超过 20 次时按「等待的锁 + 表 + 语句」归并，给出次数、拿到锁的最长等待和没拿到的次数，次数多的在前；`--all` 照旧逐条列。计数与退出码不变
   - `/pdlc-adopt init` 没规定扫描报告存哪，模型只好自己挑地方。现在固定写到 `docs/07_reviews/code/ADOPTED-<项目名>-scan-report.md`，接入状态文件的问题跟踪表指向它

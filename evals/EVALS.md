@@ -259,6 +259,16 @@ agent CLI **会读 stdin**——实测 `codex exec` 把管道里的内容当额�
    > 映射本身在 `tests/checks-check.sh` 里桩测（A-det）。这两个场景从此验的是「模型真的用了脚本、原样抄写」。
    > 上文正文保留作 2026-08-09 的时间点记录。
 
+4. **非 Claude 臂的提示词写技能全名，评分只看最终回答**（2026-12-20 起）。
+   - 提示词是「按 pdlc-<阶段>：<参数>」，与项目说明模板教用户的写法一致。此前写「按 pdlc help …」，
+     copilot 按描述匹配到了 `pdlc-quality`，根本没加载 `pdlc-help`
+   - `codex exec` 用 `-o` 把最终回答写进 `.eval-agent-output.txt`，完整过程另存 `.eval-agent-transcript.txt`；
+     copilot 加 `-s`。此前评分读的是整段过程输出，里面的临时目录名（`pdlc-eval-…`）和读到的 frontmatter 字段
+     都被当成「模型编造的命令」。agy / grok 的标准输出暂未区分，读它们的结果时留意这一点
+   - 改完后复测（各 1 轮）：codex（与上面更正段同一个模型）`help-prereq`、`adopt-note` 通过；copilot 的 `help-prereq` 仍失败——
+     它用的默认模型是 `claude-haiku-4.5`，提示词点了 `pdlc-help`，它照样直接调用 `pdlc-quality` 技能、把报告做了出来，
+     `pdlc-help` 的正文根本没读到，改技能措辞管不到这一层。这是 copilot 默认模型的选技能行为，记作已知限制
+
 ## fixture 布局（曾经的硬约束，现已解除）
 
 **历史**：`pdlc-implement` 的守卫早期只在一份**写死的路径清单**下找测试
