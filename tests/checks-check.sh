@@ -240,6 +240,11 @@ assert_err "意外全绿要提示阻塞" "意外全绿"
 P6="$(new_proj 'unit: "no-such-command-xyz"')"
 run --red "$P6"
 assert_out "命令跑不了不算红灯" '{"red_verified":null}'
+P7="$(new_proj 'unit: "kill -9 $$"')"
+run --red "$P7"
+assert_out "测试进程被信号杀掉（退出 137）不算红灯" '{"red_verified":null}'
+run --only unit "$P7"
+assert_out "  非红灯模式下照常判 false" '{"tests_pass":false}'
 
 echo "Test: 覆盖率命令必须能因覆盖率不足而失败（Go 没有达标线参数）"
 # go test -cover / -coverprofile 只打印覆盖率，覆盖率再低也退出 0；go tool cover 同样只是打印。
