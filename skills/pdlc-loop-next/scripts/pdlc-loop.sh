@@ -89,16 +89,30 @@ command -v jq >/dev/null 2>&1 || die "需要 jq"
 
 # 下一步映射的唯一实现（--next 直接打印它；/pdlc-loop-next 与 /pdlc-loop-run 都调 --next）：以 next_step 为主键，blocked_reason / 终态优先。
 # next_step 缺失或为 null → blocked：收敛段里没有阶段会合法写出 null，那只可能是状态残缺。
+# done 只有两种：已发布（ship_done / deploy_done），或评审真的通过了——current_stage=review（旧版 /pdlc-feature 写 feature）、
+# ok 是布尔 true、没有哪项 check 不是 true / null。以前只看 next_step=pdlc-ship 就算收敛：tdd 阶段写错下一跳、
+# implement 红了却写 pdlc-ship，都被报成「收敛、待发布」；其它 _done（旧版写法，分不清是否已发布）也直接当完成。
+NEXT_JQ='
+  def cs: (.current_stage // "");
+  def lpr: (.last_phase_result // {});
+  def badchecks: [lpr.checks // {} | if type == "object" then (to_entries[] | select(.value != true and .value != null) | .key) else "checks 不是对象" end];
+  if (lpr | type) != "object" then {t: "blocked", why: "last_phase_result 不是对象"}
+  elif (lpr.blocked_reason // null) != null then {t: "blocked", why: (lpr.blocked_reason | tostring)}
+  elif cs == "ship_done" or cs == "deploy_done" then {t: "done", why: "released"}
+  elif (cs | endswith("_done")) then {t: "blocked", why: "current_stage=\(cs) 是旧版终态写法，分不清是否已发布——需人确认"}
+  else (.next_step // "null") as $ns
+    | if ($ns == "pdlc-tdd" or $ns == "pdlc-implement" or $ns == "pdlc-review") then {t: $ns}
+      elif $ns == "pdlc-ship" then
+        if (cs == "review" or cs == "feature") and lpr.ok == true and (badchecks | length) == 0 then {t: "done", why: "reviewed"}
+        else {t: "blocked", why: "next_step=pdlc-ship，但不是评审通过的状态（current_stage=\(cs)、ok=\(lpr.ok | tojson)\(if (badchecks | length) > 0 then "、未通过的检查：" + (badchecks | join("、")) else "" end)）——需人工"} end
+      else {t: "blocked", why: "next_step=\($ns | tojson) 不在收敛段（pdlc-tdd / pdlc-implement / pdlc-review / pdlc-ship）"} end
+  end'
+next_why() {  # next_why <状态文件> → blocked / done 的原因（解析不了时给出固定说明）
+    jq -r "$NEXT_JQ | .why // empty" "$1" 2>/dev/null || echo "状态文件无法解析（被写坏或被删除）"
+}
 compute_next() {
     local n
-    n="$(jq -r '
-      if (.last_phase_result.blocked_reason // null) != null then "blocked"
-      elif ((.current_stage // "") | endswith("_done")) then "done"
-      else (.next_step // "null") as $ns
-        | if ($ns == "pdlc-tdd" or $ns == "pdlc-implement" or $ns == "pdlc-review") then $ns
-          elif ($ns == "pdlc-ship" or $ns == "pdlc-deploy") then "done"
-          else "blocked" end
-      end' "$1" 2>/dev/null)"
+    n="$(jq -r "$NEXT_JQ | .t" "$1" 2>/dev/null)"
     case "$n" in
         pdlc-tdd|pdlc-implement|pdlc-review|done|blocked) printf '%s\n' "$n" ;;
         *) printf 'blocked\n' ;;
@@ -263,7 +277,8 @@ case "$PLATFORM" in
         [[ -n "$CMD_TPL" ]] || die "custom 平台要用 --cmd 给出每一步执行的命令模板"
         case "$CMD_TPL" in *"{stage}"*) ;; *) die "--cmd 模板缺 {stage}（tdd / implement / review）" ;; esac
         case "$CMD_TPL" in *"{id}"*) ;; *) die "--cmd 模板缺 {id}（功能ID）" ;; esac
-        case "$CMD_TPL" in *--autonomous*) ;; *) die "--cmd 模板要带 --autonomous：无人值守时模型不能停下来问人" ;; esac ;;
+        case "$CMD_TPL" in *--autonomous*) ;; *) die "--cmd 模板要带 --autonomous：无人值守时模型不能停下来问人" ;; esac
+        case "$CMD_TPL" in *'"{dir}"'*|*"'{dir}'"*) die "--cmd 里的 {dir} 不要加引号：它已按 shell 规则转义，再包一层引号，路径里的空格、& 等会多出反斜杠" ;; esac ;;
     "") die "缺 --platform（claude / codex / custom）" ;;
     *)  die "未知平台 '$PLATFORM'（只支持 claude / codex / custom）" ;;
 esac
@@ -325,11 +340,14 @@ if [[ "$DRY_RUN" -eq 0 ]]; then
 fi
 
 
+valid_id() { [[ "$1" =~ ^[FB][0-9]{8}-([0-9]{6}|[0-9]{2})$ ]]; }
 if [[ "$READY" -eq 1 ]]; then
     for f in "$STATE_DIR"/*.json; do
         [[ -f "$f" ]] || continue
         b="$(basename "$f" .json)"
         case "$b" in _*|statusline) continue ;; esac
+        # 文件名会被拼进要执行的命令（custom 平台的 {id}），不是功能ID 形状的一律不收
+        valid_id "$b" || { echo "⚠️ 跳过 ${b}.json：文件名不是功能ID（F/B<YYYYMMDD>-<HHMMSS>）" >&2; continue; }
         case "$(compute_next "$f")" in pdlc-tdd|pdlc-implement|pdlc-review) IDS="$IDS $b" ;; esac
     done
     if [[ -z "$IDS" ]]; then
@@ -338,6 +356,7 @@ if [[ "$READY" -eq 1 ]]; then
     fi
 fi
 for id in $IDS; do
+    valid_id "$id" || die "功能ID「${id}」不合法（F/B<YYYYMMDD>-<HHMMSS>）"
     [[ -f "$STATE_DIR/$id.json" ]] || die "状态机不存在：$STATE_DIR/$id.json"
 done
 
@@ -352,10 +371,16 @@ skill_model() {  # skill frontmatter 的 recommended_model（驱动从 bin/ 或�
         [[ -f "$f" ]] && { sed -n 's/^recommended_model: *//p' "$f" | head -1; return 0; }
     done
 }
-custom_cmd() {  # custom_cmd <阶段短名> <ID> <工作目录> → 展开 --cmd 模板；{dir} 按 shell 引号展开（路径可能含空格）
-    local t="$CMD_TPL" q
-    q="$(printf '%q' "$3")"
-    t="${t//"{stage}"/$1}"; t="${t//"{id}"/$2}"; t="${t//"{dir}"/$q}"
+subst_all() {  # subst_all <文本> <占位符> <替换> → 逐个替换；不用 ${t//…/…}：bash 5.2 起替换串里的 & 会被换成匹配到的文本
+    local t="$1" out=""
+    while [[ "$t" == *"$2"* ]]; do out="$out${t%%"$2"*}$3"; t="${t#*"$2"}"; done
+    printf '%s' "$out$t"
+}
+custom_cmd() {  # custom_cmd <阶段短名> <ID> <工作目录> → 展开 --cmd 模板；{id} {dir} 按 shell 引号转义（路径可能含空格）
+    local t="$CMD_TPL"
+    t="$(subst_all "$t" "{stage}" "$1")"
+    t="$(subst_all "$t" "{id}" "$(printf '%q' "$2")")"
+    t="$(subst_all "$t" "{dir}" "$(printf '%q' "$3")")"
     printf '%s\n' "$t"
 }
 platform_cmd() {  # platform_cmd <阶段短名> <ID> <工作目录> → 打印将执行的命令
@@ -387,14 +412,21 @@ if [[ "$DRY_RUN" -eq 1 ]]; then
         next="$(compute_next "$STATE_DIR/$id.json")"
         case "$next" in
             done)
-                echo "[$id] ✅ 已收敛到 review_done（或更后），无需再跑" ;;
+                if [[ "$(next_why "$STATE_DIR/$id.json")" == released ]]; then echo "[$id] ✅ 已发布，无需再跑"
+                else echo "[$id] ✅ 评审通过、待发布（next_step=pdlc-ship），无需再跑"; fi ;;
             blocked)
-                reason="$(jq -r '.last_phase_result.blocked_reason // empty' "$STATE_DIR/$id.json" 2>/dev/null)"
-                echo "[$id] ⛔ blocked：${reason:-（状态机无法解析、结构残缺 / 缺 next_step，或 next_step 超出收敛段——需人工）}"
+                reason="$(next_why "$STATE_DIR/$id.json")"
+                echo "[$id] ⛔ blocked：${reason:-（状态机无法解析或结构残缺——需人工）}"
                 [[ "$worst" -lt 2 ]] && worst=2 ;;
             *)
                 wd="$PROJECT"
-                [[ "$PARALLEL" -gt 1 ]] && wd="$PROJECT/.worktrees/pdlc-loop/$id"
+                if [[ "$PARALLEL" -gt 1 ]]; then
+                    # 与真跑一致：只依赖本次运行里的一个功能时，在它的 worktree 里接着跑
+                    rdeps=""; for d in $(deps_of "$id"); do in_run "$d" && rdeps="$rdeps $d"; done
+                    # shellcheck disable=SC2086  # rdeps 按空白拆
+                    set -- $rdeps
+                    if [[ $# -eq 1 ]]; then wd="$PROJECT/.worktrees/pdlc-loop/$1"; else wd="$PROJECT/.worktrees/pdlc-loop/$id"; fi
+                fi
                 echo "[$id] 下一步 $next → 将执行：$(platform_cmd "${next#pdlc-}" "$id" "$wd")" ;;
         esac
     done
@@ -406,6 +438,11 @@ mkdir -p "$STORE" || die "无法创建运行记录目录 $STORE"
 LOCK="$STORE/lock"
 if ! mkdir "$LOCK" 2>/dev/null; then
     other="$(cat "$LOCK/pid" 2>/dev/null)"
+    # 锁目录在、pid 还没写：可能是另一个循环刚 mkdir 完。等它写 pid，别立刻当成死锁接管
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+        [[ -n "$other" ]] && break
+        sleep 0.2; other="$(cat "$LOCK/pid" 2>/dev/null)"
+    done
     if [[ -n "$other" ]] && kill -0 "$other" 2>/dev/null; then
         die "这个项目已有一个循环在跑（进程 ${other}）。两个循环同时写同一批状态机会互相覆盖"
     fi
@@ -462,21 +499,25 @@ finish() {  # finish <ID> <状态> <退出码> <说明> [当前阶段]
 run_feature() {  # run_feature <ID> <工作目录>（后台子进程）
     trap - EXIT INT TERM
     local id="$1" wd="$2" state="$2/docs/.pdlc-state/$1.json" log="$RUN_DIR/$1.log"
-    local step=0 next short before after okv reason m t0
+    local step=0 next short before after okv reason m t0 lpr_before lpr_after lstage want
     rec_upd "$id" --argjson t "$(now)" '.started_ts=$t'
     while :; do
         next="$(compute_next "$state")"
         case "$next" in
             done)
-                finish "$id" "done" 0 "✅ 收敛到 review_done（next_step=pdlc-ship）——交人工决定 /pdlc-ship" "$(jq -r '.current_stage // ""' "$state")" ;;
+                if [[ "$(next_why "$state")" == released ]]; then
+                    finish "$id" "done" 0 "✅ 已发布（current_stage=$(jq -r '.current_stage' "$state")），无事可做" "$(jq -r '.current_stage // ""' "$state")"
+                fi
+                finish "$id" "done" 0 "✅ 评审通过、待发布（next_step=pdlc-ship）——交人工决定 /pdlc-ship" "$(jq -r '.current_stage // ""' "$state")" ;;
             blocked)
-                reason="$(jq -r '.last_phase_result.blocked_reason // empty' "$state" 2>/dev/null)"
-                finish "$id" blocked 2 "⛔ blocked：${reason:-状态机无法解析、结构残缺 / 缺 next_step，或 next_step 超出收敛段——需人工}" ;;
+                reason="$(next_why "$state")"
+                finish "$id" blocked 2 "⛔ blocked：${reason:-状态机无法解析或结构残缺——需人工}" ;;
         esac
         step=$((step + 1))
         [[ "$step" -gt "$MAX_STEPS" ]] && finish "$id" capped 3 "🛑 达步数上限（${MAX_STEPS}）——停机防空转。下一步本该是 $next"
         short="${next#pdlc-}"
         before="$(jq -r '.current_stage // ""' "$state")"
+        lpr_before="$(jq -c '.last_phase_result // null' "$state" 2>/dev/null)"
         rec_upd "$id" --arg stage "$before" --arg sk "$short" --argjson s "$step" --argjson t "$(now)" '.stage=$stage | .skill=$sk | .steps=$s | .step_started_ts=$t'
         echo "[$id] ▶ 第 $step 步：pdlc-${short}（当前 stage=${before}）"
         printf '\n===== 第 %s 步 pdlc-%s · %s =====\n' "$step" "$short" "$(date '+%F %T')" >> "$log"
@@ -495,14 +536,33 @@ run_feature() {  # run_feature <ID> <工作目录>（后台子进程）
         fi || { log_step "$id" "$short" "$before" "$before" error "$t0"
                 finish "$id" error 4 "❌ $PLATFORM 命令非零退出（pdlc-${short}）——停机，见日志 $log" "$before"; }
         # 状态机是唯一真源，不信平台的输出
-        okv="$(jq -r '.last_phase_result.ok // "null"' "$state" 2>/dev/null)"
+        if ! jq -e 'type == "object"' "$state" >/dev/null 2>&1; then
+            log_step "$id" "$short" "$before" "" blocked "$t0"
+            finish "$id" blocked 2 "⛔ fail-stop：状态文件无法解析（被写坏或被删除）——见日志 $log" "$before"
+        fi
+        # ok 必须是布尔 true：jq -r 把字符串 "true" 也打成 true，以前就这样放过去了
+        okv="$(jq -r '(.last_phase_result.ok == true) | tostring' "$state" 2>/dev/null)"
         after="$(jq -r '.current_stage // ""' "$state" 2>/dev/null)"
         if [[ "$okv" != true ]]; then
             log_step "$id" "$short" "$before" "$after" blocked "$t0"
-            finish "$id" blocked 2 "⛔ fail-stop：$(jq -r '.last_phase_result.blocked_reason // "last_phase_result.ok 不是 true"' "$state" 2>/dev/null)" "$after"
+            finish "$id" blocked 2 "⛔ fail-stop：$(jq -r '.last_phase_result.blocked_reason // "last_phase_result.ok 不是 true（布尔）"' "$state" 2>/dev/null)" "$after"
         fi
-        # ok=true 却有 check 为 false：状态自相矛盾，按 checks 为准停下，不往下一阶段推
-        badck="$(jq -r '[.last_phase_result.checks // {} | objects | to_entries[] | select(.value == false) | "checks.\(.key)=false"] | join("、")' "$state" 2>/dev/null)"
+        # 这一步必须写出本阶段的结果：last_phase_result 与调用前一字不差 = 模型只改了 current_stage / next_step，
+        # 旧的 ok=true 是上一阶段的；写了 stage 就必须是本步的阶段
+        lpr_after="$(jq -c '.last_phase_result // null' "$state" 2>/dev/null)"
+        lstage="$(jq -r '.last_phase_result.stage // empty' "$state" 2>/dev/null)"
+        want="$short"; [[ "$short" == implement ]] && want=impl
+        if [[ "$lpr_after" == "$lpr_before" ]]; then
+            log_step "$id" "$short" "$before" "$after" stale "$t0"
+            finish "$id" blocked 2 "⛔ fail-stop：pdlc-${short} 没有写出本阶段结果（last_phase_result 与调用前完全相同），ok=true 是上一阶段留下的" "$after"
+        fi
+        if [[ -n "$lstage" && "$lstage" != "$want" && ! ( "$want" == impl && "$lstage" =~ ^(implement|implementation)$ ) ]]; then
+            log_step "$id" "$short" "$before" "$after" stale "$t0"
+            finish "$id" blocked 2 "⛔ fail-stop：本步是 pdlc-${short}，last_phase_result.stage 却是 ${lstage}——结果不是这一步写的" "$after"
+        fi
+        # ok=true 却有 check 不是 true / null（false、字符串 "false"、数字……，或 checks 根本不是对象）：
+        # 状态自相矛盾，按 checks 为准停下，不往下一阶段推
+        badck="$(jq -r '.last_phase_result.checks // {} | if type == "object" then [to_entries[] | select(.value != true and .value != null) | "checks.\(.key)=\(.value | tojson)"] | join("、") else "checks 不是对象（\(type)）" end' "$state" 2>/dev/null)"
         if [[ -n "$badck" ]]; then
             log_step "$id" "$short" "$before" "$after" contradiction "$t0"
             finish "$id" blocked 2 "⛔ fail-stop：ok=true 但 ${badck}——状态与检查结果矛盾，以 checks 为准" "$after"
@@ -519,6 +579,16 @@ run_feature() {  # run_feature <ID> <工作目录>（后台子进程）
 committed() {  # 状态文件已入库且与 HEAD 一致（worktree 从 HEAD 建，看得到的只有入库的版本）
     git -C "$PROJECT" ls-files --error-unmatch "docs/.pdlc-state/$1.json" >/dev/null 2>&1 &&
         git -C "$PROJECT" diff --quiet HEAD -- "docs/.pdlc-state/$1.json" 2>/dev/null
+}
+wt_behind() {  # wt_behind <ID> <worktree> → worktree 里这份状态落后于主线、或与主线分叉时返回 0
+    # 合理的情况只有一种：worktree 的 history 是主线 history 的延续（上次在这里跑到一半，还没合回主线）。
+    # 主线比它新（上次的结果已合并、主线又往前走了），在旧 worktree 里接着跑会把做完的阶段重做一遍
+    local w="$2/docs/.pdlc-state/$1.json"
+    [[ -f "$w" ]] || return 0
+    ! jq -e -n --slurpfile m "$STATE_DIR/$1.json" --slurpfile w "$w" \
+        '($m[0].history // []) as $a | ($w[0].history // []) as $b
+         | ($a | type) == "array" and ($b | type) == "array" and ($b | length) >= ($a | length) and $b[0:($a | length)] == $a' \
+        >/dev/null 2>&1
 }
 ensure_worktree() {  # ensure_worktree <ID> → 打印 worktree 路径；失败返回 1
     local id="$1" path="$PROJECT/.worktrees/pdlc-loop/$1" br="pdlc-loop/$1" ex="$COMMON/info/exclude"
@@ -540,16 +610,32 @@ skip() {  # skip <ID> <说明>（主进程里调用）
 pidfile() { printf '%s/.%s.pid' "$RUN_DIR" "$1"; }
 alive_worker() { local p; p="$(cat "$(pidfile "$1")" 2>/dev/null)"; [[ -n "$p" ]] && kill -0 "$p" 2>/dev/null; }
 
+# shellcheck disable=SC2329  # 由 on_interrupt 调用
+proc_tree() {  # proc_tree <pid> → 它和它的全部子孙进程（先父后子）
+    local c
+    echo "$1"
+    for c in $(pgrep -P "$1" 2>/dev/null); do proc_tree "$c"; done
+}
 # shellcheck disable=SC2329  # 由下面的 trap 调用
 on_interrupt() {
-    local id p
+    local id p tree="" q n
     for id in $IDS; do
         if alive_worker "$id"; then
             p="$(cat "$(pidfile "$id")")"
-            pkill -TERM -P "$p" 2>/dev/null
-            kill -TERM "$p" 2>/dev/null
+            # 以前只杀 worker 的直接子进程：custom 的 bash -c、claude / codex 自己起的进程成了孤儿，锁删了它们还在写状态机
+            tree="$tree $(proc_tree "$p" | tr '\n' ' ')"
             rec_upd "$id" --argjson t "$(now)" '.status="stopped" | .rc=4 | .note="被中断" | .finished_ts=$t'
         fi
+    done
+    # shellcheck disable=SC2086  # tree 是空白分隔的 pid 列表
+    [[ -n "${tree// /}" ]] && kill -TERM $tree 2>/dev/null
+    # 确认都退出了再删锁；5 秒还不走的补一刀 KILL
+    for n in $(seq 1 25); do
+        q=""; for p in $tree; do kill -0 "$p" 2>/dev/null && q="$q $p"; done
+        [[ -z "$q" ]] && break
+        # shellcheck disable=SC2086  # q 是空白分隔的 pid 列表
+        [[ "$n" -eq 25 ]] && { echo "⚠️ 这些进程 5 秒内没退出，已强制结束：$q" >&2; kill -KILL $q 2>/dev/null; }
+        sleep 0.2
     done
     jq --argjson t "$(now)" '.finished_ts=$t | .exit_code=130' "$RUN_DIR/run.json" > "$RUN_DIR/run.json.tmp" \
         && mv "$RUN_DIR/run.json.tmp" "$RUN_DIR/run.json"
@@ -618,11 +704,18 @@ while :; do
                 if ! committed "$id" && [[ ! -e "$PROJECT/.worktrees/pdlc-loop/$id/.git" ]]; then
                     skip "$id" "状态文件未提交或有未提交改动，worktree 里看不到最新状态——先提交再并行跑"; started=1; continue
                 fi
+                if [[ -e "$PROJECT/.worktrees/pdlc-loop/$id/.git" ]] && wt_behind "$id" "$PROJECT/.worktrees/pdlc-loop/$id"; then
+                    skip "$id" "上次留下的 worktree .worktrees/pdlc-loop/$id 里的状态落后于主线（或与主线分叉）——在里面接着跑会重做已完成的阶段；合并或 git worktree remove 后再跑"
+                    started=1; continue
+                fi
                 wd="$(ensure_worktree "$id")" || { skip "$id" "建 worktree 失败，见日志 $RUN_DIR/$id.log"; started=1; continue; }
             elif [[ $# -eq 1 ]]; then
                 wd="$(rec_get "$1" .workdir)"
                 if ! committed "$id"; then
                     skip "$id" "状态文件未提交或有未提交改动，依赖 $1 的 worktree 里看不到它——先提交再并行跑"; started=1; continue
+                fi
+                if wt_behind "$id" "$wd"; then
+                    skip "$id" "依赖 $1 的 worktree 里本功能的状态落后于主线（或与主线分叉）——合并后再单独跑本功能"; started=1; continue
                 fi
                 busy=0
                 for o in $IDS; do
