@@ -66,11 +66,17 @@ fi
 #                以前 >- 被当成命令本身交给 bash，等于「写一个名为 - 的空文件」，退出 0，lint 没跑就判通过；
 #                续行则只取第一行，收紧用的参数被悄悄丢掉
 #   DUPLICATE —— 同一个键写了不止一次（各家 YAML 解析器取法不一，取哪个都可能和人的预期不一致）
+#   UNSUPPORTED —— 单行，但 YAML 读出来的不是这串字面量，或者根本不合法：以 & * ! % @ ` { } [ ] , | > 开头的普通值（锚点、别名、
+#                标签、流式集合等）、以「- 」「? 」「: 」开头、普通值里有「冒号加空格」、引号闭合后还跟着注释以外的内容、
+#                双引号里除 \" 与 \\ 以外的转义（\t、\n、\x41… 在 YAML 里另有含义）
+# 冒号后面必须跟空格或行尾才算这个键（lint:true 在 YAML 里是一整个字符串，不是键值对）。
+# tests/checks-check.sh 拿 ruby 的 YAML 解析器逐个对照：脚本照常执行的写法，命令必须和 YAML 读出来的一字不差。
 CMD_MULTILINE="@@pdlc-multiline@@"
 CMD_DUPLICATE="@@pdlc-duplicate@@"
+CMD_UNSUPPORTED="@@pdlc-unsupported@@"
 cmd_of() {
-    awk -v k="$1" -v ML="$CMD_MULTILINE" -v DUP="$CMD_DUPLICATE" '
-        $0 ~ "^"k"[ \t]*:" { n++; if (n == 1) { raw = $0; after = 1 } else after = 0; next }
+    awk -v k="$1" -v ML="$CMD_MULTILINE" -v DUP="$CMD_DUPLICATE" -v UNS="$CMD_UNSUPPORTED" '
+        $0 ~ "^"k"[ \t]*:([ \t]|$)" { n++; if (n == 1) { raw = $0; after = 1 } else after = 0; next }
         after && /^[ \t]/ { if ($0 !~ /^[ \t]*(#|$)/) cont = 1; next }
         { after = 0 }
         END {
@@ -85,7 +91,7 @@ cmd_of() {
                     if (q == "\"" && c == "\\" && i < len) {
                         d = substr(v, i + 1, 1)
                         if (d == "\"" || d == "\\") { out = out d; i++; continue }
-                        out = out c; continue
+                        bad = 1; break
                     }
                     if (c == q) {
                         if (q == "\047" && substr(v, i + 1, 1) == "\047") { out = out c; i++; continue }
@@ -93,11 +99,15 @@ cmd_of() {
                     }
                     out = out c
                 }
+                if (bad) { print UNS; exit }
                 if (!closed || cont) { print ML; exit }
+                rest = substr(v, i + 1)
+                if (rest !~ /^([ \t]+#.*)?[ \t]*$/) { print UNS; exit }
                 v = out
             } else {
                 sub(/[ \t]+#.*$/, "", v); sub(/^#.*$/, "", v); sub(/[ \t]+$/, "", v)
                 if (cont || v ~ /^[|>][-+0-9]*$/) { print ML; exit }
+                if (v ~ /^[&*!%@`{}\[\],|>]/ || v ~ /^[-?:]([ \t]|$)/ || v ~ /:([ \t]|$)/) { print UNS; exit }
             }
             print v
         }' "$YML"
@@ -133,6 +143,11 @@ for item in $ITEMS; do
             echo "· ${item}: 命令跨了多行（| / > 块写法，或值续写到下一行）→ ${key}=null（无法判定，没有执行）" >&2
             unsupported="$unsupported $item"
             ;;
+        "$CMD_UNSUPPORTED")
+            val=null
+            echo "· ${item}: 这种写法 YAML 读出来不是这串命令，或者不是合法 YAML（锚点、标签、普通值里有「冒号加空格」、引号后多出内容、反斜杠转义）→ ${key}=null（无法判定，没有执行）" >&2
+            unsupported="$unsupported $item"
+            ;;
         "$CMD_DUPLICATE")
             val=null
             echo "· ${item}: 这个键在 test-commands.yml 里写了不止一次 → ${key}=null（无法判定，没有执行）" >&2
@@ -144,6 +159,16 @@ for item in $ITEMS; do
             stale="$stale $item"
             ;;
         *)
+            # 先只做语法检查：命令本身有语法错误（多半是写 yml 时引号、括号没配好），跑了也只会得到 bash 的退出码 2，
+            # 记成 false 就成了「检查没过」——其实检查根本没跑。按读不准处理
+            if ! bash -n -c "$cmd" >"$log" 2>&1; then
+                val=null
+                echo "· ${item}: \`${cmd}\` 有语法错误，没有执行 → ${key}=null（无法判定）" >&2
+                sed 's/^/    │ /' "$log" | tail -n 5 >&2
+                unsupported="$unsupported $item"
+                json="${json:+$json,}\"$key\":$val"
+                continue
+            fi
             ( cd "$ROOT" && bash -c "$cmd" ) >"$log" 2>&1 </dev/null
             rc=$?
             if [ "$rc" = 126 ] || [ "$rc" = 127 ]; then
@@ -173,7 +198,7 @@ if [ -n "$stale" ]; then
     echo "⚠️ test-commands.yml 疑似过期：${stale# } 跑不了（126/127 或仍是模板占位），判为「无法判定」而不是「没通过」。补救：/pdlc-test-setup --refresh" >&2
 fi
 if [ -n "$unsupported" ]; then
-    echo "⚠️ test-commands.yml 里 ${unsupported# } 的写法读不准，判为「无法判定」而不是去猜：每一项只写一次，命令写成单行放在冒号后面（需要时用引号包住，长命令可改成调用项目里的脚本）" >&2
+    echo "⚠️ test-commands.yml 里 ${unsupported# } 的写法读不准或命令有语法错误，判为「无法判定」而不是去猜：每一项只写一次，命令写成单行放在冒号后面（需要时用引号包住，长命令可改成调用项目里的脚本）" >&2
 fi
 if [ "$RED" = 1 ] && [ "$json" = '"red_verified":false' ]; then
     echo "⚠️ 意外全绿：新写的测试一条都没失败——测试没约束住待实现的行为（或代码早已存在），本阶段应阻塞交给人判断" >&2

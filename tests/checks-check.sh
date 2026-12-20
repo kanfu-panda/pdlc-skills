@@ -72,7 +72,7 @@ coverage: "for f in one two; do test -n \"$f\" || exit 1; done   # 行尾注释"
 run --only unit,lint,coverage "$P3"
 assert_out "双引号里的 \\\" 还原成 \"、单引号里的 '' 还原成 '，命令完整执行" \
   '{"tests_pass":true,"coverage_pass":true,"lint_clean":true}'
-P4="$(new_proj 'unit: "test \"a\\b\" = '"'"'a\b'"'"'"')"
+P4="$(new_proj 'unit: "test \"a\\b\" = '"'"'a\\b'"'"'"')"
 run --only unit "$P4"
 assert_out "双引号里的 \\\\ 还原成一个反斜杠" '{"tests_pass":true}'
 
@@ -110,6 +110,68 @@ assert_out "单行值后面跟缩进注释仍然照常执行；块写法带注�
 
 run --only lint "$(new_proj 'lint: # 待补')"
 assert_out "冒号后只有注释 = 留空（以前把注释当命令跑，退出 0 判成通过）" '{"lint_clean":null}'
+
+echo "Test: 其它读不准的写法（按 YAML 规范逐类列出：每一类要么照 YAML 的意思读，要么判 null）"
+# 锚点 / 别名 / 标签：YAML 读出来是 true，脚本以前把 &a、*a、!!str 当命令的一部分交给 bash
+PU="$(new_proj 'unit: &a true
+coverage: !!str true
+lint: echo a: b
+e2e: "true" x
+perf: "printf %s \t"
+migration_lint: "exit 0 && (exit 1"')"
+run "$PU"
+assert_out "锚点、标签、普通值里的「冒号加空格」、引号闭合后的多余内容、\\t 等其它转义、语法错误的命令一律 null" \
+  '{"tests_pass":null,"coverage_pass":null,"lint_clean":null,"e2e_pass":null,"perf_pass":null,"migration_safe":null}'
+assert_err "语法错误单独点名，不当成检查没过" "语法错误"
+run --only lint "$(new_proj 'lint:true')"
+assert_out "冒号后没有空格不是键值对（YAML 读成一整个字符串）→ 没配置" '{"lint_clean":null}'
+
+# 与标准 YAML 解析器对照：脚本给出 true / false 时，它执行的命令必须和 ruby 的 YAML 读出来的一字不差；
+# 读不准时判 null 也算对。这样不靠「我想到了哪些写法」，写法清单再漏，对照也兜得住
+echo "Test: 与标准 YAML 解析器对照（本机有 ruby 时）"
+if command -v ruby >/dev/null 2>&1 && ruby -ryaml -e '' >/dev/null 2>&1; then
+    agreed=0
+    nonnull=0
+    while IFS= read -r -d '' sample; do
+        D="$(new_proj "$sample")"
+        want="$(ruby -ryaml -e '
+            begin
+              h = YAML.load(File.read(ARGV[0]))
+              v = h.is_a?(Hash) ? h["lint"] : nil
+              print(v.is_a?(String) || v == true || v == false || v.is_a?(Numeric) ? "S:" + v.to_s : "N")
+            rescue Exception
+              print "E"
+            end' "$D/docs/00_standards/test-commands.yml")"
+        run --only lint "$D"
+        if [ "$OUT" = '{"lint_clean":null}' ]; then
+            agreed=$((agreed + 1))
+            continue
+        fi
+        nonnull=$((nonnull + 1))
+        # shellcheck disable=SC2016  # 反引号是 stderr 里的字面字符
+        got="$(sed -n 's/^· lint: `\(.*\)` → exit [0-9]* → .*$/\1/p' <<< "$ERR")"
+        if [ "$want" = "S:$got" ]; then
+            agreed=$((agreed + 1))
+        else
+            bad "与 YAML 不一致：样例「${sample}」" "脚本执行了「${got}」，ruby 读出「${want}」"
+        fi
+    done < <(printf '%s\0' \
+        'lint: true' 'lint: "true"' "lint: 'true'" 'lint:   true   ' 'lint:	true' 'lint : true' \
+        'lint: true # 注释' 'lint: "true"  # 注释' "lint: 'true'	# 注释" 'lint: true#不是注释' \
+        'lint: test "a  b" = "a  b"' 'lint: "test \"a b\" = \"a b\""' "lint: 'test ''x'' = x'" \
+        'lint: "test \\ = \\"' "lint: 'test \\ = \\'" 'lint: "a\\b"' 'lint: test a#b = a#b' \
+        'lint: "true # 引号里不是注释"' 'lint: echo "x #y"' 'lint: test x = "y: z"' 'lint: 0' 'lint: 1.5' \
+        'lint: ~' 'lint: null' 'lint:' 'lint: ""' "lint: ''" 'lint: # 只有注释' \
+        $'lint: >-\n  true' $'lint: |\n  true' $'lint: true\n  && false' $'lint: "true\n  x"' \
+        $'lint: "false"\nlint: "true"' $'---\nlint: true' $'unit: x\nlint: true\ncoverage: y' $'lint: true\n\nunit: x' \
+        'lint: &a true' 'lint: *a' 'lint: !!str true' 'lint: [true]' 'lint: {a: b}' 'lint: - true' 'lint: ? x' \
+        'lint: echo a: b' 'lint: "true" x' "lint: 'true'x" 'lint: "a\tb"' 'lint: "a\nb"' 'lint: "a\x41"' \
+        '"lint": true' '  lint: true' $'top:\n  lint: true' 'lint:true' 'LINT: true')
+    if [ "$fail" = 0 ]; then ok "与 YAML 对照：${agreed} 个样例全部一致（其中 ${nonnull} 个照常执行，其余判 null）"; fi
+    if [ "$nonnull" -ge 15 ]; then ok "对照不是靠全判 null 混过去的（${nonnull} 个样例照常执行）"; else bad "照常执行的样例只有 ${nonnull} 个，单行写法被误判成读不准了"; fi
+else
+    echo "  - 跳过：本机没有带 YAML 库的 ruby"
+fi
 
 echo "Test: perf（性能预算，可选项）"
 P5="$(new_proj 'unit: "exit 0"

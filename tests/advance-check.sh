@@ -274,6 +274,55 @@ eq "写源码 → 放行" "" "$(pre "$H" "$H/src/a.sh")"
 printf 'state_write_guard: off\nlint_on_stop: on\n' > "$H/docs/00_standards/pdlc-hooks.yml"
 eq "state_write_guard: off → 放行" "" "$(pre "$H" "$H/docs/.pdlc-state/$FID.json")"
 
+echo "Test: pdlc-guard.sh 读开关——照 YAML 的意思读，读不准就当没开（默认不打扰）"
+# guard_on <yml 内容> → 开着（会拦）输出 on，否则输出 off
+guard_on() {
+    printf '%s\n' "$1" > "$H/docs/00_standards/pdlc-hooks.yml"
+    [ "$(jq -r '.hookSpecificOutput.permissionDecision // empty' <<< "$(pre "$H" "$H/docs/.pdlc-state/$FID.json")")" = deny ] \
+        && echo on || echo off
+}
+eq "On / TRUE / yes（YAML 1.1 都读成真）→ 开" "on on on" \
+    "$(guard_on 'state_write_guard: On') $(guard_on 'state_write_guard: TRUE') $(guard_on 'state_write_guard: yes')"
+eq "加引号的 \"on\"、行尾注释 → 开（意思明确，照旧认）" "on on" \
+    "$(guard_on 'state_write_guard: "on"') $(guard_on 'state_write_guard: on   # 拦直接写')"
+eq "先 on 后 off（YAML 取后一个）→ 不开" off "$(guard_on $'state_write_guard: on\nstate_write_guard: off')"
+eq "缩进在别的键下面（不是顶层开关）→ 不开" off "$(guard_on $'hooks:\n  state_write_guard: on')"
+eq "on 后面还有续行（YAML 读成字符串 \"on x\"）→ 不开" off "$(guard_on $'state_write_guard: on\n  x')"
+eq "块写法 >- → 不开" off "$(guard_on $'state_write_guard: >-\n  on')"
+
+# 与标准 YAML 解析器对照：脚本开了的，ruby 的 YAML 读出来也必须是开（真值，或字符串 on/true/yes）；
+# 反过来，读不准时不开是允许的——护栏读错的安全方向是「不打扰」
+echo "Test: pdlc-guard.sh 与标准 YAML 解析器对照（本机有 ruby 时）"
+if command -v ruby >/dev/null 2>&1 && ruby -ryaml -e '' >/dev/null 2>&1; then
+    g_bad=0; g_on=0
+    while IFS= read -r -d '' sample; do
+        got="$(guard_on "$sample")"
+        want="$(ruby -ryaml -e '
+            begin
+              h = YAML.load(File.read(ARGV[0]))
+              v = h.is_a?(Hash) ? h["state_write_guard"] : nil
+              print((v == true || (v.is_a?(String) && %w[on true yes].include?(v.downcase))) ? "on" : "off")
+            rescue Exception
+              print "off"
+            end' "$H/docs/00_standards/pdlc-hooks.yml")"
+        [ "$got" = on ] && g_on=$((g_on + 1))
+        if [ "$got" = on ] && [ "$want" != on ]; then
+            g_bad=$((g_bad + 1)); bad "护栏与 YAML 不一致：样例「${sample}」" "脚本开了，YAML 读出来是关"
+        fi
+    done < <(printf '%s\0' \
+        'state_write_guard: on' 'state_write_guard: On' 'state_write_guard: ON' 'state_write_guard: yes' 'state_write_guard: true' \
+        'state_write_guard: "on"' "state_write_guard: 'yes'" 'state_write_guard: on # 注释' 'state_write_guard:	on' 'state_write_guard : on' \
+        'state_write_guard: off' 'state_write_guard: no' 'state_write_guard: y' 'state_write_guard: "off"' 'state_write_guard:' \
+        'state_write_guard: on#x' 'state_write_guard:on' '  state_write_guard: on' $'hooks:\n  state_write_guard: on' \
+        $'state_write_guard: on\nstate_write_guard: off' $'state_write_guard: off\nstate_write_guard: on' $'state_write_guard: on\n  x' \
+        $'state_write_guard: >-\n  on' $'state_write_guard: |\n  on' 'state_write_guard: &a on' 'state_write_guard: [on]' \
+        '"state_write_guard": on' '# state_write_guard: on' 'state_write_guard: on x' 'state_write_guard: "on" x')
+    [ "$g_bad" = 0 ] && ok "护栏与 YAML 对照：脚本开着的样例（${g_on} 个），YAML 读出来也都是开"
+    [ "$g_on" -ge 8 ] && ok "对照不是靠全都不开混过去的（${g_on} 个样例开着）" || bad "开着的样例只有 ${g_on} 个"
+else
+    echo "  - 跳过：本机没有带 YAML 库的 ruby"
+fi
+
 echo "Test: pdlc-guard.sh stop——只看本次有改动的状态文件"
 stop() { jq -n --arg c "$1" --argjson a "$2" '{hook_event_name: "Stop", cwd: $c, stop_hook_active: $a}' \
     | CLAUDE_PROJECT_DIR="$1" "$BASH_BIN" "$GUARD" stop; }

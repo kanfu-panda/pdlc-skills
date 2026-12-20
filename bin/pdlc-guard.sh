@@ -30,7 +30,23 @@ PROJ="${CLAUDE_PROJECT_DIR:-}"
 CONF="$PROJ/docs/00_standards/pdlc-hooks.yml"
 [ -f "$CONF" ] || exit 0
 
-enabled() { grep -qE "^[[:space:]]*$1:[[:space:]]*[\"']?(on|true|yes)[\"']?[[:space:]]*(#.*)?$" "$CONF"; }
+# 开关只认顶层、单行、只写一次的 key: on —— on / true / yes 不分大小写（YAML 1.1 都读成真），可加引号、可跟行尾注释。
+# 读不准的一律当没开（护栏读错的安全方向是「不打扰」）：写了两次、缩进在别的键下、带续行、块写法、冒号后没空格。
+# tests/advance-check.sh 拿 ruby 的 YAML 解析器对照：脚本认为开着的写法，YAML 读出来也必须是开。
+enabled() {
+    awk -v k="$1" '
+        $0 ~ "^"k"[ \t]*:([ \t]|$)" { n++; raw = $0; after = 1; next }
+        after && /^[ \t]/ { if ($0 !~ /^[ \t]*(#|$)/) cont = 1; next }
+        { after = 0 }
+        END {
+            if (n != 1 || cont) exit 1
+            v = raw; sub("^"k"[ \t]*:[ \t]*", "", v)
+            sub(/[ \t]+#.*$/, "", v); sub(/[ \t]+$/, "", v)
+            if (v ~ /^".*"$/ || v ~ /^\047.*\047$/) v = substr(v, 2, length(v) - 2)
+            v = tolower(v)
+            exit !(v == "on" || v == "true" || v == "yes")
+        }' "$CONF"
+}
 
 case "$MODE" in
     pre)
