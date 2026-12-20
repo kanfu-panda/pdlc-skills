@@ -12,6 +12,7 @@
 #   非 0（命令跑起来了，只是没过）            → false
 #   126 / 127、命令为空、仍是模板占位 <…>     → null  （无法判定，多为 yml 过期；绝不能写成 false）
 #   coverage 只有 go test / go tool cover     → null  （覆盖率再低也退出 0，不执行）
+#   --red 下退出码 > 128（被信号杀掉）       → null  （进程被杀不等于测试失败）
 #
 # 为什么要有它：键名、布尔类型、三态映射原先全靠模型读正文自己写，真机上同一 fixture 轮与轮之间
 # 就换一种错法（键名照抄 yml 的 unit / lint、值写成「4 passed, 1 failed」、127 折成 false）。
@@ -44,6 +45,8 @@ done
 
 YML="$ROOT/docs/00_standards/test-commands.yml"
 [ -f "$YML" ] || die "没有 ${YML}，无法判定任何 check（先跑 /pdlc-test-setup）"
+# 读不了（权限）时 awk 取到的是空，会和「留空」混在一起判成未配置；先拦下
+[ -r "$YML" ] || die "读不了 ${YML}（权限？），无法判定任何 check"
 
 if [ "$RED" = 1 ]; then
     ITEMS="unit"
@@ -206,6 +209,9 @@ for item in $ITEMS; do
             rc=$?
             if [ "$rc" = 126 ] || [ "$rc" = 127 ]; then
                 val=null; stale="$stale $item"
+            elif [ "$RED" = 1 ] && [ "$rc" -gt 128 ]; then
+                # 被信号杀掉（137 = kill -9、143 = SIGTERM、超时被杀等）不等于「测试失败」，不能算红灯成立
+                val=null
             elif [ "$rc" = 0 ]; then
                 if [ "$RED" = 1 ]; then val=false; else val=true; fi
             else

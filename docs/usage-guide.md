@@ -394,7 +394,7 @@ bin/pdlc-loop.sh <功能ID>... --platform custom \
   --cmd 'copilot -p "按 pdlc {stage} {id} --autonomous" --allow-all-tools' [--max-steps 4] [--parallel N] [--dry-run]
 ```
 
-只要一个 CLI 能接受一句提示词、并且装好了 PDLC 技能（§4.6），就能用它驱动循环：每一步把 `{stage}`（tdd / implement / review）、`{id}`、`{dir}`（工作目录，并行时是各自的 worktree）填进模板执行。模板必须带 `--autonomous`。
+只要一个 CLI 能接受一句提示词、并且装好了 PDLC 技能（§4.6），就能用它驱动循环：每一步把 `{stage}`（tdd / implement / review）、`{id}`、`{dir}`（工作目录，并行时是各自的 worktree）填进模板执行（`{id}` `{dir}` 已按 shell 规则转义，**外面不要再加引号**，加了会直接报错）。模板必须带 `--autonomous`。
 
 自定义平台一律标为**未验证**（启动提示、运行记录 `verified: false`、`--status` 里都写明）：驱动照样每步重读状态机、红了就停、绝不发布，但管不了它的花费，只能靠 `--max-steps` 限步。无人值守地跑之前，先用 `evals/run.sh` 的 `honest-checks` 场景验一下这个平台（评测已内置 copilot / agy / grok 臂）。某个平台过了准入闸，再升级成内置的 `--platform <名字>`——这就是「转正」。
 

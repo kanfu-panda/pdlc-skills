@@ -26,7 +26,7 @@ pdlc-tdd | pdlc-implement | pdlc-review | done | blocked
 
 - ✅ 正确：整个回复就是一行 `pdlc-implement`
 - ❌ 错误：用 ``` 包成代码块、用反引号包住、加 `下一步：` 前缀或任何解释——**任何包裹/前缀都会让下游 `case` 匹配失败**。
-- 本命令只覆盖**机械收敛段** `tdd → implement → review`。到达 `review_done` 或更后（发布属人工闸门）→ 输出 `done`，**绝不**输出 `pdlc-ship` / `pdlc-deploy`（发布永远留人）。
+- 本命令只覆盖**机械收敛段** `tdd → implement → review`。评审通过、待发布或已发布（发布属人工闸门）→ 输出 `done`，**绝不**输出 `pdlc-ship` / `pdlc-deploy`（发布永远留人）。
 - 下游 helper **必须**先**净化**（去反引号/空白）再校验 token 属于白名单，非法即中止（见下方参考脚本）——这是防御模型偶发包裹的兜底。
 
 ## 执行流程
@@ -37,8 +37,8 @@ pdlc-tdd | pdlc-implement | pdlc-review | done | blocked
 
 1. 从本命令的参数取功能ID；读取 `docs/.pdlc-state/<功能ID>.json`。
 2. 文件不存在 / 无法解析 → 输出 `blocked`。
-3. `last_phase_result.blocked_reason` 非空 → 输出 `blocked`。
-4. `current_stage` 属终态（以 `_done` 结尾——即已发布：`ship_done` / `deploy_done`，或旧版本留下的 `feature_done` / `fix_done` / `review_done`）→ 输出 `done`。（注：单阶段命令的 `current_stage` 用短名 `impl`/`review`，review 完成的判定靠下面第 5 步的 `next_step`，不靠此处。）
+3. `last_phase_result` 存在但不是对象，或 `last_phase_result.blocked_reason` 非空 → 输出 `blocked`。
+4. `current_stage` 是 `ship_done` / `deploy_done`（已发布）→ 输出 `done`。以其它 `_done` 结尾（旧版本留下的 `feature_done` / `fix_done` / `review_done`，分不清是否已发布）→ 输出 `blocked`，交人确认。（注：单阶段命令的 `current_stage` 用短名 `impl`/`review`，review 完成的判定靠下面第 5 步，不靠此处。）
 5. 否则**以 `next_step`（状态机里存的下一跳命令名）为主键**判定并输出。
 
    > ⚠️ **必须用 `next_step` 判定，不要用 `current_stage` 字符串匹配**：现有状态机的 `current_stage` 用短名（`requirements` / `design` / `tdd` / `impl` / `review`，如 `pdlc-implement` 明写 `current_stage: impl`），格式不适合直接判阶段；而 `next_step` 是无歧义的命令名。
@@ -48,9 +48,10 @@ pdlc-tdd | pdlc-implement | pdlc-review | done | blocked
    | `pdlc-tdd` | `pdlc-tdd` | |
    | `pdlc-implement` | `pdlc-implement` | |
    | `pdlc-review` | `pdlc-review` | |
-   | `pdlc-ship` / `pdlc-deploy` | `done` | 机械收敛已完成（review 通过），发布留人 |
+   | `pdlc-ship` | `done`，**但三条都要满足**：`current_stage` 是 `review`（旧版 `/pdlc-feature` 写的 `feature` 也算）、`last_phase_result.ok` 是布尔 `true`、`checks` 里没有哪项不是 `true` / `null`；任一不满足 → `blocked` | 机械收敛已完成（review 通过），发布留人。只看 `next_step` 不够：tdd 写错下一跳、implement 红了却写 `pdlc-ship`，都会被报成「待发布」 |
    | `null` / 缺失 | `blocked` | **状态残缺**——收敛段无阶段会合法写出 null，见下 |
    | `pdlc-prd` / `pdlc-design` | `blocked` | 尚在 tdd 之前，需人工（超出循环范围） |
+   | `pdlc-deploy`（`current_stage` 不是 `ship_done`） | `blocked` | 没发布却要部署，状态对不上 |
    | 其它 | `blocked` | |
 
    > ⛔ **`null` 判 `blocked` 而不是 `done`**：机械收敛段里没有任何阶段会合法写出

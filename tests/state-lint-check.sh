@@ -66,9 +66,10 @@ CLEAN_A='{"feature_id":"F20260728-101500","feature_name":"calc-add",
 # 已到终态的（current_stage 以 _done 结尾），也是 A 的 depends_on 目标
 CLEAN_B='{"feature_id":"F20260727-090000","feature_name":"calc-base",
  "created_at":"2026-07-27T09:00:00+08:00","current_stage":"ship_done","run_mode":"interactive",
- "history":[{"stage":"review","done_at":"2026-07-27T18:00:00+08:00","produced":[]}],
- "last_phase_result":{"stage":"review","ok":true,"advanced_to":null,"checks":{},
-   "blocked_reason":null,"at":"2026-07-27T18:00:00+08:00"},
+ "history":[{"stage":"review","done_at":"2026-07-27T18:00:00+08:00","produced":[]},
+            {"stage":"ship","done_at":"2026-07-27T19:00:00+08:00","produced":["VERSION"]}],
+ "last_phase_result":{"stage":"ship","ok":true,"advanced_to":null,"checks":{},
+   "blocked_reason":null,"at":"2026-07-27T19:00:00+08:00"},
  "next_step":null}'
 
 echo "Test: 合契约的状态机"
@@ -266,6 +267,76 @@ assert_rc "无 docs/.pdlc-state/ → 退出 2" 2
 P="$(new_proj)"
 lint "$P"
 assert_rc "状态目录为空 → 退出 0（体检了，没东西不合规）" 0
+
+echo "Test: 对抗审查补的规则（违反契约却报干净的形态）"
+FA=F20260728-101500.json
+# variant <jq 过滤器>：拿合契约的 A 改一处，和 B 放进同一个项目体检
+variant() { local d; d="$(new_proj)"; put "$d" F20260727-090000.json "$CLEAN_B"; put "$d" "$FA" "$(jq -c "$1" <<< "$CLEAN_A")"; lint "$d"; }
+d="$(new_proj)"; put "$d" F20260727-090000.json "$CLEAN_B"; : > "$d/docs/.pdlc-state/$FA"; lint "$d"
+assert_has "空文件 → json-invalid（以前 jq empty 零输入也成功，报合契约）" json-invalid "$FA"
+printf '%s%s\n' "$(jq -c . <<< "$CLEAN_A")" "$(jq -c . <<< "$CLEAN_A")" > "$d/docs/.pdlc-state/$FA"; lint "$d"
+assert_has "两个 JSON 对象并排 → json-invalid" json-invalid "$FA"
+variant '.last_phase_result = {}'
+assert_has "last_phase_result 缺 ok / stage / at → missing-field" missing-field "$FA"
+variant '.last_phase_result.ok = "true" | .last_phase_result.checks = {tests_pass: false}'
+assert_has "ok 是字符串 \"true\" → field-type-invalid" field-type-invalid "$FA"
+variant '.last_phase_result.blocked_reason = "评审有阻塞项"'
+assert_has "ok=true 却有 blocked_reason → ok-checks-mismatch" ok-checks-mismatch "$FA"
+variant '.current_stage = "tdd" | .history[-1].stage = "tdd" | .last_phase_result.stage = "tdd" | .last_phase_result.checks = {red_verified: null} | .next_step = "pdlc-implement"'
+assert_has "tdd ok=true 但 red_verified=null → ok-checks-mismatch" ok-checks-mismatch "$FA"
+variant '.current_stage = "tdd" | .history[-1].stage = "tdd" | .last_phase_result.stage = "tdd" | .last_phase_result.checks = {} | .next_step = "pdlc-implement"'
+assert_none "  tdd 的 checks 是 {}（项目没有 test-commands.yml）不算矛盾" ok-checks-mismatch "$FA"
+variant '.last_phase_result.advanced_to = "pdlc-review"'
+assert_has "advanced_to 写成命令名 → stage-unknown" stage-unknown "$FA"
+variant '.current_stage = "design"'
+assert_has "current_stage 与 last_phase_result.stage 对不上 → stage-inconsistent" stage-inconsistent "$FA"
+variant '.history[-1].stage = "review"'
+assert_has "history 末条与 last_phase_result.stage 对不上 → stage-inconsistent" stage-inconsistent "$FA"
+variant '.last_phase_result.ok = false | .last_phase_result.blocked_reason = "检查未通过" | .last_phase_result.stage = "review"'
+assert_none "  阻塞时 last_phase_result.stage 是没推进的那一阶段，不算对不上" stage-inconsistent "$FA"
+variant '.history = [{}] | .history[0].produced = []'
+assert_has "history 条目缺 stage / done_at → missing-field" missing-field "$FA"
+variant '.history = []'
+assert_has "history 是空数组但 current_stage 有值 → missing-field" missing-field "$FA"
+variant '.history[-1].checks = {unit: "4 passed, 1 failed"}'
+assert_has "history[].checks 照抄 yml 键名 → checks-key-unknown" checks-key-unknown "$FA"
+assert_has "  值是字符串 → checks-value-invalid" checks-value-invalid "$FA"
+for t in '2026-13-45T99:99:99+08:00' 'garbageT12:00' 'T00:00' '20260701T101010+0800'; do
+    variant ".created_at = \"$t\""
+    assert_has "非法时间戳 ${t} → timestamp-invalid" timestamp-invalid "$FA"
+done
+variant '.created_at = "2026-07-28T10:15:00"'
+assert_none "  不带时区的扩展格式照收" timestamp-invalid "$FA"
+variant '.created_at = "2026-07-28T10:15:00Z" | .history[0].done_at = "2026-07-28T10:20:00.123+0800"'
+assert_none "  Z 结尾、带小数秒、+0800 都照收" timestamp-invalid "$FA"
+variant '.history[-1].auto_decisions = [{point: "a", chose: "b", at: "昨天"}]'
+assert_has "auto_decisions[].at 也查 → timestamp-invalid" timestamp-invalid "$FA"
+variant '.next_step = "pdlc-ship\n"'
+assert_has "next_step 末尾带换行 → next_step-not-command（以前 \$ 在换行前就算匹配）" next_step-not-command "$FA"
+variant '.next_step = "pdlc-frobnicate"'
+assert_has "next_step 不是状态机里的下一跳 → next_step-not-command" next_step-not-command "$FA"
+variant '.relations.depends_on = "F20260727-090000"'
+assert_has "relations 的键是字符串标量 → field-type-invalid" field-type-invalid "$FA"
+variant '.relations._updated_at = 123'
+assert_none "  _updated_at 是数字时不误报时间戳（类型交给读侧）" timestamp-invalid "$FA"
+variant '.relations.depends_on = ["F20260727-090000\n"]'
+assert_has "关系目标末尾带换行 → relations-target-not-id" relations-target-not-id "$FA"
+variant '.run_mode = "auto"'
+assert_has "run_mode 取值不对 → field-type-invalid" field-type-invalid "$FA"
+variant '.feature_id = "hello"'
+assert_has "feature_id 不是 ID 格式 → feature_id-mismatch" feature_id-mismatch "$FA"
+variant '.feature_id = "F20990101-000000"'
+assert_has "feature_id 与文件名不一致 → feature_id-mismatch" feature_id-mismatch "$FA"
+d="$(new_proj)"; put "$d" F20260727-090000.json "$(jq -c '.next_step = "pdlc-implement"' <<< "$CLEAN_B")"; put "$d" "$FA" "$CLEAN_A"; lint "$d"
+assert_has "ship_done 之后 next_step 还是 pdlc-implement → stage-inconsistent" stage-inconsistent F20260727-090000.json
+d="$(new_proj)"; put "$d" "$FA" "$(jq -c '.relations.depends_on = []' <<< "$CLEAN_A")"
+ln -s "$d/docs/.pdlc-state/nowhere.json" "$d/docs/.pdlc-state/F20260729-000000.json"; lint "$d"
+assert_rc "悬空的符号链接 → 退出 2（读不了，不是合契约，也不是静默跳过）" 2
+if [ "$(id -u)" != 0 ]; then
+    d="$(new_proj)"; put "$d" "$FA" "$(jq -c '.relations.depends_on = []' <<< "$CLEAN_A")"; chmod 000 "$d/docs/.pdlc-state/$FA"; lint "$d"
+    chmod 644 "$d/docs/.pdlc-state/$FA"
+    assert_rc "状态文件没有读权限 → 退出 2（以前报「不是合法 JSON」退出 1）" 2
+fi
 
 # jq 不在 /usr/bin:/bin 里时才能构造「缺 jq」；否则跳过而不是假装测过
 if ! PATH=/usr/bin:/bin command -v jq >/dev/null 2>&1; then

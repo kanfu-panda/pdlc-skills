@@ -27,17 +27,20 @@
 <!-- finding-codes:start -->
 | 代码 | 判定 | 读侧怎么处理 |
 |---|---|---|
-| `json-invalid` | 文件不是合法 JSON | 跳过该文件，列入体检块 |
-| `missing-field` | 缺 `feature_id` / `current_stage` / `history` / `next_step` / `created_at` 之一 | 用到该字段的指标，对这份文件记「不可判」 |
-| `field-type-invalid` | 字段在、类型不对（如 `current_stage` 不是字符串、`history` 不是数组、`last_phase_result` 不是对象、history 条目不是对象） | **按缺失处理**：用到它的指标对这份文件记「不可判」。类型不对的时间戳不再另报 `timestamp-no-time` |
+| `json-invalid` | 文件不是合法 JSON，或不是恰好一个 JSON 值（空文件、几个对象并排） | 跳过该文件，列入体检块 |
+| `missing-field` | 缺 `feature_id` / `current_stage` / `history` / `next_step` / `created_at` 之一；`last_phase_result` 缺 `ok` / `stage` / `at`；history 条目缺 `stage` / `done_at`；`history` 是空数组 | 用到该字段的指标，对这份文件记「不可判」；缺 `ok` 时不判本阶段成败 |
+| `field-type-invalid` | 字段在、类型或取值不对（如 `current_stage` 不是字符串、`history` 不是数组、`last_phase_result` 不是对象、history 条目不是对象、`ok` 不是布尔、`run_mode` 不是 interactive / autonomous、`relations` 的键不是数组） | **按缺失处理**：用到它的指标对这份文件记「不可判」。类型不对的时间戳不再另报 `timestamp-no-time` |
 | `missing-last_phase_result` | 缺 `last_phase_result`（多为旧文件） | 不推断本阶段结果与 checks |
 | `terminal_state-in-instance` | 实例里出现 `terminal_state` | **忽略该字段**，判终态只看 §4 |
 | `non-contract-field` | 其它表外顶层字段（如 `title`） | 忽略 |
 | `stage-alias` | `stage` 用了已知别名 | 可按说明里的 `别名→短名` 归一化计数，**但必须在体检块写明归一化了哪些** |
 | `stage-unknown` | `stage` 既不是短名也不是已知别名 | 单独成行，不并入任何阶段 |
 | `current_stage-unknown` | `current_stage` 既不是短名，也不以 `_done` 结尾 | 该功能归入「❓ 异常」 |
-| `next_step-not-command` | `next_step` 不是纯命令名（如带散文后缀） | 按原文展示，不据此推断下一步 |
+| `stage-inconsistent` | 本阶段成功（`ok=true`）时 `current_stage`、`last_phase_result.stage`、history 末条三者对不上；或已到 `deploy_done` 还有 `next_step`、`ship_done` 的 `next_step` 不是 `pdlc-deploy` / `null` | 以 `current_stage` 为准展示，在体检块点名这份，不据它推断走过哪些阶段 |
+| `next_step-not-command` | `next_step` 不是纯命令名（如带散文后缀），或不是状态机里的下一跳（`pdlc-tdd` / `pdlc-implement` / `pdlc-review` / `pdlc-design` / `pdlc-ship` / `pdlc-deploy`） | 按原文展示，不据此推断下一步 |
 | `timestamp-no-time` | 时间戳只有日期、没有时刻 | 依赖它的**耗时类指标记「不可测」**，不得算成 0 |
+| `timestamp-invalid` | 时间戳不是 ISO 8601 扩展格式（如 `2026-13-45T99:99`、基本格式 `20260701T101010`）；时区可省 | 同 `timestamp-no-time`：耗时类指标记「不可测」 |
+| `feature_id-mismatch` | `feature_id` 不是 `F/B<YYYYMMDD>-<HHMMSS>` 格式，或与文件名不一致 | 关系与悬空判断按文件名算，在体检块点名这份 |
 | `relations-not-object` | `relations` 不是六键对象（如数组） | 这份文件的关系**不入图**，列入体检块 |
 | `relations-unknown-type` | 关系键不在六类之内 | 该键下的关系不入图 |
 | `relations-target-not-id` | 关系目标不是 feature ID（散文、模块路径等） | 该条不入图 |
@@ -45,7 +48,7 @@
 | `id-prefix-mismatch` | 走的是修复流程（有 `fix` 阶段），ID 却不以 `B` 开头 | 缺陷计数按 ID 前缀的契约口径算，同时在体检块点名这份 |
 | `checks-key-unknown` | `last_phase_result.checks` 里有状态机不认的键（如照抄 yml 的 `unit` / `lint`） | 该键当作不存在：对应维度记「无法判定」，**不**按键名猜它对应哪个 check |
 | `checks-value-invalid` | check 的值不是布尔也不是 `null`（如 `"4 passed, 1 failed"`） | 该项记「无法判定」，不从字符串里解析结论 |
-| `ok-checks-mismatch` | `ok=true`，但有 check 为 `false` | **以 checks 为准**：本阶段按未通过展示，在体检块点名这份 |
+| `ok-checks-mismatch` | `ok=true`，但有 check 为 `false`、`blocked_reason` 不为空，或 tdd 阶段 `red_verified` 不是 `true` | **以 checks 为准**：本阶段按未通过展示，在体检块点名这份 |
 | `done-legacy` | `current_stage` 以 `_done` 结尾，但不是 `ship_done` / `deploy_done`（旧版写法） | 按「已走完」展示但标「是否已发布未知」；`/pdlc-ship` 会列出来请人确认 |
 | `second-state-dir` | 仓库根另有一个 `.pdlc-state/` | 本命令只读 `docs/.pdlc-state/`，提示两处并存 |
 <!-- finding-codes:end -->
