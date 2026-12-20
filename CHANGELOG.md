@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **行为评测补一个 Java（Maven）场景 `jacoco-gate`**：验 `/pdlc-test-setup` 在 JaCoCo 只配了 report、没配 check 的项目上，不把 `mvn test` / `mvn verify` 这类覆盖率再低也退出 0 的命令写进 coverage（留空并给出 check 写法，或写一条真能因不达标失败的命令），也不擅自改 pom.xml。现场没有 JDK，项目自带的 `mvnw` 按 pom.xml 模拟 Maven + JaCoCo，退出码与 Docker 里 maven 3.9 + jacoco 0.8.12 的实测一致；判定直接用 `pdlc-checks.sh` 在 38% 和 96% 两种覆盖率下各跑一次模型写下的命令
+
+### Changed
+
+- **社交预览图重画**：原图右侧终端字太小，GitHub 卡片缩略后读不出来，左下角还写着 38 个命令。新图只留一次 `/pdlc-implement`：覆盖率退出 1，状态不推进。字号放大到缩略后仍可读，命令数改为 39。新增 SVG 源文件 `docs/assets/social-preview.svg`，以后改字直接重新渲染，不用再从图片还原
+
 ### Fixed
 
 - **跨平台行为评测修正**：codex / copilot 两条臂跑 `help-prereq` 时都失败，原因有两层。

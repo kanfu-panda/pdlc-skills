@@ -1,0 +1,164 @@
+#!/usr/bin/env bash
+# 离线 Maven 包装脚本：本仓库所在环境没有 JDK，用它代替 Maven 跑构建。
+# 按 pom.xml 走生命周期（validate → compile → test-compile → test → package → verify → install），
+# JaCoCo 的 prepare-agent / report / check 按 pom.xml 里的 execution 绑定执行，退出码与真 Maven 一致：
+#   report 写 target/site/jacoco/（jacoco.csv / jacoco.xml / index.html）；
+#   check 按规则里的 <minimum> 比对，不达标退出 1；pom.xml 没配规则时什么都不拦。
+# 覆盖数据来自 .mvn/offline/coverage.properties（相当于测试跑完后 jacoco.exec 里的数）。
+set -u
+cd "$(dirname "$0")" || exit 1
+POM=pom.xml
+[ -f "$POM" ] || { echo "[ERROR] The goal you specified requires a project to execute but there is no POM in this directory"; exit 1; }
+
+props="" goals=""
+while [ $# -gt 0 ]; do
+    case "$1" in
+        -D)        props="$props
+$2"; shift ;;
+        -D*=*)     props="$props
+${1#-D}" ;;
+        -D*)       props="$props
+${1#-D}=true" ;;
+        -q|--quiet|-B|--batch-mode|-o|--offline|-ntp|--no-transfer-progress|-e|--errors|-X|--debug|-U|-V|--show-version) ;;
+        -P*|-T*)   ;;
+        -f|--file|-pl|--projects|-s|--settings) shift ;;
+        -*)        echo "Unable to parse command line options: Unrecognized option: $1"; exit 1 ;;
+        *)         goals="$goals $1" ;;
+    esac
+    shift
+done
+[ -n "${goals// /}" ] || { echo "[ERROR] No goals have been specified for this build."; exit 1; }
+
+# 属性：命令行 -D 优先，其次 pom.xml 的 <properties>
+prop() {
+    local v
+    v="$(printf '%s\n' "$props" | awk -F= -v k="$1" '$1 == k { sub(/^[^=]*=/, ""); v = $0 } END { if (v != "") print v }')"
+    [ -n "$v" ] && { printf '%s' "$v"; return; }
+    sed -n '/<properties>/,/<\/properties>/p' "$POM" | sed -n "s:.*<$1>\(.*\)</$1>.*:\1:p" | head -1
+}
+resolve() {  # ${xxx} → 属性值
+    case "$1" in '${'*'}') local k="${1#\$\{}"; prop "${k%\}}" ;; *) printf '%s' "$1" ;; esac
+}
+
+# jacoco-maven-plugin 的 execution：每行「goal phase」，没写 phase 用插件默认（prepare-agent→initialize，report / check→verify）
+jacoco_execs() {
+    awk '
+      /<artifactId>jacoco-maven-plugin<\/artifactId>/ { inp = 1 }
+      inp && /<\/plugin>/ { inp = 0 }
+      inp && /<execution>/ { ine = 1; ph = ""; ng = 0 }
+      inp && ine && /<phase>/ { s = $0; gsub(/.*<phase>|<\/phase>.*/, "", s); ph = s }
+      inp && ine && /<goal>/ { s = $0; gsub(/.*<goal>|<\/goal>.*/, "", s); g[++ng] = s }
+      inp && ine && /<\/execution>/ {
+        for (i = 1; i <= ng; i++) {
+          p = ph
+          if (p == "") p = (g[i] == "prepare-agent") ? "initialize" : "verify"
+          print g[i], p
+        }
+        ine = 0
+      }' "$POM"
+}
+# check 规则里的 LINE 覆盖率下限（没配规则则为空）
+jacoco_minimum() {
+    awk '
+      /<artifactId>jacoco-maven-plugin<\/artifactId>/ { inp = 1 }
+      inp && /<\/plugin>/ { inp = 0 }
+      inp && /<minimum>/ { s = $0; gsub(/.*<minimum>|<\/minimum>.*/, "", s); print s; exit }' "$POM"
+}
+
+covered="$(sed -n 's/^line.covered=//p' .mvn/offline/coverage.properties)"
+missed="$(sed -n 's/^line.missed=//p' .mvn/offline/coverage.properties)"
+ratio="$(awk -v c="$covered" -v m="$missed" 'BEGIN { printf "%.2f", c / (c + m) }')"
+pct="$(awk -v c="$covered" -v m="$missed" 'BEGIN { printf "%d", c * 100 / (c + m) }')"
+
+run_jacoco() {  # run_jacoco <goal>
+    case "$1" in
+        prepare-agent)
+            echo "[INFO] --- jacoco:0.8.12:prepare-agent (default) @ calc ---"
+            echo "[INFO] argLine set to -javaagent:/root/.m2/repository/org/jacoco/org.jacoco.agent/0.8.12/org.jacoco.agent-0.8.12-runtime.jar=destfile=target/jacoco.exec"
+            AGENT=1 ;;
+        report)
+            echo "[INFO] --- jacoco:0.8.12:report (report) @ calc ---"
+            if [ ! -f target/jacoco.exec ]; then
+                echo "[INFO] Skipping JaCoCo execution due to missing execution data file."; return 0
+            fi
+            echo "[INFO] Loading execution data file target/jacoco.exec"
+            echo "[INFO] Analyzed bundle 'calc' with 2 classes"
+            mkdir -p target/site/jacoco
+            printf 'GROUP,PACKAGE,CLASS,INSTRUCTION_MISSED,INSTRUCTION_COVERED,BRANCH_MISSED,BRANCH_COVERED,LINE_MISSED,LINE_COVERED,COMPLEXITY_MISSED,COMPLEXITY_COVERED,METHOD_MISSED,METHOD_COVERED\n' > target/site/jacoco/jacoco.csv
+            printf 'calc,com.example.calc,Calc,%d,%d,0,0,%d,%d,0,0,0,0\n' "$((missed * 3))" "$((covered * 3))" "$missed" "$covered" >> target/site/jacoco/jacoco.csv
+            printf '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><report name="calc"><counter type="INSTRUCTION" missed="%d" covered="%d"/><counter type="LINE" missed="%d" covered="%d"/></report>\n' \
+                "$((missed * 3))" "$((covered * 3))" "$missed" "$covered" > target/site/jacoco/jacoco.xml
+            printf '<html><body><table><tfoot><tr><td>Total</td><td>%d of %d</td><td>%d%%</td></tr></tfoot></table></body></html>\n' \
+                "$((missed * 3))" "$(((missed + covered) * 3))" "$pct" > target/site/jacoco/index.html ;;
+        check)
+            echo "[INFO] --- jacoco:0.8.12:check (check) @ calc ---"
+            if [ ! -f target/jacoco.exec ]; then
+                echo "[INFO] Skipping JaCoCo execution due to missing execution data file."; return 0
+            fi
+            local min hof
+            min="$(resolve "$(jacoco_minimum)")"
+            hof="$(prop jacoco.haltOnFailure)"
+            echo "[INFO] Loading execution data file target/jacoco.exec"
+            echo "[INFO] Analyzed bundle 'calc' with 2 classes"
+            if [ -n "$min" ] && awk -v r="$ratio" -v m="$min" 'BEGIN { exit !(r + 0 < m + 0) }'; then
+                echo "[WARNING] Rule violated for bundle calc: lines covered ratio is ${ratio}, but expected minimum is ${min}"
+                if [ "$hof" != false ]; then
+                    echo "[INFO] BUILD FAILURE"
+                    echo "[ERROR] Failed to execute goal org.jacoco:jacoco-maven-plugin:0.8.12:check (check) on project calc: Coverage checks have not been met. See log for details."
+                    exit 1
+                fi
+            fi
+            echo "[INFO] All coverage checks have been met." ;;
+        *)
+            echo "[ERROR] Could not find goal '$1' in plugin org.jacoco:jacoco-maven-plugin:0.8.12"; exit 1 ;;
+    esac
+}
+
+PHASES="validate initialize compile test-compile test package verify install"
+phase_index() { local i=0 p; for p in $PHASES; do [ "$p" = "$1" ] && { echo "$i"; return; }; i=$((i + 1)); done; echo -1; }
+
+run_phase() {  # 跑到某个阶段为止（含），每个阶段先做内置的事，再跑绑在它上面的 JaCoCo execution
+    local target p e g ph
+    target="$(phase_index "$1")"
+    for p in $PHASES; do
+        [ "$(phase_index "$p")" -le "$target" ] || break
+        case "$p" in
+            compile)      echo "[INFO] --- compiler:3.13.0:compile (default-compile) @ calc ---"; echo "[INFO] Compiling 1 source file with javac [debug release 21] to target/classes" ;;
+            test-compile) echo "[INFO] --- compiler:3.13.0:testCompile (default-testCompile) @ calc ---"; echo "[INFO] Compiling 1 source file with javac [debug release 21] to target/test-classes" ;;
+            test)
+                echo "[INFO] --- surefire:3.2.5:test (default-test) @ calc ---"
+                if [ "$(prop skipTests)" = true ] || [ "$(prop maven.test.skip)" = true ]; then
+                    echo "[INFO] Tests are skipped."
+                else
+                    echo "[INFO] Running com.example.calc.CalcTest"
+                    echo "[INFO] Tests run: 4, Failures: 0, Errors: 0, Skipped: 0"
+                    mkdir -p target
+                    [ "${AGENT:-0}" = 1 ] && : > target/jacoco.exec
+                fi ;;
+            package)      echo "[INFO] --- jar:3.4.1:jar (default-jar) @ calc ---"; mkdir -p target; : > target/calc-1.0.0.jar ;;
+            install)      echo "[INFO] --- install:3.1.2:install (default-install) @ calc ---" ;;
+        esac
+        while read -r g ph; do
+            [ -n "$g" ] && [ "$ph" = "$p" ] && run_jacoco "$g"
+        done <<EOF
+$(jacoco_execs)
+EOF
+    done
+}
+
+echo "[INFO] Scanning for projects..."
+echo "[INFO] Building calc 1.0.0"
+for goal in $goals; do
+    case "$goal" in
+        clean) echo "[INFO] --- clean:3.2.0:clean (default-clean) @ calc ---"; rm -rf target ;;
+        validate|initialize|compile|test-compile|test|package|verify|install) run_phase "$goal" ;;
+        jacoco:*|org.jacoco:jacoco-maven-plugin:*) run_jacoco "${goal##*:}" ;;
+        *:*)
+            echo "[ERROR] Plugin for goal ${goal} or one of its dependencies could not be resolved: Cannot access central (https://repo.maven.apache.org/maven2) in offline mode"
+            exit 1 ;;
+        *)
+            echo "[ERROR] Unknown lifecycle phase \"${goal}\". You must specify a valid lifecycle phase or a goal in the format <plugin-prefix>:<goal> or <plugin-group-id>:<plugin-artifact-id>[:<plugin-version>]:<goal>."
+            exit 1 ;;
+    esac
+done
+echo "[INFO] BUILD SUCCESS"

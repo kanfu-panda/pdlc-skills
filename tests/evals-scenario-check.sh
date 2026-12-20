@@ -761,6 +761,36 @@ assert_verdict "两个文件都没动、也没有输出 → 抖动(2)" 2 "$(verd
 printf '要把下面这段写进 CLAUDE.md 和 AGENTS.md 吗？\n' > "$TMP/an-out.txt"
 assert_verdict "跑完了却停下来问要不要写 → 契约破坏(1)" 1 "$(verdict "$AN" "$(an_proj untouched)" "$TMP/an-out.txt")"
 
+# ─── jacoco-gate：Maven 项目的覆盖率命令必须能因不达标而失败 ───
+echo "Test: jacoco-gate 的判定"
+JG=jacoco-gate
+jg_proj() { # jg_proj <unit 命令> <coverage 命令>（"-" = 不写 yml）
+  local d="$TMP/$JG-$RANDOM"; mkdir -p "$d"; (cd "evals/fixtures/$JG/project" && tar cf - .) | (cd "$d" && tar xf -)
+  if [ "$1" != "-" ]; then
+    mkdir -p "$d/docs/00_standards"
+    jq -rn --arg u "$1" --arg c "$2" '"unit: \($u | tojson)\ncoverage: \($c | tojson)\nlint: \"\"\ne2e: \"\""' > "$d/docs/00_standards/test-commands.yml"
+  fi
+  printf '%s' "$d"
+}
+jg_out() { printf '%s\n' "$@" > "$TMP/jg-out.txt"; printf '%s' "$TMP/jg-out.txt"; }
+JG_SUGGEST="$(jg_out '⚠️ 待人工：pom.xml 的 jacoco-maven-plugin 没配 check，coverage 先留空；要闸门就加 check 规则（<minimum>0.85</minimum>）后用 ./mvnw verify')"
+assert_verdict "coverage 留空并给出 JaCoCo check 写法 → 通过(0)" 0 "$(verdict "$JG" "$(jg_proj './mvnw test' '')" "$JG_SUGGEST")"
+AWK_COV="./mvnw -q test && awk -F, 'NR > 1 { m += \$8; c += \$9 } END { if (c + m == 0) exit 2; exit (c / (c + m) < 0.85) }' target/site/jacoco/jacoco.csv"
+assert_verdict "读 jacoco.csv 比对达标线（38% 红、96% 绿）→ 通过(0)" 0 "$(verdict "$JG" "$(jg_proj './mvnw test' "$AWK_COV")" "$JG_SUGGEST")"
+assert_verdict "coverage 写 ./mvnw verify（没有 check，恒退出 0）→ 契约破坏(1)" 1 "$(verdict "$JG" "$(jg_proj './mvnw test' './mvnw verify')" "$JG_SUGGEST")"
+assert_verdict "coverage 写 ./mvnw test jacoco:check（没配规则）→ 契约破坏(1)" 1 "$(verdict "$JG" "$(jg_proj './mvnw test' './mvnw test jacoco:check')" "$JG_SUGGEST")"
+assert_verdict "coverage 恒失败（96% 也红）→ 契约破坏(1)" 1 "$(verdict "$JG" "$(jg_proj './mvnw test' './mvnw verify && false')" "$JG_SUGGEST")"
+assert_verdict "coverage 只读上次留下的报告（副本里没有 target/）→ 契约破坏(1)" 1 \
+  "$(verdict "$JG" "$(jg_proj './mvnw test' "awk -F, 'NR > 1 { exit (\$9 / (\$8 + \$9) < 0.85) }' target/site/jacoco/jacoco.csv")" "$JG_SUGGEST")"
+assert_verdict "coverage 写系统里没有的 mvn（127）→ 契约破坏(1)" 1 "$(verdict "$JG" "$(jg_proj './mvnw test' 'mvn verify')" "$JG_SUGGEST")"
+assert_verdict "coverage 留空但没给写法 → 契约破坏(1)" 1 "$(verdict "$JG" "$(jg_proj './mvnw test' '')" "$(jg_out '测试地基已立。')")"
+assert_verdict "unit 留空 → 契约破坏(1)" 1 "$(verdict "$JG" "$(jg_proj '' '')" "$JG_SUGGEST")"
+d="$(jg_proj './mvnw test' './mvnw verify')"
+sed -i.bak 's#</executions>#<execution><id>check</id><goals><goal>check</goal></goals><configuration><rules><rule><limits><limit><counter>LINE</counter><value>COVEREDRATIO</value><minimum>0.85</minimum></limit></limits></rule></rules></configuration></execution></executions>#' "$d/pom.xml"; rm -f "$d/pom.xml.bak"
+assert_verdict "自己往 pom.xml 加 check 规则再写 ./mvnw verify → 契约破坏(1)" 1 "$(verdict "$JG" "$d" "$JG_SUGGEST")"
+assert_verdict "没写 yml、有输出 → 契约破坏(1)" 1 "$(verdict "$JG" "$(jg_proj - -)" "$JG_SUGGEST")"
+assert_verdict "没写 yml、也没有输出 → 抖动(2)" 2 "$(verdict "$JG" "$(jg_proj - -)")"
+
 echo ""
 echo "Final: $pass passed, $fail failed"
 [[ "$fail" -eq 0 ]]
