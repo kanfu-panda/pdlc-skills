@@ -424,6 +424,29 @@ pg_awk() {
         return index(s, "`") ? "`` " s " ``" : "`" s "`"
     }
     function hint(s) { if (!(s in seen)) { seen[s] = 1; hints = hints "- " s "\n" } }
+    # 归并用：单引号字符串和数字字面量换成 ?（$1 这类占位符、标识符里的数字不动），同一条语句不因参数值不同被拆开
+    function norm(s,    out, i, j, n, c, p) {
+        if (s in NC) return NC[s]
+        out = ""; n = length(s); p = ""
+        for (i = 1; i <= n; i++) {
+            c = substr(s, i, 1)
+            if (c == "\047") {
+                for (j = i + 1; j <= n; j++) {
+                    if (substr(s, j, 1) != "\047") continue
+                    if (substr(s, j + 1, 1) == "\047") { j++; continue }
+                    break
+                }
+                out = out "?"; i = j; p = "?"; continue
+            }
+            if (c ~ /[0-9]/ && p !~ /[A-Za-z0-9_$.]/) {
+                while (i < n && substr(s, i + 1, 1) ~ /[0-9.]/) i++
+                out = out "?"; p = "?"; continue
+            }
+            out = out c; p = c
+        }
+        NC[s] = out
+        return out
+    }
     function tblof(s,    t) {
         s = tolower(s); gsub(/[ \t\n]+/, " ", s); s = trim(s)
         if (match(s, /^(update( only)?|delete from( only)?|insert into) [a-z0-9_."]+/)) { t = substr(s, RSTART, RLENGTH); sub(/^.* /, "", t) }
@@ -582,28 +605,35 @@ pg_awk() {
                 # 次数多时逐条列没法看：同一把锁、同一张表、同一条语句归成一行
                 ng = 0
                 for (i = 1; i <= nw; i++) {
-                    tb = W_ob[i]; gsub(/[0-9]+/, "N", tb)
+                    # 只把每次都会变的标识归一（事务号、虚拟事务号、元组位置）；表的 OID、表名里的数字是区分对象的，不动
+                    tb = W_ob[i]
+                    sub(/^virtual transaction [0-9]+\/[0-9]+/, "virtual transaction N/N", tb)
+                    sub(/^transaction [0-9]+/, "transaction N", tb)
+                    sub(/^tuple \([0-9]+,[0-9]+\)/, "tuple (N,N)", tb)
                     if (match(W_ctx[i], /in relation "[^"]+"/)) tb = substr(W_ctx[i], RSTART + 13, RLENGTH - 14)
-                    key = W_lk[i] SUBSEP tb SUBSEP W_st[i]
-                    if (!(key in G)) { ng++; G[key] = ng; G_lk[ng] = W_lk[i]; G_tb[ng] = tb; G_st[ng] = W_st[i] }
+                    st = norm(W_st[i])
+                    key = W_lk[i] SUBSEP tb SUBSEP st
+                    if (!(key in G)) { ng++; G[key] = ng; G_lk[ng] = W_lk[i]; G_tb[ng] = tb; G_st[ng] = st }
                     g = G[key]; G_n[g]++
-                    if (W_tot[i] != "") { G_ok[g]++; if (W_tot[i] + 0 > G_max[g] + 0) G_max[g] = W_tot[i] }
-                    else {
+                    if (W_tot[i] != "") {
+                        G_ok[g]++
+                        if (W_tot[i] ~ /^[0-9]+(\.[0-9]+)?$/ && (!(g in G_max) || W_tot[i] + 0 > G_max[g] + 0)) G_max[g] = W_tot[i]
+                    } else {
                         G_no[g]++
-                        if (W_ms[i] != "" && W_ms[i] + 0 > G_nomax[g] + 0) G_nomax[g] = W_ms[i]
+                        if (W_ms[i] ~ /^[0-9]+(\.[0-9]+)?$/ && (!(g in G_nomax) || W_ms[i] + 0 > G_nomax[g] + 0)) G_nomax[g] = W_ms[i]
                     }
                 }
                 print "共 " nw " 次，按等待的锁、表和语句归成 " ng " 类，次数多的在前（逐条列出加 --all）："
                 print ""
                 print "| 次数 | 等待的锁 | 表 / 对象 | 拿到锁的最长等了 | 没拿到（超时、被取消或仍在等） | 语句 |"
                 print "|---:|---|---|---|---|---|"
-                for (r = 1; r <= ng; r++) {
-                    b = 0
-                    for (g = 1; g <= ng; g++) if (!(g in G_done) && (b == 0 || G_n[g] > G_n[b])) b = g
-                    G_done[b] = 1
+                # 按次数分桶（每类挂到它次数的链表上），从多到少输出：O(n)，类很多时也不慢；同次数的按首次出现的先后
+                maxn = 0
+                for (g = ng; g >= 1; g--) { c = G_n[g]; NX[g] = HD[c]; HD[c] = g; if (c > maxn) maxn = c }
+                for (c = maxn; c >= 1; c--) for (b = HD[c]; b != ""; b = NX[b]) {
                     no = G_no[b] + 0
-                    nod = (no == 0 ? "0" : no " 次" (G_nomax[b] != "" ? "，记到的最长 ≥ " G_nomax[b] " ms" : ""))
-                    print "| " G_n[b] " | " G_lk[b] " | " G_tb[b] " | " (G_max[b] != "" ? G_max[b] " ms" : "—") " | " nod " | " (G_st[b] != "" ? code(G_st[b]) : "—") " |"
+                    nod = (no == 0 ? "0" : no " 次" ((b in G_nomax) ? "，记到的最长 ≥ " G_nomax[b] " ms" : ""))
+                    print "| " G_n[b] " | " G_lk[b] " | " G_tb[b] " | " ((b in G_max) ? G_max[b] " ms" : "—") " | " nod " | " (G_st[b] != "" ? code(G_st[b]) : "—") " |"
                 }
             } else {
                 print "| 进程 | 等待的锁 | 对象 | 等了多久 | 持锁进程 | 语句 |"
