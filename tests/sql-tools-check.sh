@@ -606,8 +606,11 @@ has "表格里写明索引与列" '| j2-warnings-table.txt | — | 用不上索�
 has "结论写明改法" '处 SHOW WARNINGS 报 1739' "$out"
 explain "$TMP/j2-warnings-vertical.txt" >/dev/null; eq "SHOW WARNINGS（\\G 竖排）→ 1" 1 "$?"
 explain "$TMP/j2-warnings-tab.txt" >/dev/null; eq "SHOW WARNINGS（制表符，mysql -e）→ 1" 1 "$?"
-out="$(explain "$TMP/ok-warnings-table.txt")"; rc=$?
-eq "只有 Note 1003 的 SHOW WARNINGS → 0（不当成认不出的文本）" 0 "$rc"
+# 文件前半是文本格式的 EXPLAIN 表、后半是 SHOW WARNINGS：EXPLAIN 部分没被检查过，不能当成干净的放过（对抗审查后改为 3）
+explain "$TMP/ok-warnings-table.txt" >/dev/null; eq "文本 EXPLAIN 表混着只有 Note 1003 的 SHOW WARNINGS → 3" 3 "$?"
+sed -n '/^+-------+------+/,$p' "$TMP/ok-warnings-table.txt" > "$TMP/ok-warnings-only.txt"
+out="$(explain "$TMP/ok-warnings-only.txt")"; rc=$?
+eq "整份只有 Note 1003 的 SHOW WARNINGS → 0（不当成认不出的文本）" 0 "$rc"
 hasnt "不提示改用 JSON" 'FORMAT=JSON' "$(cat "$TMP/err")"
 eq "EXPLAIN JSON 与 SHOW WARNINGS 一起给 → 1" 1 "$(explain "$TMP/j2-charset-v1.json" "$TMP/j2-warnings-table.txt" >/dev/null; echo $?)"
 hinted=""; for f in "${old_samples[@]}"; do explain "$f" | grep -q '🔗' && hinted="${hinted}${hinted:+ }$(basename "$f")"; done
@@ -841,6 +844,141 @@ explain --min-rows abc "$TMP/my-v1.json" >/dev/null; eq "--min-rows 不是数字
 explain >/dev/null; eq "没给文件 → 2" 2 "$?"
 before="$(cat "$TMP/my-v1.json")"; explain "$TMP/my-v1.json" >/dev/null
 eq "只读：输入文件不被改动" "$before" "$(cat "$TMP/my-v1.json")"
+
+echo "Test: pdlc-explain.sh · 对抗审查补的漏报与误报"
+# 1. MySQL v2 计划的根节点本身就是扫描或排序节点（jq 的 paths() 不产出根路径）
+cat > "$TMP/r1-root-scan.json" <<'JSON'
+{"query":"select * from a","operation":"Table scan on a","query_type":"select","table_name":"a","access_type":"table","estimated_rows":50251.0,"estimated_total_cost":5065.35}
+JSON
+cat > "$TMP/r1-root-index.json" <<'JSON'
+{"query":"select id from a","covering":true,"operation":"Covering index scan on a using k","index_name":"k","table_name":"a","access_type":"index","estimated_rows":50251.0,"index_access_type":"index_scan"}
+JSON
+cat > "$TMP/r1-root-scan-an.json" <<'JSON'
+{"operation":"Table scan on a","table_name":"a","access_type":"table","estimated_rows":50251.0,"actual_rows":50000.0,"actual_loops":1}
+JSON
+cat > "$TMP/r1-root-sort.json" <<'JSON'
+{"operation":"Sort: a.v","access_type":"sort","sort_fields":["a.v"],"inputs":[{"operation":"Index range scan on a using k over (k < 9)","table_name":"a","access_type":"index","index_name":"k","estimated_rows":50251.0,"index_access_type":"index_range_scan"}]}
+JSON
+out="$(explain "$TMP/r1-root-scan.json")"; rc=$?
+eq "v2 根节点就是全表扫描（5 万行）→ 1" 1 "$rc"
+has "表格里点名这张表" '| r1-root-scan.json | a | 全表扫描 | 50251 |' "$out"
+explain "$TMP/r1-root-index.json" >/dev/null; eq "v2 根节点是整段索引扫描 → 1" 1 "$?"
+explain "$TMP/r1-root-scan-an.json" >/dev/null; eq "v2 根节点是全表扫描（ANALYZE 实测）→ 1" 1 "$?"
+out="$(explain "$TMP/r1-root-sort.json")"; rc=$?
+eq "v2 根节点就是排序 → 1" 1 "$rc"
+has "排序行写明依据" '| r1-root-sort.json | a | 排序（filesort） | 50251 |' "$out"
+
+# 2. PostgreSQL 分区表：每个分区都低于阈值，合计却是大表
+pgpart() { # $1 = 分区数；$2 = 每个分区的节点字段（JSON 片段，不含首尾花括号）
+    local n="$1" body="$2" i sep=""
+    printf '[{"Plan":{"Node Type":"Append","Parallel Aware":false,"Plan Rows":%s,"Plans":[' "$((n * 300))"
+    for ((i = 0; i < n; i++)); do
+        printf '%s{"Node Type":"Seq Scan","Parent Relationship":"Member","Relation Name":"pt_%s","Alias":"pt_%s",%s}' "$sep" "$i" "$((i + 1))" "$body"
+        sep=","
+    done
+    printf ']}}]\n'
+}
+pgpart 5 '"Plan Rows":300' > "$TMP/r2-part.json"
+pgpart 5 '"Plan Rows":2,"Actual Rows":10,"Actual Loops":1,"Filter":"(v ~~ '"'"'%9'"'"'::text)","Rows Removed by Filter":290' > "$TMP/r2-part-an.json"
+pgpart 5 '"Plan Rows":300,"Filter":"(v ~~ '"'"'%9'"'"'::text)"' > "$TMP/r2-part-filter.json"
+pgpart 5 '"Plan Rows":100' > "$TMP/r2-part-small.json"
+out="$(explain "$TMP/r2-part.json")"; rc=$?
+eq "分区表每个分区 300 行、合计 1500 行 → 1" 1 "$rc"
+has "合并成一处，写明分区数与合计行数" '| r2-part.json | pt 的 5 个分区合计 | 全表扫描 | 1500 |' "$out"
+eq "只报一处，不是每个分区各一行" "1" "$(printf '%s\n' "$out" | grep -c '^| r2-part.json |')"
+out="$(explain "$TMP/r2-part-an.json")"; rc=$?
+eq "分区表（ANALYZE，读过的行 = 实际 + 被过滤）→ 1" 1 "$rc"
+has "ANALYZE 的合计取实测" '| r2-part-an.json | pt 的 5 个分区合计 | 全表扫描 | 1500 | 实测 |' "$out"
+explain "$TMP/r2-part-filter.json" >/dev/null; eq "分区表不带 ANALYZE 且有过滤条件 → 3（看不出读多少）" 3 "$?"
+out="$(explain "$TMP/r2-part-small.json")"; rc=$?
+eq "分区表合计也低于阈值 → 0" 0 "$rc"
+has "合计低于阈值的列在小表里" '小表全表扫描，忽略：pt 的 5 个分区合计（500 行' "$out"
+cat > "$TMP/r2-union.json" <<'JSON'
+[{"Plan":{"Node Type":"Append","Plan Rows":1200,"Plans":[
+ {"Node Type":"Seq Scan","Parent Relationship":"Member","Relation Name":"small_a","Alias":"small_a","Plan Rows":600},
+ {"Node Type":"Seq Scan","Parent Relationship":"Member","Relation Name":"other_b","Alias":"other_b","Plan Rows":600}]}}]
+JSON
+explain "$TMP/r2-union.json" >/dev/null; eq "UNION ALL 两张不相干的小表不当成分区合并 → 0" 0 "$?"
+
+# 3. 文件里混进 SHOW WARNINGS：整份都是 SHOW WARNINGS 才按 warnings 处理
+printf 'EXPLAIN\n{\n  "query_block": {"select_id": 1, "table": {"table_name": "a", "access_type": "ALL", "rows_examined_per_scan": 50251}}\n}\nLevel\tCode\tMessage\nNote\t1003\tselect 1\n' > "$TMP/r3-json-warn.txt"
+printf 'id\tselect_type\ttable\ttype\trows\n1\tSIMPLE\ta\tALL\t50251\nLevel\tCode\tMessage\nNote\t1003\tselect 1\n' > "$TMP/r3-text-warn.txt"
+printf 'Level\tCode\tMessage\nNote\t1003\t/* select#1 */ select 1\n' > "$TMP/r3-pure-warn.txt"
+out="$(explain "$TMP/r3-json-warn.txt")"; rc=$?
+eq "EXPLAIN JSON 和 SHOW WARNINGS 混在一个文件 → 3，不当成纯 warnings 放过" 3 "$rc"
+has "提示分开存两个文件" '分开存' "$out"
+explain "$TMP/r3-text-warn.txt" >/dev/null; eq "文本格式 EXPLAIN 夹着 SHOW WARNINGS → 3" 3 "$?"
+explain "$TMP/r3-pure-warn.txt" >/dev/null; eq "整份都是 SHOW WARNINGS（只有 Note 1003）→ 0" 0 "$?"
+printf '+-------+------+------+\n| Level | Code | Message |\n+-------+------+------+\n| Note  | 1003 | select 1 |\n+-------+------+------+\r\n1 row in set (0.00 sec)\n' > "$TMP/r3-pure-table.txt"
+explain "$TMP/r3-pure-table.txt" >/dev/null; eq "整份都是 SHOW WARNINGS（表格，带 CRLF 与行数尾行）→ 0" 0 "$?"
+sed 's/^Note.*/Warning\t1739\tCannot use ref access on index '"'"'ix'"'"' due to type or collation conversion on field '"'"'c'"'"'/' "$TMP/r3-text-warn.txt" > "$TMP/r3-text-1739.txt"
+explain "$TMP/r3-text-1739.txt" >/dev/null; eq "混着内容但确认了 1739 → 仍然 1（有问题优先于无法判定）" 1 "$?"
+
+# 4. MySQL v2 的 UPDATE / DELETE 计划里没有任何认得的节点
+printf '{"operation":"<not executable by iterator executor>","query_type":"delete"}\n' > "$TMP/r4-del.json"
+printf '{"query":"select 1 AS `1`","operation":"Rows fetched before execution","query_type":"select","access_type":"rows_fetched_before_execution","estimated_rows":1.0}\n' > "$TMP/r4-nofrom.json"
+printf '{"operation":"Zero rows (Impossible WHERE)","query_type":"select","access_type":"zero_rows","estimated_rows":0.0}\n' > "$TMP/r4-zero.json"
+printf '{"operation":"Insert into b","query_type":"insert","table_name":"b","schema_name":"audit"}\n' > "$TMP/r4-insert-values.json"
+out="$(explain "$TMP/r4-del.json")"; rc=$?
+eq "v2 DELETE 计划（not executable by iterator executor）→ 3" 3 "$rc"
+has "提示改用 v1 格式" 'explain_json_format_version=1' "$(cat "$TMP/err")"
+explain "$TMP/r4-nofrom.json" >/dev/null; eq "select 1（Rows fetched before execution）→ 0" 0 "$?"
+explain "$TMP/r4-zero.json" >/dev/null; eq "Zero rows（Impossible WHERE）→ 0" 0 "$?"
+explain "$TMP/r4-insert-values.json" >/dev/null; eq "INSERT … VALUES（没有读表）→ 0" 0 "$?"
+
+# 5. MySQL v1 窗口函数的排序
+cat > "$TMP/r5-win.json" <<'JSON'
+{"query_block":{"select_id":1,"windowing":{"windows":[{"name":"<unnamed window>","using_filesort":true,"filesort_key":["`v`"],"functions":["row_number"]}],"table":{"table_name":"a","access_type":"index","key":"k","rows_examined_per_scan":49289,"rows_produced_per_join":49289}}}}
+JSON
+sed 's/"using_filesort":true/"using_filesort":false/' "$TMP/r5-win.json" > "$TMP/r5-win-nosort.json"
+out="$(explain --min-rows 100000 "$TMP/r5-win.json")"; rc=$?
+eq "v1 窗口函数的 filesort（4.9 万行）→ 1" 1 "$rc"
+has "排序行写明依据" '| r5-win.json | a | 排序（filesort） | 49289 |' "$out"
+explain --min-rows 100000 "$TMP/r5-win-nosort.json" >/dev/null; eq "窗口按索引顺序（using_filesort 为 false）→ 0" 0 "$?"
+
+# 6. 不带 ANALYZE 时直接位于 LIMIT 下的扫描：读多少由 LIMIT 决定，看不出来
+cat > "$TMP/r6-limit.json" <<'JSON'
+{"limit":10,"inputs":[{"operation":"Table scan on a","table_name":"a","access_type":"table","estimated_rows":50251.0}],"operation":"Limit: 10 row(s)","query_type":"select","access_type":"limit","limit_offset":0,"estimated_rows":10.0}
+JSON
+cat > "$TMP/r6-limit-an.json" <<'JSON'
+{"inputs":[{"operation":"Table scan on a","table_name":"a","access_type":"table","estimated_rows":50251.0,"actual_rows":10.0,"actual_loops":1}],"operation":"Limit: 10 row(s)","access_type":"limit","limit_offset":0,"actual_rows":10.0,"actual_loops":1}
+JSON
+cat > "$TMP/r6-limit-sort.json" <<'JSON'
+{"inputs":[{"inputs":[{"operation":"Table scan on a","table_name":"a","access_type":"table","estimated_rows":50251.0}],"operation":"Sort: a.v, limit input to 10 row(s) per chunk","access_type":"sort","sort_fields":["a.v"]}],"operation":"Limit: 10 row(s)","access_type":"limit","limit_offset":0}
+JSON
+cat > "$TMP/r6-limit-pg.json" <<'JSON'
+[{"Plan":{"Node Type":"Limit","Plan Rows":10,"Plans":[{"Node Type":"Seq Scan","Parent Relationship":"Outer","Relation Name":"a","Alias":"a","Plan Rows":50000}]}}]
+JSON
+cat > "$TMP/r6-limit-pg-an.json" <<'JSON'
+[{"Plan":{"Node Type":"Limit","Plan Rows":10,"Actual Rows":10,"Actual Loops":1,"Plans":[{"Node Type":"Seq Scan","Parent Relationship":"Outer","Relation Name":"a","Alias":"a","Plan Rows":50000,"Actual Rows":10,"Actual Loops":1}]}}]
+JSON
+cat > "$TMP/r6-limit-pg-sort.json" <<'JSON'
+[{"Plan":{"Node Type":"Limit","Plan Rows":10,"Plans":[{"Node Type":"Sort","Parent Relationship":"Outer","Plan Rows":50000,"Plans":[{"Node Type":"Seq Scan","Parent Relationship":"Outer","Relation Name":"a","Alias":"a","Plan Rows":50000}]}]}}]
+JSON
+out="$(explain "$TMP/r6-limit.json")"; rc=$?
+eq "v2 不带 ANALYZE：LIMIT 下直接扫描 → 3，不报全表扫描" 3 "$rc"
+hasnt "不出现全表扫描的 ❌" '❌' "$out"
+has "提示改用 ANALYZE" 'ANALYZE' "$out"
+explain "$TMP/r6-limit-an.json" >/dev/null; eq "v2 带 ANALYZE：实测只读了 10 行 → 0" 0 "$?"
+explain "$TMP/r6-limit-sort.json" >/dev/null; eq "v2 LIMIT 下隔着排序：排序要读全表，仍然 1" 1 "$?"
+explain "$TMP/r6-limit-pg.json" >/dev/null; eq "PostgreSQL 不带 ANALYZE：LIMIT 下直接 Seq Scan → 3" 3 "$?"
+explain "$TMP/r6-limit-pg-an.json" >/dev/null; eq "PostgreSQL 带 ANALYZE → 0" 0 "$?"
+explain "$TMP/r6-limit-pg-sort.json" >/dev/null; eq "PostgreSQL LIMIT 下隔着 Sort → 仍然 1" 1 "$?"
+
+# 7. 超长数字的阈值
+explain --min-rows 99999999999999999999 "$TMP/r1-root-scan.json" >/dev/null; eq "--min-rows 超过 15 位 → 2" 2 "$?"
+explain --min-sort-rows 99999999999999999999 "$TMP/r1-root-scan.json" >/dev/null; eq "--min-sort-rows 超过 15 位 → 2" 2 "$?"
+has "说明原因" '过长' "$(cat "$TMP/err")"
+explain --min-rows 999999999999999 "$TMP/r1-root-scan.json" >/dev/null; eq "--min-rows 恰好 15 位仍可用 → 0" 0 "$?"
+
+# 8. 文件名里的竖线要转义，免得表格错位
+cp "$TMP/r1-root-scan.json" "$TMP/sp ace|pipe.json"
+has "表格里文件名的 | 转义成 \\|" '| sp ace\|pipe.json | a |' "$(explain "$TMP/sp ace|pipe.json")"
+
+# 9. 进程替换、/dev/stdin 这类不是普通文件的输入
+explain <(cat "$TMP/r1-root-scan.json") >/dev/null; eq "进程替换 <(cmd) → 1（读成功并给出结论）" 1 "$?"
+explain /dev/stdin < "$TMP/r1-root-scan.json" >/dev/null; eq "/dev/stdin → 1" 1 "$?"
+explain "$TMP" >/dev/null; eq "目录 → 2" 2 "$?"
 
 echo ""
 echo "Final: $pass passed, $fail failed"
