@@ -3,7 +3,10 @@
 # 状态推进脚本（pdlc-advance.sh，tdd / implement / review / e2e / fix / refactor 收尾时调用）与外层循环
 # 都从这里取「check」，消除歧义；任一项红了，阶段就不推进。
 # 每条是一个可执行命令；约定「退出码 0 = 通过」。
-# 达标线（如覆盖率阈值）写死在命令自身参数里，不做二次解释。
+# 达标线（如覆盖率阈值）要能让命令退出非 0：能写进命令参数就写进参数；JaCoCo 的达标线在 pom.xml / build.gradle 里，
+# 命令要跑到它（mvn verify、./gradlew test jacocoTestCoverageVerification）；Go 没有达标线参数，go test -cover 覆盖率再低也退出 0，
+# 要接一段比对，如：go test ./... -coverprofile=coverage.out && go tool cover -func=coverage.out | awk '/^total:/ { t = $NF } END { if (!length(t)) exit 2; exit (t + 0 < 85) }'
+# （只有 go test / go tool cover 的 coverage 命令，检查脚本判为「无法判定」、不执行）。
 # 用不到的项留空字符串。
 # 每项只写一次，命令写成一行、放在冒号后面（含空格或特殊字符时用引号包住；双引号里可用 \" 与 \\）。
 # 不支持 | / > 块写法，也不支持把值续写到下一行：这类写法读不准，一律记为「无法判定」（null）而不执行。
@@ -14,7 +17,7 @@
 # 或先把欠账清掉。别为了推过去把 lint 留空——那等于不查。
 
 unit:     "<单元测试命令>"     # 例：cargo test / ./gradlew test / pnpm test
-coverage: "<覆盖率命令>"       # 例：cargo llvm-cov --fail-under-lines 85（达标线写死在 --fail-under）
+coverage: "<覆盖率命令>"       # 例：cargo llvm-cov --fail-under-lines 85 / pytest --cov --cov-fail-under=85 / mvn verify（达标线见上）
 lint:     "<lint 命令>"        # 例：cargo clippy -- -D warnings / npx eslint .
 e2e:      "<e2e 命令>"         # 例：cargo test --test e2e / pnpm exec playwright test（可选）
 

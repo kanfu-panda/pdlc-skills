@@ -723,6 +723,7 @@ IRON LAW 写在 skill 正文里，执行者是模型——光写不查，等于�
 
 - **检查结果不让模型填**：`last_phase_result.checks` 由 skill 自带的 `scripts/pdlc-checks.sh` 按 `test-commands.yml` 的真实退出码生成；命令跑不起来记 `null`，不记 `false`，更不记 `true`
 - **`test-commands.yml` 只认单行写法**：每项只写一次，命令写成一行放在冒号后面（需要时用引号包住）。`|` / `>` 块写法、续行、锚点和标签这类读不准的写法，以及有语法错误的命令，都记 `null`、不执行——宁可「无法判定」，也不拿半截命令或符号本身去跑出一个假的通过。命令太长就放进项目里的脚本再调用
+- **覆盖率命令必须能因覆盖率不足而失败**：达标线写进命令参数（`--cov-fail-under=85` 等）；JaCoCo 的达标线在 `pom.xml` / `build.gradle` 的规则里，命令要跑到它（`mvn verify`、`./gradlew test jacocoTestCoverageVerification`，只跑 `mvn test` 或默认的 `check` 到不了）；Go 没有达标线参数，`go test -cover` 覆盖率再低也退出 0，要接一段比对（写法见 `/pdlc-test-setup`）。`coverage` 只由 `go test` / `go tool cover` 组成时，检查脚本记 `null`、不执行
 - **推进阶段不让模型决定**：阶段收尾只能调 `scripts/pdlc-advance.sh`，它自己跑本阶段的检查，红了就不推进；tdd 写的测试在实现阶段被改，也不推进，除非带 `--tests-changed "<理由>"`（理由记进 `auto_decisions`）。没有 `test-commands.yml` 的旧项目照常推进，`checks` 写 `{}`；没有测试指纹的旧功能不比对
 - **Claude Code 护栏（可选）**：`/pdlc-settings hooks on` 在项目里写 `docs/00_standards/pdlc-hooks.yml`，之后用 Write / Edit 直接写状态文件会被拦下，收尾时还会体检本次改动的状态文件。默认关闭；Codex 等工具没有这套 hooks
 - **写完即体检**：每个写状态的阶段写完立刻跑 `scripts/pdlc-state-lint.sh`，缺字段、未知阶段名、非 ship / deploy 写 `_done` 都当场报出来

@@ -11,6 +11,7 @@
 #   退出码 0                                → true
 #   非 0（命令跑起来了，只是没过）            → false
 #   126 / 127、命令为空、仍是模板占位 <…>     → null  （无法判定，多为 yml 过期；绝不能写成 false）
+#   coverage 只有 go test / go tool cover     → null  （覆盖率再低也退出 0，不执行）
 #   --red 下退出码 > 128（被信号杀掉）       → null  （进程被杀不等于测试失败）
 #
 # 为什么要有它：键名、布尔类型、三态映射原先全靠模型读正文自己写，真机上同一 fixture 轮与轮之间
@@ -119,6 +120,27 @@ cmd_of() {
         }' "$YML"
 }
 
+# 覆盖率命令只由 go test / go tool cover / gotestsum 组成 → 它不会因覆盖率不足而失败：
+# Go 没有覆盖率达标线参数（-cover / -coverprofile 只打印），也没有配置文件能设，覆盖率再低也退出 0，
+# 记成 true 就是虚报「覆盖率达标」。按 && || ; | 切段，去掉 cd、env 和行首的 VAR=值，剩下的每一段都是这几个命令才算；
+# 接了任何别的程序（awk 比对、项目脚本、go-test-coverage 之类）就照常执行，由它的退出码说话
+coverage_cannot_fail() {
+    printf '%s\n' "$1" | awk '
+        {
+            gsub(/&&|\|\||[;|]/, "\n")
+            n = split($0, seg, "\n")
+            for (i = 1; i <= n; i++) {
+                s = seg[i]; sub(/^[ \t(]+/, "", s); sub(/[ \t)]+$/, "", s)
+                sub(/^env[ \t]+/, "", s)
+                while (s ~ /^[A-Za-z_][A-Za-z0-9_]*=[^ \t]*[ \t]+/) sub(/^[A-Za-z_][A-Za-z0-9_]*=[^ \t]*[ \t]+/, "", s)
+                if (s == "" || s ~ /^cd([ \t]|$)/) continue
+                if (s ~ /^([^ \t]*\/)?go[ \t]+(test|tool[ \t]+cover)([ \t]|$)/ || s ~ /^([^ \t]*\/)?gotestsum([ \t]|$)/) { gocmd++; continue }
+                other++
+            }
+        }
+        END { exit !(gocmd > 0 && other == 0) }'
+}
+
 key_of() {
     case "$1" in
         unit) [ "$RED" = 1 ] && echo red_verified || echo tests_pass ;;
@@ -134,6 +156,7 @@ LOG_DIR="$(mktemp -d "${TMPDIR:-/tmp}/pdlc-checks.XXXXXX")" || die "无法创建
 json=""
 stale=""
 unsupported=""
+nogate=""
 for item in $ITEMS; do
     cmd="$(cmd_of "$item")"
     key="$(key_of "$item")"
@@ -175,6 +198,13 @@ for item in $ITEMS; do
                 json="${json:+$json,}\"$key\":$val"
                 continue
             fi
+            if [ "$item" = coverage ] && coverage_cannot_fail "$cmd"; then
+                val=null
+                echo "· coverage: \`${cmd}\` 覆盖率再低也会退出 0（Go 没有覆盖率达标线，-cover 只打印）→ ${key}=null（无法判定，没有执行）" >&2
+                nogate="$nogate coverage"
+                json="${json:+$json,}\"$key\":$val"
+                continue
+            fi
             ( cd "$ROOT" && bash -c "$cmd" ) >"$log" 2>&1 </dev/null
             rc=$?
             if [ "$rc" = 126 ] || [ "$rc" = 127 ]; then
@@ -208,6 +238,9 @@ if [ -n "$stale" ]; then
 fi
 if [ -n "$unsupported" ]; then
     echo "⚠️ test-commands.yml 里 ${unsupported# } 的写法读不准或命令有语法错误，判为「无法判定」而不是去猜：每一项只写一次，命令写成单行放在冒号后面（需要时用引号包住，长命令可改成调用项目里的脚本）" >&2
+fi
+if [ -n "$nogate" ]; then
+    echo "⚠️ coverage 命令不会因覆盖率不足而失败。接一段达标线比对，如：go test ./... -coverprofile=coverage.out && go tool cover -func=coverage.out | awk '/^total:/ { t = \$NF } END { if (!length(t)) exit 2; exit (t + 0 < 85) }'（或 /pdlc-test-setup --refresh）" >&2
 fi
 if [ "$RED" = 1 ] && [ "$json" = '"red_verified":false' ]; then
     echo "⚠️ 意外全绿：新写的测试一条都没失败——测试没约束住待实现的行为（或代码早已存在），本阶段应阻塞交给人判断" >&2

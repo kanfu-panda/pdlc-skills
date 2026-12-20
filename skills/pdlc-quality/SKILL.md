@@ -83,8 +83,8 @@ recommended_effort: medium
 1. 读 本 skill 目录下的 `assets/quality-targets-template.yml` 作骨架。
 2. **从 PRD 自动抽 `core_flows` 草稿**：扫 `docs/01_requirements/prd/`，提取标记为 **P0 / P1** 的功能流程，
    生成候选清单（含来源 PRD 路径）**供人确认**——降低首次声明的摩擦，但**最终清单必须人确认**，不自动落盘。
-3. 覆盖率达标线：默认与 `test-commands.yml` 的 coverage 命令参数对齐；两者不一致要提示人对齐
-   （**以命令参数为准**——那才是真正的强制点）。
+3. 覆盖率达标线：默认与 `test-commands.yml` 的 coverage 命令实际执行的达标线对齐（命令参数，或 JaCoCo 在构建文件里的规则）；两者不一致要提示人对齐
+   （**以命令实际执行的为准**——那才是真正的强制点）。
 4. 同时生成 `e2e-flow-map.yml` 骨架（每条 flow 一个空 `tests` 列表待填）。
 
 ## 段一：跑真实 check
@@ -168,7 +168,7 @@ stderr，报告里引用那几行即可。脚本退出码 `2`（没有 yml 等�
 
 ### 2.1 覆盖率
 
-拿实测数字对 `quality-targets.yml` 的达标线。真正的强制点是命令参数里的阈值（如 `--cov-fail-under=85`）——
+拿实测数字对 `quality-targets.yml` 的达标线。真正的强制点是 coverage 命令自己的达标线（命令参数如 `--cov-fail-under=85`，JaCoCo 在构建文件的规则里）——
 **退出码就是判定**；yml 里的数字用于报告展示与趋势。两处不一致 → 报告里提示对齐。
 
 ### 2.2 E2E 覆盖矩阵（B2 的第一个地基）

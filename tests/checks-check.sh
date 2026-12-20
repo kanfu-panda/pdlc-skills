@@ -246,6 +246,53 @@ assert_out "测试进程被信号杀掉（退出 137）不算红灯" '{"red_veri
 run --only unit "$P7"
 assert_out "  非红灯模式下照常判 false" '{"tests_pass":false}'
 
+echo "Test: 覆盖率命令必须能因覆盖率不足而失败（Go 没有达标线参数）"
+# go test -cover / -coverprofile 只打印覆盖率，覆盖率再低也退出 0；go tool cover 同样只是打印。
+# 只由它们组成的 coverage 命令一律判无法判定、不执行，旧版立地基时写进 yml 的这种命令不会再报「覆盖率达标」
+GOBIN_STUB="$TMP/gostub"; mkdir -p "$GOBIN_STUB"
+cat > "$GOBIN_STUB/go" <<'STUB'
+#!/bin/sh
+echo "go $*" >> "$GO_MARK"
+if [ "$1" = test ]; then
+    for a in "$@"; do case "$a" in -coverprofile=*) echo "mode: set" > "${a#-coverprofile=}" ;; esac; done
+    echo "ok  	m	0.01s	coverage: ${COV}% of statements"
+elif [ "$1 $2" = "tool cover" ]; then
+    printf 'm/a.go:1:\tA\t100.0%%\n'
+    [ -n "$COV" ] && printf 'total:\t\t(statements)\t%s%%\n' "$COV"
+fi
+exit 0
+STUB
+cp "$GOBIN_STUB/go" "$GOBIN_STUB/gotestsum"; chmod +x "$GOBIN_STUB/go" "$GOBIN_STUB/gotestsum"
+export GO_MARK="$TMP/go-called"
+gorun() { rm -f "$GO_MARK"; PATH="$GOBIN_STUB:$PATH" COV="$1" run --only "$2" "$3"; }
+for c in 'go test ./... -cover' \
+         'go test ./... -coverprofile=c.out && go tool cover -func=c.out' \
+         'cd svc && GOFLAGS=-mod=mod go test -cover ./...' \
+         'env CGO_ENABLED=0 go test -cover ./...' \
+         "$GOBIN_STUB/go test -cover ./..." \
+         'gotestsum -- -cover ./...'; do
+    P="$(new_proj "coverage: \"$c\"")"; mkdir -p "$P/svc"
+    gorun 42.9 coverage "$P"
+    assert_out "只有 go test / go tool cover 的覆盖率命令 → null：$c" '{"coverage_pass":null}'
+    if [ -e "$GO_MARK" ]; then bad "判无法判定的命令不该执行：$c" "$(cat "$GO_MARK")"; else ok "没有执行：$c"; fi
+done
+assert_err "说明原因并给出补救" "Go 没有覆盖率达标线"
+GO_COV="go test ./... -coverprofile=coverage.out && go tool cover -func=coverage.out | awk '/^total:/ { t = \$NF } END { if (!length(t)) exit 2; exit (t + 0 < 85) }'"
+P="$(new_proj "coverage: \"$GO_COV\"")"
+gorun 42.9 coverage "$P"
+assert_out "接了达标线比对的 Go 覆盖率命令照常执行：42.9% < 85 → false" '{"coverage_pass":false}'
+if [ -e "$GO_MARK" ]; then ok "接了比对的命令确实执行了"; else bad "接了比对的命令没有执行"; fi
+gorun 90.0 coverage "$P"
+assert_out "90.0% ≥ 85 → true" '{"coverage_pass":true}'
+gorun "" coverage "$P"
+assert_out "go tool cover 没打出 total 行 → 比对退出 2 → false，不会因为读不到而判通过" '{"coverage_pass":false}'
+P="$(new_proj 'coverage: "bash scripts/cover.sh"')"; printf 'exit 0\n' > "$P/scripts/cover.sh"
+gorun 42.9 coverage "$P"
+assert_out "调用项目脚本的覆盖率命令照常执行" '{"coverage_pass":true}'
+P="$(new_proj 'unit: "go test ./..."')"
+gorun 42.9 unit "$P"
+assert_out "unit 里的 go test 不受影响" '{"tests_pass":true}'
+
 echo "Test: 查不了就别假装查了"
 run "$TMP/nowhere"
 assert_rc "没有 test-commands.yml 退出 2" 2
