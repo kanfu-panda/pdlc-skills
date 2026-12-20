@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- 社交预览图源文件（GitHub Settings → Social preview 用的 1280×640）。
+     改完重新渲染：rsvg-convert -w 1280 -h 640 docs/assets/social-preview.svg -o docs/assets/social-preview.png
+     字体：JetBrains Mono（没装会退回系统等宽字体，字宽变了要重新核对右侧终端的行宽） -->
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="640" viewBox="0 0 1280 640">
+  <rect width="1280" height="640" fill="#0b0f17"/>
+
+  <g font-family="JetBrains Mono, SF Mono, Menlo, monospace" xml:space="preserve">
+    <!-- 左：名字、一句话、流程、规模 -->
+    <text x="64" y="190" font-size="76" font-weight="700" fill="#e6edf3">pdlc-skills</text>
+    <text x="64" y="262" font-size="34" fill="#aab4c0">Make your AI coding</text>
+    <text x="64" y="306" font-size="34" fill="#aab4c0">agent prove its work</text>
+    <text x="64" y="384" font-size="30" fill="#f0883e">PRD → TDD → implement</text>
+    <text x="64" y="424" font-size="30" fill="#f0883e">  → review → release</text>
+    <text x="64" y="500" font-size="24" fill="#7d8794">39 commands · MIT</text>
+    <text x="64" y="536" font-size="24" fill="#7d8794">Claude Code · Codex · Copilot</text>
+
+    <!-- 右：一次 /pdlc-implement，覆盖率红了，状态不推进 -->
+    <rect x="620" y="92" width="600" height="456" rx="14" fill="#161b26" stroke="#2d3545" stroke-width="2"/>
+    <circle cx="652" cy="122" r="7" fill="#f85149"/>
+    <circle cx="676" cy="122" r="7" fill="#d29922"/>
+    <circle cx="700" cy="122" r="7" fill="#3fb950"/>
+    <g font-size="26">
+      <text x="652" y="190" fill="#79c0ff">$ /pdlc-implement F20261220-170000</text>
+      <text x="652" y="252" fill="#3fb950">✓ <tspan fill="#c9d1d9">unit       exit 0</tspan></text>
+      <text x="652" y="292" fill="#f85149">✗ <tspan fill="#c9d1d9">coverage   exit 1</tspan>  <tspan fill="#f85149">72% &lt; 85%</tspan></text>
+      <text x="652" y="332" fill="#3fb950">✓ <tspan fill="#c9d1d9">lint       exit 0</tspan></text>
+      <text x="652" y="398" fill="#f85149" font-weight="700">✗ not advanced: stays at tdd</text>
+      <text x="652" y="470" fill="#7d8794"># exit codes decide,</text>
+      <text x="652" y="508" fill="#7d8794"># not the AI saying "done"</text>
+    </g>
+  </g>
+</svg>
