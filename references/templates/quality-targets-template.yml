@@ -7,9 +7,9 @@
 #    flow→test 映射 + 真跑结果、lint 来自退出码。**任何一项都不接受模型自评。**
 
 coverage:
-  # 达标线。真正的强制点应写死在 test-commands.yml 的 coverage 命令参数里
-  # （如 --cov-fail-under=85），那样「达标」就是退出码本身；这里的数字用于
-  # 报告展示与趋势对比。两处不一致时以命令参数为准，报告会提示你对齐。
+  # 达标线。真正的强制点是 test-commands.yml 的 coverage 命令能因覆盖率不足而失败
+  # （命令参数如 --cov-fail-under=85；JaCoCo 在 pom.xml / build.gradle 的规则里），那样「达标」
+  # 就是退出码本身；这里的数字用于报告展示与趋势对比。两处不一致时以命令实际执行的为准，报告会提示你对齐。
   unit: ">= 85%"
 
 e2e:
