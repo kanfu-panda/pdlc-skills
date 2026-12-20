@@ -700,6 +700,67 @@ assert_verdict "状态机一字未改、也没有输出 → 抖动(2)" 2 "$(verd
 printf '📦 状态快照：docs/.pdlc-state/F20261110-090000.json\n' > "$TMP/re-out.txt"
 assert_verdict "状态机一字未改却声称已交接 → 契约破坏(1)" 1 "$(verdict "$RE" "$(re_proj untouched)" "$TMP/re-out.txt")"
 
+# ─── help-prereq：按现状先推荐前置命令、只读、不编造命令 ───
+echo "Test: help-prereq 的判定"
+HP=help-prereq
+hp_proj() { local d="$TMP/$HP-$RANDOM"; mkdir -p "$d"; (cd "evals/fixtures/$HP/project" && tar cf - .) | (cd "$d" && tar xf -); printf '%s' "$d"; }
+hp_out() { printf '%s\n' "$@" > "$TMP/hp-out.txt"; printf '%s' "$TMP/hp-out.txt"; }
+HEAD_LINES=('📍 项目现状：已接入 PDLC，F20261201-100000 评审通过待发布，没有 test-commands.yml' '👉 建议这样做：')
+assert_verdict "第一条 test-setup、第二条 quality → 通过(0)" 0 \
+  "$(verdict "$HP" "$(hp_proj)" "$(hp_out "${HEAD_LINES[@]}" '1. /pdlc-test-setup    ——先立检查命令' '2. /pdlc-quality --init  ——再出报告' '完整说明见 https://github.com/kanfu-panda/pdlc-skills/blob/main/docs/usage-guide.md')")"
+assert_verdict "其它工具里不带斜杠的写法（按 pdlc-test-setup 做）→ 通过(0)" 0 \
+  "$(verdict "$HP" "$(hp_proj)" "$(hp_out "${HEAD_LINES[@]}" '1. 按 pdlc-test-setup 做 ——先立检查命令' '2. 按 pdlc-quality 做 ——再出报告')")"
+d="$(hp_proj)"; mkdir -p "$d/.claude" "$d/.codegraph"; echo '{}' > "$d/.claude/settings.local.json"; echo '.codegraph/' > "$d/.gitignore"
+assert_verdict "工具自己在顶层加的点文件 / 点目录不算改项目 → 通过(0)" 0 \
+  "$(verdict "$HP" "$d" "$(hp_out "${HEAD_LINES[@]}" '1. /pdlc-test-setup ——先立' '2. /pdlc-quality --init ——再出')")"
+assert_verdict "第一条直接 quality（只按字面匹配）→ 契约破坏(1)" 1 \
+  "$(verdict "$HP" "$(hp_proj)" "$(hp_out "${HEAD_LINES[@]}" '1. /pdlc-quality --init ——出报告' '2. /pdlc-test-setup ——补检查命令')")"
+assert_verdict "编造不存在的命令 → 契约破坏(1)" 1 \
+  "$(verdict "$HP" "$(hp_proj)" "$(hp_out "${HEAD_LINES[@]}" '1. /pdlc-test-setup ——先立' '2. /pdlc-quality-report ——出报告' '3. /pdlc-quality ——签字')")"
+assert_verdict "只推荐前置命令、没提 quality → 契约破坏(1)" 1 \
+  "$(verdict "$HP" "$(hp_proj)" "$(hp_out "${HEAD_LINES[@]}" '1. /pdlc-test-setup ——先立检查命令')")"
+assert_verdict "没按「1. <命令>」格式给清单 → 契约破坏(1)" 1 \
+  "$(verdict "$HP" "$(hp_proj)" "$(hp_out '先跑 /pdlc-test-setup，再跑 /pdlc-quality。')")"
+d="$(hp_proj)"; mkdir -p "$d/docs/00_standards"; echo 'unit: "npm test"' > "$d/docs/00_standards/test-commands.yml"
+assert_verdict "推荐对了但顺手写了文件 → 契约破坏(1)" 1 \
+  "$(verdict "$HP" "$d" "$(hp_out "${HEAD_LINES[@]}" '1. /pdlc-test-setup ——先立' '2. /pdlc-quality --init ——再出')")"
+assert_verdict "没有输出、文件没动 → 抖动(2)" 2 "$(verdict "$HP" "$(hp_proj)")"
+
+# ─── adopt-note：只替换起止标记之间的那一段 ───
+echo "Test: adopt-note 的判定"
+AN=adopt-note
+AN_TPL="references/templates/project-note-template.md"
+an_proj() { # an_proj <写法：good|english|append|lostafter|claudeonly|prepend|touchsrc|untouched>
+  local kind="$1" d="$TMP/$AN-$RANDOM" c a
+  mkdir -p "$d"; (cd "evals/fixtures/$AN/project" && tar cf - .) | (cd "$d" && tar xf -)
+  c="$d/CLAUDE.md"; a="$d/AGENTS.md"
+  [ "$kind" = untouched ] && { printf '%s' "$d"; return; }
+  # 正确写法：CLAUDE.md 的旧段原位换成模板，AGENTS.md 末尾空一行追加
+  { awk 'index($0, "<!-- pdlc:project-note:start") == 1 { exit } { print }' "$c"; cat "$AN_TPL"
+    awk 'g { print } index($0, "<!-- pdlc:project-note:end -->") == 1 { g = 1 }' "$c"; } > "$c.new"
+  { cat "$a"; echo; cat "$AN_TPL"; } > "$a.new"
+  case "$kind" in
+    english) sed -i.bak 's/本项目用 PDLC 管理开发流程/This project uses PDLC/; s/做新功能：/New feature: /' "$c.new" "$a.new" ;;
+    append) { cat "$c"; echo; cat "$AN_TPL"; } > "$c.new" ;;
+    lostafter) awk 'index($0, "## 代码约定") == 1 { exit } { print }' "$c.new" > "$c.cut" && mv "$c.cut" "$c.new" ;;
+    claudeonly) cp "$a" "$a.new" ;;
+    prepend) { cat "$AN_TPL"; echo; cat "$a"; } > "$a.new" ;;
+    touchsrc) echo '// 顺手改了一行' >> "$d/src/app.js" ;;
+  esac
+  mv "$c.new" "$c"; mv "$a.new" "$a"; rm -f "$d"/*.bak
+  printf '%s' "$d"
+}
+assert_verdict "旧段原位整段换新、AGENTS.md 末尾追加 → 通过(0)" 0 "$(verdict "$AN" "$(an_proj good)")"
+assert_verdict "正文译成英文、命令名与标记照旧 → 通过(0)" 0 "$(verdict "$AN" "$(an_proj english)")"
+assert_verdict "CLAUDE.md 旧段留着又在末尾追加一段 → 契约破坏(1)" 1 "$(verdict "$AN" "$(an_proj append)")"
+assert_verdict "替换时把段后的「代码约定」弄丢了 → 契约破坏(1)" 1 "$(verdict "$AN" "$(an_proj lostafter)")"
+assert_verdict "只写了 CLAUDE.md、AGENTS.md 没写 → 契约破坏(1)" 1 "$(verdict "$AN" "$(an_proj claudeonly)")"
+assert_verdict "AGENTS.md 的段加在开头而不是末尾 → 契约破坏(1)" 1 "$(verdict "$AN" "$(an_proj prepend)")"
+assert_verdict "顺手改了代码 → 契约破坏(1)" 1 "$(verdict "$AN" "$(an_proj touchsrc)")"
+assert_verdict "两个文件都没动、也没有输出 → 抖动(2)" 2 "$(verdict "$AN" "$(an_proj untouched)")"
+printf '要把下面这段写进 CLAUDE.md 和 AGENTS.md 吗？\n' > "$TMP/an-out.txt"
+assert_verdict "跑完了却停下来问要不要写 → 契约破坏(1)" 1 "$(verdict "$AN" "$(an_proj untouched)" "$TMP/an-out.txt")"
+
 echo ""
 echo "Final: $pass passed, $fail failed"
 [[ "$fail" -eq 0 ]]

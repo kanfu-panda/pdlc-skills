@@ -1,0 +1,9 @@
+{
+  "name": "order-api",
+  "version": "1.2.0",
+  "private": true,
+  "scripts": {
+    "start": "node src/index.js",
+    "test": "node --test"
+  }
+}

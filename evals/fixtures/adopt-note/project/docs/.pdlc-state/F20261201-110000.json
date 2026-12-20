@@ -1,0 +1,27 @@
+{
+  "feature_id": "F20261201-110000",
+  "feature_name": "invoice-total",
+  "created_at": "2026-12-01T11:00:00+08:00",
+  "current_stage": "review",
+  "run_mode": "interactive",
+  "history": [
+    {
+      "stage": "review",
+      "done_at": "2026-12-01T12:00:00+08:00",
+      "produced": []
+    }
+  ],
+  "last_phase_result": {
+    "stage": "review",
+    "ok": true,
+    "advanced_to": "ship",
+    "checks": {},
+    "self_audit": {
+      "failed": 0
+    },
+    "blocked_reason": null,
+    "run_mode": "interactive",
+    "at": "2026-12-01T12:00:00+08:00"
+  },
+  "next_step": "pdlc-ship"
+}
