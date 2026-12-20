@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **循环驱动记下每一步加载的 pdlc 版本**：启动信息、`run.json` 的 `plugin_version` 和 `--status` 抬头都写上。claude 平台读 Claude Code 的安装记录（本项目范围的安装优先，其次用户范围），设了 `PDLC_LOOP_PLUGIN_DIR` 时读那份插件的 `plugin.json`；codex 平台读 `~/.codex/skills` 与 `~/.agents/skills` 两处投影的版本戳，不一致时都列出来；查不到就留空，不编。起因：真机验证 1.7.35 时查不到 `claude -p` 实际加载的是哪一版，只能去翻安装记录；顺带发现本机 Codex 投影还停在 1.7.17
 
+### Fixed
+
+- **Windows 换行（CRLF）的配置文件被读错**：Windows 上 git 默认把检出的文件转成 CRLF。`test-commands.yml` 每一项都带着行尾的回车去执行，报 `command not found`，全判「无法判定」，提示还把人引去 `/pdlc-test-setup --refresh`（重跑也解决不了）；`pdlc-hooks.yml` 里的 `state_write_guard: on` 被读成 `on\r`，护栏悄悄没开，也没有提示。两个脚本读每一行时先去掉行尾的 `\r`——按 YAML 规范 CRLF 本来就只是换行。测试补了 CRLF 样例，两边的 YAML 对照也加了 CRLF 写法
+
 ### Changed
 
 - 使用手册写明 `test-commands.yml` 只认单行写法、读不准记 `null`；循环一节写明运行记录里有插件版本

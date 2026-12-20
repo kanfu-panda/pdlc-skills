@@ -128,6 +128,14 @@ assert_out "冒号后没有空格不是键值对（YAML 读成一整个字符串
 
 # 与标准 YAML 解析器对照：脚本给出 true / false 时，它执行的命令必须和 ruby 的 YAML 读出来的一字不差；
 # 读不准时判 null 也算对。这样不靠「我想到了哪些写法」，写法清单再漏，对照也兜得住
+echo "Test: Windows 换行（CRLF）"
+# Windows 上 git 默认把检出的文件转成 CRLF。按 YAML 规范 CRLF 就是换行；
+# 没去掉行尾的 \r 时，每一项都带着看不见的回车去执行（bash: true\r: command not found），全判 null，提示还把人引去 --refresh
+P="$(new_proj "$(printf 'unit: "true"\r\nlint: false\r\ncoverage: exit 0   # 注释\r\ne2e: \r')")"
+run --only unit,lint,coverage,e2e "$P"
+assert_out "CRLF 的 yml 照常读：引号、无引号、行尾注释、空值都和 LF 一样" \
+  '{"tests_pass":true,"coverage_pass":true,"lint_clean":false,"e2e_pass":null}'
+
 echo "Test: 与标准 YAML 解析器对照（本机有 ruby 时）"
 if command -v ruby >/dev/null 2>&1 && ruby -ryaml -e '' >/dev/null 2>&1; then
     agreed=0
@@ -166,7 +174,8 @@ if command -v ruby >/dev/null 2>&1 && ruby -ryaml -e '' >/dev/null 2>&1; then
         $'lint: "false"\nlint: "true"' $'---\nlint: true' $'unit: x\nlint: true\ncoverage: y' $'lint: true\n\nunit: x' \
         'lint: &a true' 'lint: *a' 'lint: !!str true' 'lint: [true]' 'lint: {a: b}' 'lint: - true' 'lint: ? x' \
         'lint: echo a: b' 'lint: "true" x' "lint: 'true'x" 'lint: "a\tb"' 'lint: "a\nb"' 'lint: "a\x41"' \
-        '"lint": true' '  lint: true' $'top:\n  lint: true' 'lint:true' 'LINT: true')
+        '"lint": true' '  lint: true' $'top:\n  lint: true' 'lint:true' 'LINT: true' \
+        $'lint: true\r' $'lint: "true"\r' $'lint: true # 注释\r' $'unit: x\r\nlint: true\r\ncoverage: y\r' $'lint: >-\r\n  true\r')
     if [ "$fail" = 0 ]; then ok "与 YAML 对照：${agreed} 个样例全部一致（其中 ${nonnull} 个照常执行，其余判 null）"; fi
     if [ "$nonnull" -ge 15 ]; then ok "对照不是靠全判 null 混过去的（${nonnull} 个样例照常执行）"; else bad "照常执行的样例只有 ${nonnull} 个，单行写法被误判成读不准了"; fi
 else

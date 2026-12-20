@@ -34,7 +34,9 @@ CONF="$PROJ/docs/00_standards/pdlc-hooks.yml"
 # 读不准的一律当没开（护栏读错的安全方向是「不打扰」）：写了两次、缩进在别的键下、带续行、块写法、冒号后没空格。
 # tests/advance-check.sh 拿 ruby 的 YAML 解析器对照：脚本认为开着的写法，YAML 读出来也必须是开。
 enabled() {
+    # 先去掉行尾的 \r（CRLF 按 YAML 规范只是换行；不去掉 on 就读成 "on\r"，开关悄悄失效）
     awk -v k="$1" '
+        { sub(/\r$/, "") }
         $0 ~ "^"k"[ \t]*:([ \t]|$)" { n++; raw = $0; after = 1; next }
         after && /^[ \t]/ { if ($0 !~ /^[ \t]*(#|$)/) cont = 1; next }
         { after = 0 }
