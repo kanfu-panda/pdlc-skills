@@ -316,7 +316,7 @@ mysql_awk() {
         R_id[nt] = T_id
         R_q[nt] = T_q
     }
-    BEGIN { sec = ""; ndl = 0; nt = 0; nlong = 0; nwait = 0; nl = 0; dl_open = 0; T_open = 0; status_form = 0 }
+    BEGIN { sec = ""; ndl = 0; nt = 0; nlong = 0; nwait = 0; nl = 0; dl_open = 0; T_open = 0; status_form = 0; norph = 0 }
     {
         line = $0; sub(/\r$/, "", line)
         # 错误日志（log_error_verbosity = 3）：头部行带「时间 线程 [Note] [MY-…] [InnoDB] 」前缀，尾部有空格
@@ -327,6 +327,10 @@ mysql_awk() {
             }
         }
         if (line ~ /INNODB MONITOR OUTPUT/) status_form = 1
+        # 死锁记录之外出现的「TRANSACTION N, ACTIVE」：log_error_verbosity 低于 3 时写进错误日志的死锁明细——
+        # [Note] 级别的「Transactions deadlock detected」和「*** (1) TRANSACTION:」等分隔行被过滤掉了，只剩事务与锁的原始行。
+        # 同一份日志里先低后高（照提示调高了 log_error_verbosity）时，前面这些不能悄悄跳过
+        if (line ~ /^TRANSACTION [0-9]+, ACTIVE/ && !(sec == "dl" && cur)) { norph++; next }
         if (line == "LATEST DETECTED DEADLOCK") { dl_flush(); dl_reset(); dl_time = ""; sec = "dl"; want_time = 1; seen_dl = 1; next }
         if (line == "TRANSACTIONS") { dl_flush(); sec = "tx"; seen_tx = 1; next }
         if (line ~ /^(FILE I\/O|INSERT BUFFER AND ADAPTIVE HASH INDEX|LOG|BUFFER POOL AND MEMORY|ROW OPERATIONS|SEMAPHORES|LATEST FOREIGN KEY ERROR|END OF INNODB MONITOR OUTPUT)$/) {
@@ -409,8 +413,16 @@ mysql_awk() {
             if (w) hint("SHOW ENGINE INNODB STATUS 不写是谁挡住了等锁的事务：等待再出现时在库上查 sys.innodb_lock_waits（MySQL 8.0 起是 performance_schema.data_lock_waits），拿到持锁方的线程再看它在做什么" (idle != "" ? "；同一时刻开着、空闲且持有行锁的事务最可疑，用这个查询确认" : ""))
             printf "%s\n", hints
         }
-        if (ndl == 0 && nt == 0) print (status_form ? "没有死锁记录，也没有 ACTIVE ≥ " long " 秒的事务或锁等待。" : "没有死锁记录。")
-        print "@@COUNTS " ndl " " nlong " " nwait " " (status_form || seen_dl || seen_tx ? 1 : 0)
+        if (norph > 0) {
+            print "### 读不全的死锁明细"
+            print ""
+            print "- 另有 " norph " 个事务的死锁明细没有「Transactions deadlock detected」和事务分隔（log_error_verbosity 低于 3 时写进来的）：看不出是几处死锁、各自持有和等待哪把锁、回滚了谁，没有计入上面的统计。把 log_error_verbosity 设为 3，之后的死锁就能完整读出；已经发生的这些，只能按里面的语句人工核对"
+            print ""
+        }
+        if (ndl == 0 && nt == 0 && norph == 0) print (status_form ? "没有死锁记录，也没有 ACTIVE ≥ " long " 秒的事务或锁等待。" : "没有死锁记录。")
+        if (!status_form && (seen_dl || norph > 0))
+            print "- 错误日志只记死锁，不记长事务和锁等待：要查这两项，在出问题时取 SHOW ENGINE INNODB STATUS\\G 交给本脚本；慢日志里 Lock_time 占了大头、Errno 为 1205 的语句，就是等锁超时的那些\n"
+        print "@@COUNTS " ndl " " nlong " " nwait " " (status_form || seen_dl || seen_tx || norph ? 1 : 0) " 0 " norph " " (status_form ? 1 : 0)
     }' < "$1"
 }
 
@@ -677,11 +689,11 @@ pg_awk() {
             print ""
         }
         if (ndl == 0 && nw == 0 && nidle == 0 && ntxto == 0 && nstmt == 0) print "没有死锁、锁等待或事务空闲超时的记录（锁等待要开 log_lock_waits 才会写进日志）。"
-        print "@@COUNTS " ndl " " (nidle + ntxto) " " nw " " (anyline ? 1 : 0) " " nstmt
+        print "@@COUNTS " ndl " " (nidle + ntxto) " " nw " " (anyline ? 1 : 0) " " nstmt " 0 1"
     }' < "$1"
 }
 
-unknown=0; total_dl=0; total_long=0; total_wait=0; total_stmt=0
+unknown=0; total_dl=0; total_long=0; total_wait=0; total_stmt=0; total_orph=0; tx_checked=0
 # 非英文的严重级别标签（lc_messages 不是 C 时 PostgreSQL 会按本地语言写，如「错误:」「日志:」「ERREUR:」）
 NONEN='(^|[] ])(错误|日志|致命错误|警告|详细信息|详情|语句|上下文|提示|錯誤|日誌|詳細資訊|エラー|ログ|ERREUR|FEHLER|ERRORE|ERRO|AVERTISSEMENT|WARNUNG|AVVISO|JOURNAL|REGISTRO|DÉTAIL|DETALLE|DETALHE|FATALE|致命的エラー):  '
 echo "锁与长事务诊断：${#FILES[@]} 个文件，MySQL 长事务阈值 ${LONG} 秒"
@@ -727,26 +739,39 @@ for f in "${FILES[@]}"; do
         pg) pg_awk "$src" > "$TMP/out" ;;
         *) echo "⚠️ 认不出格式：${why}"; unknown=$((unknown + 1)); continue ;;
     esac
-    c_stmt=0
-    read -r c_dl c_long c_wait c_ok c_stmt <<< "$(sed -n 's/^@@COUNTS //p' "$TMP/out")"
+    c_stmt=0; c_orph=0; c_tx=1
+    read -r c_dl c_long c_wait c_ok c_stmt c_orph c_tx <<< "$(sed -n 's/^@@COUNTS //p' "$TMP/out")"
     if [ "${c_ok:-0}" != 1 ]; then
         echo "⚠️ 按 ${fmt} 格式没认出任何内容（--format 指定错了？）"; unknown=$((unknown + 1)); continue
     fi
     grep -v '^@@COUNTS ' "$TMP/out" | cat -s
     total_dl=$((total_dl + c_dl)); total_long=$((total_long + c_long)); total_wait=$((total_wait + c_wait)); total_stmt=$((total_stmt + ${c_stmt:-0}))
+    total_orph=$((total_orph + ${c_orph:-0})); [ "${c_tx:-1}" = 1 ] && tx_checked=1
 done
 
 echo ""
+# 只读了 MySQL 错误日志（没有 InnoDB 状态、没有 PostgreSQL 日志）时，长事务与锁等待根本没被检查，不能写成 0
+NOTX="长事务、锁等待：MySQL 错误日志不记录，没有检查"
 if [ $((total_dl + total_long + total_wait)) -gt 0 ]; then
-    echo "❌ 死锁 ${total_dl} 处、长事务 ${total_long} 个、锁等待 ${total_wait} 个"
+    if [ "$tx_checked" = 1 ]; then
+        echo "❌ 死锁 ${total_dl} 处、长事务 ${total_long} 个、锁等待 ${total_wait} 个"
+    else
+        echo "❌ 死锁 ${total_dl} 处（${NOTX}）"
+    fi
+    [ "$total_orph" -gt 0 ] && echo "⚠️ 另有 ${total_orph} 个事务的死锁明细读不全，死锁不止 ${total_dl} 处"
     [ "$unknown" -gt 0 ] && echo "⚠️ 另有 ${unknown} 个文件认不出格式，没有检查"
     [ "$total_stmt" -gt 0 ] && echo "⚠️ 另有 ${total_stmt} 次语句超时看不出是不是锁"
     exit 1
 fi
-if [ "$unknown" -gt 0 ] || [ "$total_stmt" -gt 0 ]; then
+if [ "$unknown" -gt 0 ] || [ "$total_stmt" -gt 0 ] || [ "$total_orph" -gt 0 ]; then
+    [ "$total_orph" -gt 0 ] && echo "⚠️ ${total_orph} 个事务的死锁明细读不全——有死锁，只是看不出几处"
     [ "$unknown" -gt 0 ] && echo "⚠️ ${unknown} 个文件认不出格式——这不等于没问题"
     [ "$total_stmt" -gt 0 ] && echo "⚠️ 语句超时 ${total_stmt} 次，看不出是不是锁——这不等于没问题"
     exit 3
 fi
-echo "✅ 没有死锁、长事务或锁等待"
+if [ "$tx_checked" = 1 ]; then
+    echo "✅ 没有死锁、长事务或锁等待"
+else
+    echo "✅ 没有死锁（${NOTX}）"
+fi
 exit 0

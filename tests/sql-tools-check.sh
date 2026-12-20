@@ -213,6 +213,38 @@ slow --sample 9 "$TMP/pg-ext.log" >/dev/null; eq "--sample 超出语句种数 �
 has "超出时说明一共几种" "只有 2 种" "$(cat "$TMP/err")"
 slow --sample x "$TMP/pg-ext.log" >/dev/null; eq "--sample 不是正整数 → 参数错误 2" 2 "$?"
 
+echo "Test: pdlc-slowlog.sh · 主要在等锁的语句（MySQL 8.4 log_slow_extra 实际输出）"
+cat > "$TMP/my-lockwait.log" <<'SAMPLE_EOF'
+# Time: 2026-12-20T15:18:12.402615Z
+# User@Host: root[root] @ localhost []  Id:    25
+# Query_time: 5.012540  Lock_time: 5.012185 Rows_sent: 0  Rows_examined: 0 Thread_id: 25 Errno: 1205 Killed: 0 Bytes_received: 60 Bytes_sent: 67 Read_first: 0 Read_last: 0 Read_key: 1 Read_next: 0 Read_prev: 0 Read_rnd: 0 Read_rnd_next: 0 Sort_merge_passes: 0 Sort_range_count: 0 Sort_rows: 0 Sort_scan_count: 0 Created_tmp_disk_tables: 0 Created_tmp_tables: 0 Start: 2026-12-20T15:18:07.390075Z End: 2026-12-20T15:18:12.402615Z
+SET timestamp=1766243887;
+UPDATE accounts SET balance=balance+1 WHERE user_id=1;
+# Time: 2026-12-20T15:18:20.111111Z
+# User@Host: root[root] @ localhost []  Id:    40
+# Query_time: 5.016802  Lock_time: 5.016514 Rows_sent: 0  Rows_examined: 0 Thread_id: 40 Errno: 1205 Killed: 0 Bytes_received: 60 Bytes_sent: 67 Read_first: 0 Read_last: 0 Read_key: 1 Read_next: 0 Read_prev: 0 Read_rnd: 0 Read_rnd_next: 0 Sort_merge_passes: 0 Sort_range_count: 0 Sort_rows: 0 Sort_scan_count: 0 Created_tmp_disk_tables: 0 Created_tmp_tables: 0 Start: 2026-12-20T15:18:15.094309Z End: 2026-12-20T15:18:20.111111Z
+SET timestamp=1766243895;
+UPDATE accounts SET balance=balance+1 WHERE user_id=2;
+# Time: 2026-12-20T15:18:21.000000Z
+# User@Host: root[root] @ localhost []  Id:    41
+# Query_time: 0.188300  Lock_time: 0.000004 Rows_sent: 30 Rows_examined: 300273 Thread_id: 41 Errno: 0 Killed: 0 Bytes_received: 90 Bytes_sent: 900 Read_first: 0 Read_last: 0 Read_key: 0 Read_next: 0 Read_prev: 0 Read_rnd: 0 Read_rnd_next: 300274 Sort_merge_passes: 0 Sort_range_count: 0 Sort_rows: 30 Sort_scan_count: 1 Created_tmp_disk_tables: 0 Created_tmp_tables: 1 Start: 2026-12-20T15:18:20.811700Z End: 2026-12-20T15:18:21.000000Z
+SET timestamp=1766243900;
+SELECT date(created_at) AS d, count(*) FROM ledger_entries GROUP BY date(created_at);
+# Time: 2026-12-20T15:18:30.000000Z
+# User@Host: root[root] @ localhost []  Id:    42
+# Query_time: 1.200000  Lock_time: 0.900000 Rows_sent: 0  Rows_examined: 1 Thread_id: 42 Errno: 0 Killed: 0 Bytes_received: 60 Bytes_sent: 67 Read_first: 0 Read_last: 0 Read_key: 1 Read_next: 0 Read_prev: 0 Read_rnd: 0 Read_rnd_next: 0 Sort_merge_passes: 0 Sort_range_count: 0 Sort_rows: 0 Sort_scan_count: 0 Created_tmp_disk_tables: 0 Created_tmp_tables: 0 Start: 2026-12-20T15:18:28.800000Z End: 2026-12-20T15:18:30.000000Z
+SET timestamp=1766243908;
+DELETE FROM ledger_entries WHERE id = 7;
+SAMPLE_EOF
+out="$(slow "$TMP/my-lockwait.log")"; rc=$?
+eq "能解析 → 退出 0" 0 "$rc"
+has "等锁超时的 UPDATE 点明主要在等锁、带 1205 次数" "排名 1（等锁占 100%，2 次等锁超时 1205）" "$out"
+has "没有 1205、但 Lock_time 占大半的也算" "排名 2（等锁占 75%）" "$out"
+hasnt "扫全表的报表不算等锁" "排名 3（等锁" "$out"
+has "给出查谁挡住的办法" "SHOW ENGINE INNODB STATUS" "$out"
+hasnt "没有等锁的 MySQL 日志不出这条提示" "主要在等锁" "$(slow "$TMP/mysql.log" 2>/dev/null)"
+hasnt "PostgreSQL 日志不出这条提示" "主要在等锁" "$(slow "$TMP/pg17.log" 2>/dev/null)"
+
 echo "Test: pdlc-slowlog.sh · 认不出与用错"
 printf 'hello\n' > "$TMP/junk.log"
 slow "$TMP/junk.log" >/dev/null; eq "认不出格式 → 退出 1（不是假装没有慢查询）" 1 "$?"

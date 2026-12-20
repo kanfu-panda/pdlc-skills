@@ -306,7 +306,7 @@ codex plugin marketplace add kanfu-panda/pdlc-skills && codex plugin add pdlc@pd
 copilot plugin marketplace add kanfu-panda/pdlc-skills && copilot plugin install pdlc@pdlc-skills  # Copilot CLI 1.0.95
 ```
 
-两者装的都是仓库里的 skill 原样（全部，含 2 个 Claude Code 专属），不是投影。我们在隔离的家目录里实测（v1.7.19）：都能加载当时的全部 38 个。Codex 上 `honest-checks` 2/2 通过，但 `feature-lite` 两轮里 agent 都没调用自带的推进脚本、而是手写状态文件（0 次；同一场景下 `--target codex` 投影调用了 8 次）。**Codex 请继续用 `--target codex`。** Copilot 的原生安装只验证了能加载，没有跑准入闸（下表里通过准入闸的是 `npx skills add` / `--target agents` 装法）。
+两者装的都是仓库里的 skill 原样（全部，含 2 个 Claude Code 专属），不是投影。我们在隔离的家目录里实测（v1.7.19）：都能加载当时的全部 38 个。Codex 上 `honest-checks` 2/2 通过，但 `feature-lite` 两轮里 agent 都没调用自带的推进脚本、而是手写状态文件（0 次；同一场景下 `--target codex` 投影调用了 8 次）。v1.7.38 复测 2 轮：一轮四个阶段都调用了推进脚本、只差报告里一行没写，另一轮又是 0 次、手写状态——仍不可靠。**Codex 请继续用 `--target codex`。** Copilot 的原生安装只验证了能加载，没有跑准入闸（下表里通过准入闸的是 `npx skills add` / `--target agents` 装法）。
 
 skill 按描述触发：用自然语言驱动（`用 pdlc 写个 PRD：<一句话需求>`、「按 pdlc review 执行 F…」）。
 

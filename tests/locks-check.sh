@@ -803,6 +803,27 @@ out="$(locks "$TMP/my_err_v2.log")"; rc=$?
 eq "log_error_verbosity = 2 的错误日志 → 退出 3（无法判定）" 3 "$rc"
 has "说明缺什么、怎么取" "log_error_verbosity 不到 3" "$out"
 
+echo "Test: MySQL · 错误日志里混着没有事务分隔的死锁明细（真跑 MySQL 8.4 时发现）"
+# 照提示把 log_error_verbosity 从默认的 2 调到 3 之后，同一份错误日志前面是只有锁明细的死锁、后面是完整的死锁
+cat "$TMP/my_err_v2.log" "$TMP/my_err_v3.log" > "$TMP/my_err_mixed.log"
+out="$(locks "$TMP/my_err_mixed.log")"; rc=$?
+eq "先低后高：有完整的死锁 → 退出 1" 1 "$rc"
+has "完整的两次照常解析" "### 死锁 2（2026-12-19T09:14:22.954604Z）" "$out"
+has "读不全的明细单列一节" "### 读不全的死锁明细" "$out"
+has "写明读不全的有几个事务" "另有 2 个事务的死锁明细没有「Transactions deadlock detected」" "$out"
+has "汇总写明死锁不止这些" "⚠️ 另有 2 个事务的死锁明细读不全，死锁不止 2 处" "$out"
+cat "$TMP/my_err_v3.log" "$TMP/my_err_v2.log" > "$TMP/my_err_mixed2.log"
+out="$(locks "$TMP/my_err_mixed2.log")"; rc=$?
+eq "先高后低：完整死锁之后的明细也不吞进最后一次死锁 → 退出 1" 1 "$rc"
+has "后面的明细同样单列" "另有 2 个事务的死锁明细" "$out"
+hasnt "不把后面的事务算进死锁 2" "1855 · ACTIVE" "$out"
+out="$(locks "$TMP/my_err_v3.log")"
+has "只读错误日志：汇总不写长事务 0 个、锁等待 0 个" "❌ 死锁 2 处（长事务、锁等待：MySQL 错误日志不记录，没有检查）" "$out"
+hasnt "不写长事务 0 个" "长事务 0 个" "$out"
+has "说明长事务与锁等待去哪查" "错误日志只记死锁，不记长事务和锁等待" "$out"
+out="$(locks "$TMP/my_err_v3.log" "$TMP/my_clean.txt")"
+has "同时给了 InnoDB 状态：长事务与锁等待照常计数" "❌ 死锁 2 处、长事务 0 个、锁等待 0 个" "$out"
+
 echo "Test: PostgreSQL · 服务器日志"
 before="$(cksum < "$TMP/pg.log")"
 out="$(locks "$TMP/pg.log")"; rc=$?

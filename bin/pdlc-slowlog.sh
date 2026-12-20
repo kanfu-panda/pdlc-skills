@@ -276,7 +276,7 @@ records() {
         sub(/^[ \t\r\n]+/, "", raw); sub(/[ \t\r\n;]+$/, "", raw)
         raw = raw (endcmt ? "\n;" : ";")                # 末行带行注释时，分号另起一行才不会被注释吞掉
         gsub(/\t/, "\002", raw); gsub(/\n/, "\001", raw)
-        printf "R\t%.6f\t%s\t%s\t%s\t%d\t%d\n", ms, rows, f, raw, cnt, trunc
+        printf "R\t%.6f\t%s\t%s\t%s\t%d\t%d\t%.6f\t%d\n", ms, rows, f, raw, cnt, trunc, lkms, lkto
         reset()
     }
     # 一个文件读完：MySQL 慢日志每条语句都以分号结尾，最后一条没有就是被截断了
@@ -289,10 +289,13 @@ records() {
     fmt == "mysql" {
         if ($0 ~ /^# Query_time:/) {
             flush()
-            have = 1; ms = 0; rows = "-"; cnt = 1
+            have = 1; ms = 0; rows = "-"; cnt = 1; lkms = 0; lkto = 0
             for (i = 1; i <= NF; i++) {
                 if ($i == "Query_time:") ms = $(i + 1) * 1000
                 if ($i == "Rows_examined:") rows = $(i + 1)
+                # Lock_time 从 MySQL 8.0.28 起含行锁等待；Errno 要开 log_slow_extra 才有，1205 = 等锁超时
+                if ($i == "Lock_time:") lkms = $(i + 1) * 1000
+                if ($i == "Errno:" && $(i + 1) == "1205") lkto = 1
             }
             next
         }
@@ -315,7 +318,7 @@ records() {
             d = substr($0, RSTART, RLENGTH); rest = substr($0, RSTART + RLENGTH)
             flush()
             k_ = d; sub(/^duration: /, "", d); sub(/ ms.*/, "", d)
-            have = 1; ms = d + 0; rows = "-"; cnt = (k_ ~ / ms +(parse|bind) /) ? 0 : 1
+            have = 1; ms = d + 0; rows = "-"; cnt = (k_ ~ / ms +(parse|bind) /) ? 0 : 1; lkms = 0; lkto = 0
             addline(rest)
             next
         }
@@ -355,10 +358,10 @@ fi
 awk -F '\t' '
     $1 == "R" { k = $4
       if (!(k in all) || $2 > m[k]) { m[k] = $2; s[k] = $5 }
-      all[k]++; c[k] += $6; t[k] += $2; tr[k] += $7
+      all[k]++; c[k] += $6; t[k] += $2; tr[k] += $7; lk[k] += $8; to[k] += $9
       if ($3 != "-") { r[k] += $3; rc[k]++ } }
     END { for (k in all) { q = c[k] ? c[k] : all[k]
-          printf "%.6f\t%d\t%.3f\t%.1f\t%.1f\t%s\t%s\t%s\t%d\n", t[k], q, t[k] / 1000, t[k] / q, m[k], (rc[k] ? sprintf("%d", r[k] / rc[k]) : "—"), k, s[k], tr[k] } }
+          printf "%.6f\t%d\t%.3f\t%.1f\t%.1f\t%s\t%s\t%s\t%d\t%.6f\t%d\n", t[k], q, t[k] / 1000, t[k] / q, m[k], (rc[k] ? sprintf("%d", r[k] / rc[k]) : "—"), k, s[k], tr[k], lk[k], to[k] } }
 ' "$TMP" | sort -t "$(printf '\t')" -k1,1nr -k2,2nr > "$TMP.agg"
 uniq_n="$(grep -c . "$TMP.agg" | tr -d ' ')"
 truncn="$(awk -F '\t' '$9 > 0 { n++ } END { print n + 0 }' "$TMP.agg")"
@@ -386,6 +389,14 @@ head -n "$TOP" "$TMP.agg" | awk -F '\t' '{
 if [ "$truncn" -gt 0 ]; then
     echo ""
     echo "- 疑似被截断：排名 $(awk -F '\t' '$9 > 0 { printf "%s%d", (s ? "、" : ""), NR; s = 1 }' "$TMP.agg") 的语句在日志末尾没写完（没有以分号结束），指纹和原句可能不全"
+fi
+# 前 N 名里耗时大半花在等锁上的（Lock_time 占总耗时一半以上，或有 1205 等锁超时）：慢的不是语句，是被别的事务挡住了。
+# v1.7.38 后真跑 MySQL 8.4 时，慢日志第 2 名就是三次 5 秒的等锁超时，按慢查询去 EXPLAIN 只会白忙
+lockrows="$(head -n "$TOP" "$TMP.agg" | awk -F '\t' '$1 > 0 && ($10 / $1 >= 0.5 || $11 > 0) {
+    printf "%s排名 %d（等锁占 %d%%%s）", (s ? "、" : ""), NR, $10 / $1 * 100 + 0.5, ($11 > 0 ? "，" $11 " 次等锁超时 1205" : ""); s = 1 }')"
+if [ -n "$lockrows" ]; then
+    echo ""
+    echo "- 主要在等锁：${lockrows}。时间花在等别的事务放锁上，不是语句本身慢，EXPLAIN 看不出问题。查是谁挡住了：出问题时取 SHOW ENGINE INNODB STATUS\\G 交给 pdlc-locks.sh，或在库上查 sys.innodb_lock_waits"
 fi
 # v1.7.26 真机实测：排行查询（FROM 里的子查询先聚合）实际读几十万行，慢日志的 Rows_examined 只记了几百
 if [ "$FORMAT" = mysql ]; then
