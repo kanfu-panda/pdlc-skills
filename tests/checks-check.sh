@@ -76,6 +76,41 @@ P4="$(new_proj 'unit: "test \"a\\b\" = '"'"'a\b'"'"'"')"
 run --only unit "$P4"
 assert_out "双引号里的 \\\\ 还原成一个反斜杠" '{"tests_pass":true}'
 
+echo "Test: 多行写法与重复键（只认单行；读不准就判无法判定，不能拿半截或符号本身去跑）"
+# 以前 >- / | / > 被当成命令本身：bash 把 >- 当成「写空文件 -」退出 0，lint 没跑就判通过；
+# 普通值续写到下一行时只取第一行，收紧用的参数被悄悄丢掉
+PM="$(new_proj 'lint: >-
+  false
+unit: |
+  true
+coverage: exit 0 &&
+  false
+e2e: "exit 0 &&
+  false"')"
+run --only lint,unit,coverage,e2e "$PM"
+assert_out "块写法（>- / |）与跨行的值一律 null，不执行" \
+  '{"tests_pass":null,"coverage_pass":null,"lint_clean":null,"e2e_pass":null}'
+assert_err "点名提示改成单行" "写成单行"
+if [ -e "$PM/-" ]; then bad "块写法不该被执行（项目根多出了文件 -）"; else ok "块写法没有被当成命令执行"; fi
+run --red --only unit "$(new_proj 'unit: >
+  exit 0')"
+assert_out "--red 下块写法也是 null，红灯守卫不会被绕过" '{"red_verified":null}'
+PD="$(new_proj 'lint: "false"
+lint: "true"')"
+run --only lint "$PD"
+assert_out "同一个键写了两次 → null（取哪个都可能和人的预期不一致）" '{"lint_clean":null}'
+assert_err "点名重复的键" "写了不止一次"
+P7="$(new_proj 'unit: "exit 0"
+  # 缩进的注释不算续行
+coverage: >-   # 块写法后面跟注释也认得出
+  exit 0
+lint: "true"   # 行尾注释')"
+run --only unit,coverage,lint "$P7"
+assert_out "单行值后面跟缩进注释仍然照常执行；块写法带注释也判 null" '{"tests_pass":true,"coverage_pass":null,"lint_clean":true}'
+
+run --only lint "$(new_proj 'lint: # 待补')"
+assert_out "冒号后只有注释 = 留空（以前把注释当命令跑，退出 0 判成通过）" '{"lint_clean":null}'
+
 echo "Test: perf（性能预算，可选项）"
 P5="$(new_proj 'unit: "exit 0"
 perf: "exit 1"')"

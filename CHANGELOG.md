@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **`pdlc-checks.sh` 遇到多行写法会虚报通过**：`test-commands.yml` 里写成 YAML 合法的 `lint: >-`（下一行再写命令），脚本把 `>-` 本身当命令交给 bash，等于「写一个名为 `-` 的空文件」，退出 0，lint 根本没跑就判 `lint_clean=true`，项目根还多出一个空文件；`unit: >` 配 `--red` 时语法错误被当成「测试红了」，tdd 的红灯守卫被绕过；`|` 写法则被记成 `false`、拦停实现阶段。值续写到下一行时只取第一行，收紧用的参数会被悄悄丢掉。现在只认写在冒号后同一行的单行值，块写法、续行、没在本行闭合的引号一律判「无法判定」（null）、不执行，并提示改成单行。同一个键写了两次也判 null 并点名（各家解析器取法不一）。`lint: # 待补` 这种只有注释的值，以前被当成命令跑、退出 0 判通过，现在按留空处理。模板与 `/pdlc-test-setup` 写明只支持单行，后者的收尾复跑改为用检查脚本读 yml，写成多行当场就能看出来。`tests/checks-check.sh` 新增 8 条断言（修之前全是红的）
+
 ## [1.7.35] - 2026-12-20
 
 README 的演示动图换成一次真实的 Loop 运行（中英各一份），开头讲清 pdlc-skills 是什么、适合哪些场景；修复检查脚本读 `test-commands.yml` 时不认引号转义、把好代码误判为 lint 失败的问题。
