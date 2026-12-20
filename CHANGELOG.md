@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **行为评测补一个 Java（Maven）场景 `jacoco-gate`**：验 `/pdlc-test-setup` 在 JaCoCo 只配了 report、没配 check 的项目上，不把 `mvn test` / `mvn verify` 这类覆盖率再低也退出 0 的命令写进 coverage（留空并给出 check 写法，或写一条真能因不达标失败的命令），也不擅自改 pom.xml。现场没有 JDK，项目自带的 `mvnw` 按 pom.xml 模拟 Maven + JaCoCo，退出码与 Docker 里 maven 3.9 + jacoco 0.8.12 的实测一致；判定直接用 `pdlc-checks.sh` 在 38% 和 96% 两种覆盖率下各跑一次模型写下的命令
+
 ### Fixed
 
 - **Go / Java 的覆盖率命令会虚报通过**：`/pdlc-test-setup` 给 Go 推荐的 `go test ./... -cover` 只打印覆盖率，覆盖率再低也退出 0；Java 只写了「jacoco check」，没说达标线在构建文件里、命令要跑到它（`mvn test` 和 Gradle 默认的 `check` 都到不了）。现在给出能失败的写法：Go 接一段 `go tool cover -func` 的达标线比对，Maven 用 `mvn verify`，Gradle 点名 `jacocoTestCoverageVerification`；立地基时要确认覆盖率不足时命令真会失败（把达标线临时改成 100 跑一次，或确认构建文件里有规则），找不到达标线就留空。`--refresh` 也会查现有的 coverage 能不能失败。检查脚本兜底：`coverage` 只由 `go test` / `go tool cover` / `gotestsum` 组成时记 `null`、不执行，老项目 yml 里的这种命令不会再报「覆盖率达标」。以上写法都在 Go 1.23、Maven 3.9、Gradle 8.10 官方镜像里实测过
