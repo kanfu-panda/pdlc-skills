@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.7.35] - 2026-12-20
+
+README 的演示动图换成一次真实的 Loop 运行（中英各一份），开头讲清 pdlc-skills 是什么、适合哪些场景；修复检查脚本读 `test-commands.yml` 时不认引号转义、把好代码误判为 lint 失败的问题。
+
 ### Changed
 
 - **README 中英两版的开头重写**：先说 pdlc-skills 是什么（给 AI 编程助手用的开发流程插件，把一个功能从需求到上线拆成 39 个命令），PDLC 第一次出现时在括号里写出全称 Product Development Life Cycle 和中文含义；再说它要解决的问题，列出适合的场景（AI 做功能修 bug、团队推行 AI 编程、接手老项目、排查性能、发版前质量报告与无人值守推进）。原来以「只认一条规矩」开头，没讲清楚这是什么、用在哪
