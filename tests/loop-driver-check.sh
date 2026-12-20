@@ -264,6 +264,44 @@ expect_rc "插件目录缺 .claude-plugin/plugin.json → 64" 64
 PDLC_LOOP_PLUGIN_DIR="$ROOT/plug dir" run_driver "$P" F20260924-130002 --platform codex
 expect_rc "PDLC_LOOP_PLUGIN_DIR 用在 codex 平台 → 64" 64
 
+# 记下每一步加载的插件版本：真机验证 1.7.35 时，驱动是新版，claude -p 到底加载了哪一版，运行记录里查不到，
+# 只能去翻 Claude Code 的安装记录；codex 的投影停在旧版本也看不出来
+echo "Test: 运行记录写明插件版本"
+P="$ROOT/ver"
+CFG="$ROOT/claude-config"; mkdir -p "$CFG/plugins"
+mkstate "$P" F20260924-130101 impl pdlc-review
+jq -n --arg p "$P" '{version: 2, plugins: {
+    "pdlc@some-market": [
+      {scope: "project", projectPath: "/elsewhere", version: "4.5.6"},
+      {scope: "user", version: "1.2.3"},
+      {scope: "project", projectPath: $p, version: "7.8.9"}],
+    "other@x": [{scope: "user", version: "0.0.1"}]}}' > "$CFG/plugins/installed_plugins.json"
+CLAUDE_CONFIG_DIR="$CFG" run_driver "$P" F20260924-130101 --platform claude --max-budget-usd 3
+expect_rc "读得到安装记录照常收敛" 0
+expect_out "启动时写明已安装的版本（本项目范围的安装优先）" "插件：本机已安装的版本（7.8.9）"
+rj="$P/docs/.pdlc-state/_loop/$(cat "$P/docs/.pdlc-state/_loop/latest")/run.json"
+[[ "$(jq -r '.plugin_version' "$rj")" == 7.8.9 ]] && ok "run.json 记下插件版本" || bad "run.json 没记插件版本" "$(cat "$rj")"
+run_driver "$P" --status
+expect_out "--status 抬头带插件版本" "插件 7.8.9"
+jq 'del(.plugins["pdlc@some-market"][2])' "$CFG/plugins/installed_plugins.json" > "$CFG/p.tmp" && mv "$CFG/p.tmp" "$CFG/plugins/installed_plugins.json"
+mkstate "$P" F20260924-130102 impl pdlc-review
+CLAUDE_CONFIG_DIR="$CFG" run_driver "$P" F20260924-130102 --platform claude --max-budget-usd 3
+expect_out "没有本项目范围的安装时用用户范围的" "插件：本机已安装的版本（1.2.3）"
+mkstate "$P" F20260924-130103 impl pdlc-review
+CLAUDE_CONFIG_DIR="$ROOT/no-such-config" run_driver "$P" F20260924-130103 --platform claude --max-budget-usd 3
+expect_rc "查不到安装记录也照常跑" 0
+rj="$P/docs/.pdlc-state/_loop/$(cat "$P/docs/.pdlc-state/_loop/latest")/run.json"
+[[ "$(jq -r '.plugin_version' "$rj")" == null ]] && ok "查不到版本 → plugin_version 为 null，不编" || bad "查不到却写了版本" "$(cat "$rj")"
+mkdir -p "$ROOT/plug ver/.claude-plugin" && printf '{"name":"pdlc","version":"9.9.1"}\n' > "$ROOT/plug ver/.claude-plugin/plugin.json"
+mkstate "$P" F20260924-130104 impl pdlc-review
+PDLC_LOOP_PLUGIN_DIR="$ROOT/plug ver" run_driver "$P" F20260924-130104 --platform claude --max-budget-usd 3
+expect_out "--plugin-dir 时取那份插件自己的版本" "插件：$ROOT/plug ver（--plugin-dir · 9.9.1）"
+H2="$ROOT/home-codex"; mkdir -p "$H2/.codex/skills" "$H2/.agents/skills"
+echo 1.7.17 > "$H2/.codex/skills/.pdlc-version"; echo 1.7.36 > "$H2/.agents/skills/.pdlc-version"
+mkstate "$P" F20260924-130105 impl pdlc-review
+HOME="$H2" CODEX_HOME="" run_driver "$P" F20260924-130105 --platform codex
+expect_out "codex 平台写明两处技能投影各自的版本（不一致一眼看得出）" "技能投影：1.7.17（~/.codex/skills）· 1.7.36（~/.agents/skills）"
+
 # ═══ depends_on ═══
 echo ""
 echo "Test: depends_on 排序与跳过"

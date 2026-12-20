@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **循环驱动记下每一步加载的 pdlc 版本**：启动信息、`run.json` 的 `plugin_version` 和 `--status` 抬头都写上。claude 平台读 Claude Code 的安装记录（本项目范围的安装优先，其次用户范围），设了 `PDLC_LOOP_PLUGIN_DIR` 时读那份插件的 `plugin.json`；codex 平台读 `~/.codex/skills` 与 `~/.agents/skills` 两处投影的版本戳，不一致时都列出来；查不到就留空，不编。起因：真机验证 1.7.35 时查不到 `claude -p` 实际加载的是哪一版，只能去翻安装记录；顺带发现本机 Codex 投影还停在 1.7.17
+
+### Changed
+
+- 使用手册写明 `test-commands.yml` 只认单行写法、读不准记 `null`；循环一节写明运行记录里有插件版本
+- CLAUDE.md「When editing」加一条：判定类脚本要按输入格式列全形态、读不准就判无法判定，测试照这张表写、能对照参考解析器或真库就对照，发版前让只看代码的 agent 做对抗审查
+
 ## [1.7.36] - 2026-12-20
 
 检查脚本读 `test-commands.yml` 时，多行写法、重复键、锚点与标签、语法错误等读不准的写法一律判「无法判定」，不再把没跑的检查记成通过；护栏读 `pdlc-hooks.yml` 的开关照 YAML 的意思读；测试里加了与标准 YAML 解析器的对照。
