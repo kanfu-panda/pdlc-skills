@@ -18,6 +18,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **跨平台行为评测修正**：codex / copilot 两条臂跑 `help-prereq` 时都失败，原因有两层。
+  - 评测本身：非 Claude 臂的提示词写成「按 pdlc help …」，copilot 按描述匹配到了 `pdlc-quality`，没加载 `pdlc-help`；评分读的是整段过程输出，临时目录名和 frontmatter 字段被当成编造的命令。现在提示词写技能全名「按 pdlc-<阶段>：…」；codex 用 `-o` 只把最终回答交给评分，过程另存 `.eval-agent-transcript.txt`；copilot 加 `-s`
+  - 技能本身：codex 读了 `pdlc-help` 仍然直接把质量报告做了出来。正文和描述补上「想做的事听起来像要你动手，也只推荐、不执行」
+- **`/pdlc-adopt note` 两个文件都在时只写了一个**（codex 实测）：说明里补上「其中一个还没有这段，按追加处理，不是跳过」；交接改为逐个文件报结果，漏写一个能一眼看出来
+
 - **Go / Java 的覆盖率命令会虚报通过**：`/pdlc-test-setup` 给 Go 推荐的 `go test ./... -cover` 只打印覆盖率，覆盖率再低也退出 0；Java 只写了「jacoco check」，没说达标线在构建文件里、命令要跑到它（`mvn test` 和 Gradle 默认的 `check` 都到不了）。现在给出能失败的写法：Go 接一段 `go tool cover -func` 的达标线比对，Maven 用 `mvn verify`，Gradle 点名 `jacocoTestCoverageVerification`；立地基时要确认覆盖率不足时命令真会失败（把达标线临时改成 100 跑一次，或确认构建文件里有规则），找不到达标线就留空。`--refresh` 也会查现有的 coverage 能不能失败。检查脚本兜底：`coverage` 只由 `go test` / `go tool cover` / `gotestsum` 组成时记 `null`、不执行，老项目 yml 里的这种命令不会再报「覆盖率达标」。以上写法都在 Go 1.23、Maven 3.9、Gradle 8.10 官方镜像里实测过
 - **`install.sh --target codex` 装完的提示过时了**：还写着「原版 OpenAI Codex 没验证过」（官方 Codex 0.178 已在 v1.7.19 实测通过），以及「自主循环引擎没有移植」（多功能循环驱动 `pdlc-loop.sh` 随 `pdlc-status` 一起投影，支持 `--platform codex`）。现在写明没移植的只有 `/pdlc-settings` 和会话内的 `/pdlc-loop-run`，并给出驱动的路径与用法；测试会核对提示里的路径真实存在
 - **状态机三个脚本经过一轮对抗审查**（推进 `pdlc-advance.sh`、体检 `pdlc-state-lint.sh`、循环驱动 `pdlc-loop.sh`），修掉「违反契约却报干净 / 照样推进」的几十处。按「只看代码的审查者先找、逐条复现、再修」的流程做，每条都补了测试，拿旧脚本跑新测试分别红 40 / 28 / 23 条
