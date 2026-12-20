@@ -347,7 +347,7 @@ copilot plugin marketplace add kanfu-panda/pdlc-skills && copilot plugin install
 ```
 
 实测（v1.7.19，隔离的家目录）：两者都能加载当时的全部 38 个。Codex 原生插件 `honest-checks` 2/2 通过，但 `feature-lite` 两轮都没调用推进脚本、手写了状态文件，
-同一场景下投影版调用了推进脚本——**Codex 请继续用 `--target codex`**。Copilot 原生安装只验证了能加载，没跑准入闸。
+同一场景下投影版调用了推进脚本；v1.7.38 复测 2 轮，一轮四个阶段都调用了、一轮仍是 0 次——**Codex 请继续用 `--target codex`**。Copilot 原生安装只验证了能加载，没跑准入闸。
 
 装好后重启工具，用自然语言驱动：
 
@@ -679,13 +679,14 @@ PostgreSQL 嵌套循环的内层是全表扫描或关联条件里有 `OR`（外�
 
 **死锁、长事务与锁等待**：接口偶发超时、日志里有死锁，单跑 SQL 却很快时，多半卡在锁上。`pdlc-locks.sh` 只读、不连库，认三种现场：
 MySQL 的 `SHOW ENGINE INNODB STATUS\G`（最近一次死锁 + ACTIVE 超过 10 秒的事务与锁等待，`--long-tx-sec` 可调）、`innodb_print_all_deadlocks`
-写进错误日志的全部死锁（要 `log_error_verbosity = 3`，默认的 2 不写事务分隔）、PostgreSQL 服务器日志（`deadlock detected`；开了 `log_lock_waits` 还有锁等待；消息要是英文，`lc_messages = 'C'`）。
+写进错误日志的全部死锁（要 `log_error_verbosity = 3`，默认的 2 不写事务分隔；同一份日志里混着 2 时写的那种，单列「读不全的死锁明细」、汇总写「死锁不止 N 处」；错误日志不记长事务和锁等待，只给错误日志时汇总写「没有检查」，不写 0 个）、PostgreSQL 服务器日志（`deadlock detected`；开了 `log_lock_waits` 还有锁等待；消息要是英文，`lc_messages = 'C'`）。
 它列出死锁双方的语句、持有与等待的锁（记录锁、间隙锁、next-key、插入意向）、被回滚的一方，只在看得出依据时给建议：加锁顺序相反 → 统一顺序；
 等值条件却在主键上逐行加 next-key 锁 → 条件列疑似没有索引、全表扫描锁了一片；插入意向锁等间隙锁 → 「先查后插」改成直接插入靠唯一索引挡重复；
 事务开着却空闲 → 事务里夹着外部调用；外键检查等锁 → PostgreSQL 子表外键列建索引；改表结构等表锁 → 设 `lock_timeout`。
 PostgreSQL 锁等待超过 20 次时按「等待的锁 + 表 + 语句」归并，一类一行：次数、拿到锁的最长等待、没拿到的次数，次数多的在前；
 语句里的数字和字符串字面量换成 `?`，参数值不同的同一条语句并成一类，报告里也不留真实参数值。要逐条看（含持锁进程）加 `--all`。
 `/pdlc-adopt scan --locks <文件>`、`/pdlc-perf` 和评审都会用它；退出码 3 是「认不出格式」，不是没问题。
+慢查询汇总也会点名「主要在等锁」的语句：MySQL 慢日志里 `Lock_time` 占总耗时一半以上（8.0.28 起含行锁等待），或开了 `log_slow_extra` 后 `Errno` 为 1205（等锁超时）的。这类语句 EXPLAIN 看不出问题，要查的是谁挡住了它。
 
 **迁移锁表**：`/pdlc-db-migrate` 给已有的表生成迁移时，先问清表在生产上有多少行，再逐条对照迁移安全清单——
 建索引不锁写（MySQL `ALGORITHM=INPLACE, LOCK=NONE`，PostgreSQL `CONCURRENTLY`）、加列用 `INSTANT`、加 NOT NULL 与外键分两步、

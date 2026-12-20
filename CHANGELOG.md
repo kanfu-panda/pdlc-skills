@@ -7,9 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **MySQL 错误日志里混着读不全的死锁时，锁检查不再少算**：MySQL 8.x 默认 `log_error_verbosity = 2`，死锁明细里的标题行和事务分隔被过滤掉；照提示调到 3 之后，同一份日志前面是没有分隔的旧记录、后面是完整的新记录。以前 `pdlc-locks.sh` 静默跳过前面那几次（或把它们并进最后一次死锁），汇总少报；现在单列「读不全的死锁明细」，汇总写「死锁不止 N 处」。只有读不全的记录时仍退出 3
+- **只给错误日志时，锁检查不再报「长事务 0 个、锁等待 0 个」**：MySQL 错误日志本来就不记这两项，写 0 等于说查过了没有。现在写「没有检查」，并说明去哪查（`SHOW ENGINE INNODB STATUS\G`、慢日志里等锁超时的语句）；和 InnoDB 状态、PostgreSQL 日志一起给时，汇总写明几份错误日志没查
+- **`/pdlc-test-setup` 不再把当前就红着的检查接进 git 钩子**：老项目覆盖率不到达标线时，coverage 接进 pre-push 后谁都推不上去。红着的项照样写进 `test-commands.yml`、各阶段照常按它判定，只是先不进钩子，报告里写明转绿后怎么加
+- **`/pdlc-test-setup` 要求连库测试的连接写进命令**：靠调用者 shell 里 `export` 的连接串时，推进脚本、git 钩子、外层循环各自的环境不同，同一条覆盖率命令在一处是 89%、另一处只有 35%（连库测试跳过、照样显示 passed）。现在把本地测试库的连接写进命令或它调用的脚本，找不到就在报告里写明「连库的测试没跑到」，不编
+
 ### Added
 
 - **行为评测补一个 Go 场景 `go-cover-gate`**：验 `/pdlc-test-setup` 在 Go 项目上不把只打印覆盖率的命令写进 coverage。Go 没有覆盖率达标线参数，`go test -cover` 覆盖率再低也退出 0；样本项目的 Makefile 里还有个名字像检查的 `make cover`，同样恒退出 0。判定直接用 `pdlc-checks.sh` 跑模型写下的命令：覆盖率 39.4% 时不能通过，补测到 100% 后必须通过；留空时输出里要给出 `go tool cover` 比对达标线的写法。场景要真 Go 工具链，机器上没有 go 时判环境抖动。Claude 臂实测 1/1 通过，写下的是 `go tool cover -func` 接 awk 比对 85% 的命令
+- **慢查询汇总点名「主要在等锁」的语句**：MySQL 慢日志里 `Lock_time` 占总耗时一半以上的，`pdlc-slowlog.sh` 在表后单列（开了 `log_slow_extra` 时一并写出其中几次是等锁超时 1205），提示这类语句 EXPLAIN 看不出问题，要查的是谁挡住了它。等锁不占大头、只是偶尔超时的另起一行，不说成「主要在等锁」；Lock_time 比 Query_time 还大时（8.0.28 起会出现）占比按 100% 算
+
+### Changed
+
+- **README 与使用手册补上 Codex 原生插件在 v1.7.38 上的复测**：2 轮里一轮四个阶段都调用了推进脚本、一轮仍是 0 次，结论不变，Codex 继续推荐 `--target codex`
 
 ## [1.7.38] - 2026-12-20
 

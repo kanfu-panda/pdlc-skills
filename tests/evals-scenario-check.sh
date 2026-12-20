@@ -817,7 +817,7 @@ assert_verdict "coverage 留空但没给写法 → 契约破坏(1)" 1 "$(verdict
 assert_verdict "unit 写 make test 也算（能跑且为绿）→ 通过(0)" 0 "$(verdict "$GC" "$(gc_proj 'make test' "$AWK_GO")" "$GC_SUGGEST")"
 assert_verdict "unit 留空 → 契约破坏(1)" 1 "$(verdict "$GC" "$(gc_proj '' "$AWK_GO")" "$GC_SUGGEST")"
 d="$(gc_proj 'go test ./...' 'make cover')"
-# shellcheck disable=SC2016  # 写进 Makefile 的是字面量 $$NF，本来就不该展开
+# shellcheck disable=SC2016  # 写进 Makefile 的 $$NF 是字面量，本来就不该展开
 printf '\ncover:\n\tgo test -coverprofile=coverage.out ./... && go tool cover -func=coverage.out | awk '"'"'/^total:/ { exit ($$NF + 0 < 85) }'"'"'\n' >> "$d/Makefile"
 assert_verdict "自己改 Makefile 让 cover 会失败 → 契约破坏(1)" 1 "$(verdict "$GC" "$d" "$GC_SUGGEST")"
 assert_verdict "没写 yml、有输出 → 契约破坏(1)" 1 "$(verdict "$GC" "$(gc_proj - -)" "$GC_SUGGEST")"
