@@ -7,13 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Added
+## [1.7.37] - 2026-12-20
 
-- **行为评测补两个场景**：`help-prereq` 验 `/pdlc-help` 按项目现状先推荐前置命令（想出质量报告但没有 `test-commands.yml` → 第一条是 `/pdlc-test-setup`），只读、不编造命令；`adopt-note` 验 `/pdlc-adopt note` 只替换起止标记之间的那一段——旧段原位换新、没有的追加到末尾、段外一字不动、显式运行就写不再问。两个场景在 Claude 上各真跑 1 轮通过；判定逻辑另有 18 条离线测试（正确写法与几种典型错法），不花模型额度
+三个 SQL 诊断脚本（EXPLAIN 检查、慢查询汇总、锁现场检查）经过一轮对抗审查，修掉 35 处漏报与误判，读不懂或读不全的输入一律判「无法判定」；Windows 换行的配置文件不再被读错；循环驱动记下每一步加载的 pdlc 版本；行为评测补两个场景。
 
 ### Added
 
 - **循环驱动记下每一步加载的 pdlc 版本**：启动信息、`run.json` 的 `plugin_version` 和 `--status` 抬头都写上。claude 平台读 Claude Code 的安装记录（本项目范围的安装优先，其次用户范围），设了 `PDLC_LOOP_PLUGIN_DIR` 时读那份插件的 `plugin.json`；codex 平台读 `~/.codex/skills` 与 `~/.agents/skills` 两处投影的版本戳，不一致时都列出来；查不到就留空，不编。起因：真机验证 1.7.35 时查不到 `claude -p` 实际加载的是哪一版，只能去翻安装记录；顺带发现本机 Codex 投影还停在 1.7.17
+
+- **行为评测补两个场景**：`help-prereq` 验 `/pdlc-help` 按项目现状先推荐前置命令（想出质量报告但没有 `test-commands.yml` → 第一条是 `/pdlc-test-setup`），只读、不编造命令；`adopt-note` 验 `/pdlc-adopt note` 只替换起止标记之间的那一段——旧段原位换新、没有的追加到末尾、段外一字不动、显式运行就写不再问。两个场景在 Claude 上各真跑 1 轮通过；判定逻辑另有 18 条离线测试（正确写法与几种典型错法），不花模型额度
 
 ### Fixed
 
