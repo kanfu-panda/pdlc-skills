@@ -196,14 +196,17 @@ cat > "$TMP/pg-ext.log" <<'EOF'
 2026-12-18 17:11:42.000 UTC [70] LOG:  duration: 1.000 ms  statement: COMMIT
 EOF
 out="$(slow "$TMP/pg-ext.log")"
-has "扩展协议：parse / bind 不重复计数，只算两次 execute" '| 1 | 2 | 0.042 | 21.0 | 30.0 | — |' "$out"
+has "扩展协议：parse / bind 不重复计数，只算两次 execute" '| 1 | 2 | 0.042 | 21.2 | 30.0 | — |' "$out"
 out="$(slow --sample 1 "$TMP/pg-ext.log")"; rc=$?
 eq "--sample 1 → 退出 0" 0 "$rc"
-eq "--sample：取耗时最长那次，\$n 换成 DETAIL 里的参数值（\$11 不当成 \$1、NULL 原样、值里的 \$9 不再替换），以分号结尾" \
-    "SELECT o.id, o.note FROM orders o WHERE o.user_id = '7'::BIGINT AND o.status = 'it''s, \$9'::VARCHAR AND o.note IS DISTINCT FROM NULL LIMIT '20';" "$out"
+eq "--sample：取耗时最长那次，\$n 换成 DETAIL 里的参数值（\$11 不当成 \$1、NULL 原样、值里的 \$9 不再替换），保留原始换行、以分号结尾" \
+    "SELECT o.id, o.note FROM orders o
+WHERE o.user_id = '7'::BIGINT AND o.status = 'it''s, \$9'::VARCHAR AND o.note IS DISTINCT FROM NULL LIMIT '20';" "$out"
 out="$(slow --sample 1 "$TMP/mysql.log")"
-eq "--sample：MySQL 原句本身带值，去掉 use / SET timestamp，取 2.5 s 那次" \
-    "SELECT * FROM orders WHERE user_id = 42 AND status = 'paid' ORDER BY created_at DESC LIMIT 10;" "$out"
+eq "--sample：MySQL 原句本身带值，去掉 use / SET timestamp，保留原始换行，取 2.5 s 那次" \
+    "SELECT * FROM orders
+WHERE user_id = 42 AND status = 'paid'
+ORDER BY created_at DESC LIMIT 10;" "$out"
 out="$(slow --sample 2 "$TMP/pg.log")"
 hasnt "--sample 只输出一条语句，不带汇总表" "| 排名 |" "$out"
 slow --sample 9 "$TMP/pg-ext.log" >/dev/null; eq "--sample 超出语句种数 → 退出 1" 1 "$?"
@@ -217,6 +220,136 @@ slow --format mysql "$TMP/pg.log" >/dev/null; eq "指定的格式对不上内容
 slow --top 0 "$TMP/pg.log" >/dev/null; eq "--top 0 → 参数错误 2" 2 "$?"
 slow "$TMP/nope.log" >/dev/null; eq "文件不存在 → 2" 2 "$?"
 slow >/dev/null; eq "没给文件 → 2" 2 "$?"
+
+echo "Test: pdlc-slowlog.sh · 对抗审查补的问题"
+# 样本取自对抗审查里复现的日志，精简后内联；MySQL 头字段与真实日志一致
+mkhdr() { printf '# Time: 2026-12-20T03:39:24.134512Z\n# User@Host: app[app] @ localhost []  Id:    42\n# Query_time: %s  Lock_time: 0.000000 Rows_sent: 0  Rows_examined: %s\nSET timestamp=1;\n' "$1" "${2:-1}"; }
+
+# 1. PostgreSQL 扩展协议：parse / bind 的耗时要计入，次数只按 execute / statement 算
+cat > "$TMP/pgbind.log" <<'EOF'
+2026-12-20 10:00:00.000 UTC [1] LOG:  duration: 5.000 ms  statement: select 1
+2026-12-20 10:00:01.000 UTC [1] LOG:  duration: 5.000 ms  parse <unnamed>: select 1
+2026-12-20 10:00:01.000 UTC [1] LOG:  duration: 900.000 ms  bind <unnamed>: select * from huge where a = $1
+2026-12-20 10:00:01.000 UTC [1] DETAIL:  Parameters: $1 = '1'
+2026-12-20 10:00:01.000 UTC [1] LOG:  duration: 1.000 ms  execute <unnamed>: select * from huge where a = $1
+2026-12-20 10:00:01.000 UTC [1] DETAIL:  Parameters: $1 = '1'
+EOF
+out="$(slow "$TMP/pgbind.log")"
+has "1. bind 的 900 ms 计入：huge 排第一，总耗时 0.901 s、只算 1 次" '| 1 | 1 | 0.901 | 901.0 | 900.0 | — | `select * from huge where a = ?` |' "$out"
+has "1. parse 的耗时计入 select 1、次数仍只算 statement 那 1 次" '| 2 | 1 | 0.010 | 10.0 | 5.0 | — | `select ?` |' "$out"
+
+# 2. 逐个文件判格式：空文件跳过，格式不一致不静默混读
+: > "$TMP/empty.log"
+printf 'SELECT tail;\n# Time: x\n' > "$TMP/rot.log"
+out="$(slow "$TMP/empty.log" "$TMP/mysql.log")"; rc=$?
+eq "2. 第一个文件是空的 → 照常读后面的（不整体退出）" 0 "$rc"
+has "2. 空文件跳过后 3 条照样解析" "mysql 格式）：共 3 条" "$out"
+out="$(slow "$TMP/mysql.log" "$TMP/empty.log")"; rc=$?
+eq "2. 空文件在后面也一样" 0 "$rc"
+slow "$TMP/mysql.log" "$TMP/pg.log" >/dev/null; eq "2. MySQL 与 PostgreSQL 日志混着给 → 用法错误 2" 2 "$?"
+has "2. 说明是格式不一致" "格式不一致" "$(cat "$TMP/err")"
+slow "$TMP/pg.log" "$TMP/mysql.log" >/dev/null; eq "2. 换个顺序也一样（不再只看第一个）" 2 "$?"
+slow "$TMP/empty.log" >/dev/null; eq "2. 全是空文件 → 退出 1" 1 "$?"
+slow "$TMP/rot.log" >/dev/null; eq "2. 轮转后只剩半截、没有头的文件 → 认不出，退出 1" 1 "$?"
+
+# 3. MySQL 多行语句里以「# 」开头的注释行不是记录头
+{ mkhdr 5.0 100; printf 'SELECT * FROM big\n# 注释行\n WHERE x = 1;\n'; mkhdr 0.1; printf 'SELECT 1;\n'; } > "$TMP/hashline.log"
+out="$(slow --sample 1 "$TMP/hashline.log")"
+has "3. # 开头的注释行不截断语句：WHERE 还在" "WHERE x = 1;" "$out"
+out="$(slow "$TMP/hashline.log")"
+has "3. 指纹里注释行去掉，WHERE 条件在" '`select * from big where x = ?`' "$out"
+
+# 4. MySQL 的 # 行尾注释：指纹里剥掉，--sample 保留换行
+{ mkhdr 2.0; printf 'SELECT a FROM t # 取 a\n WHERE x = 1;\n'; mkhdr 1.0; printf 'SELECT a FROM t # 另一个注释\n WHERE x = 2;\n'; } > "$TMP/hashcmt.log"
+out="$(slow "$TMP/hashcmt.log")"
+has "4. # 行尾注释剥掉，两条归成一行" '| 1 | 2 | 3.000 | 1500.0 | 2000.0 | 1 | `select a from t where x = ?` |' "$out"
+out="$(slow --sample 1 "$TMP/hashcmt.log")"
+eq "4. --sample 保留原始换行，WHERE 不会被 # 注释吞掉" "$(printf 'SELECT a FROM t # 取 a\n WHERE x = 1;')" "$out"
+{ mkhdr 2.0; printf 'SELECT a FROM t WHERE x = 1 -- 末行注释\n'; } > "$TMP/endcmt.log"
+out="$(slow --sample 1 "$TMP/endcmt.log")"
+eq "4. 最后一行带注释时分号另起一行，不被注释吞掉" "$(printf 'SELECT a FROM t WHERE x = 1 -- 末行注释\n;')" "$out"
+
+# 5. CRLF 换行
+{ mkhdr 2.0 | sed 's/$/\r/'; printf 'SELECT * FROM o WHERE id = 1;\r\n'; mkhdr 3.0 | sed 's/$/\r/'; printf 'SELECT * FROM o WHERE id = 2;\r\n'; } > "$TMP/crlf.log"
+out="$(slow "$TMP/crlf.log")"
+has "5. CRLF 日志：两条换了参数的语句归成一行" '| 1 | 2 | 5.000 | 2500.0 | 3000.0 | 1 | `select * from o where id = ?` |' "$out"
+
+# 6. csvlog / jsonlog 不支持，不出排名
+cat > "$TMP/pg.csv" <<'EOF'
+2026-12-20 03:40:25.798 UTC,"postgres","postgres",250,"[local]",abc.1,5,"SELECT",2026-12-20 03:40:25 UTC,3/0,0,LOG,00000,"duration: 5000.000 ms  statement: select * from big where a = 'x, y'",,,,,,,,,"psql","client backend",,0
+EOF
+printf '%s\n' '{"timestamp":"2026-12-20 03:40:25.798 UTC","user":"postgres","pid":250,"error_severity":"LOG","message":"duration: 5000.000 ms  statement: select * from big where a = 1","backend_type":"client backend"}' > "$TMP/pg.json"
+out="$(slow "$TMP/pg.csv")"; rc=$?
+eq "6. csvlog → 退出 1（按认不出格式处理）" 1 "$rc"
+has "6. 提示不支持并指路 stderr 文本日志" "不支持" "$(cat "$TMP/err")"
+hasnt "6. 不出排名表" "| 排名 |" "$out"
+out="$(slow "$TMP/pg.json")"; rc=$?
+eq "6. jsonlog → 退出 1" 1 "$rc"
+has "6. jsonlog 同样提示不支持" "不支持" "$(cat "$TMP/err")"
+slow --format pg "$TMP/pg.csv" >/dev/null; eq "6. 手动指定 --format pg 也拦住 csv" 1 "$?"
+
+# 7 / 8. 字符串里的 /* 与块注释里的 --，按引号状态逐字扫描
+{ mkhdr 1.0; printf "SELECT * FROM t WHERE a = '/*' AND b = 2 AND c = '*/';\n"; } > "$TMP/strcmt.log"
+out="$(slow "$TMP/strcmt.log")"
+has "7. 字符串里的 /* 不当注释起点，整条语句还在" '`select * from t where a = ? and b = ? and c = ?`' "$out"
+{ mkhdr 1.0; printf 'SELECT /* -- x */ a FROM t WHERE x = 1;\n'; } > "$TMP/blkdash.log"
+out="$(slow "$TMP/blkdash.log")"
+has "8. 块注释里的 -- 不截掉同行后半句" '`select a from t where x = ?`' "$out"
+
+# 9. 超大单条语句线性：约 1.5 MB 的批量插入要在几秒内跑完（改前是二次方，2 MB 要近一分钟）
+{ mkhdr 2.0 0; awk 'BEGIN { printf "insert into t values (0,0,\047n0\047)"; for (i = 1; i < 60000; i++) printf ",(%d,%d,\047name%d\047)", i, i * 2, i; print ";" }'; } > "$TMP/big.log"
+start=$SECONDS
+out="$(slow "$TMP/big.log")"; rc=$?
+took=$((SECONDS - start))
+eq "9. 超大语句 → 退出 0" 0 "$rc"
+has "9. 批量 VALUES 折成一组" '`insert into t values (?,?,?)`' "$out"
+if [ "$took" -le 15 ]; then ok "9. 1.5 MB 单条语句 ${took} 秒内跑完（线性，上限 15 秒）"; else bad "9. 1.5 MB 单条语句用了 ${took} 秒（上限 15 秒，疑似二次方）"; fi
+
+# 10. 十六进制 / 科学计数 / 点开头小数；MySQL 双引号字符串；PostgreSQL 的 $$…$$（双引号是标识符，不能换）
+{ mkhdr 1.0; printf 'SELECT 0x1F, 1e5, .5, "abc", 2.5E-3 FROM t WHERE a = 0xDEADbeef AND b = -7;\n'; } > "$TMP/lits.log"
+out="$(slow "$TMP/lits.log")"
+has "10. MySQL：十六进制、科学计数、点开头小数、双引号字符串都换成 ?" '`select ?, ?, ?, ?, ? from t where a = ? and b = ?`' "$out"
+cat > "$TMP/pglits.log" <<'EOF'
+2026-12-20 10:00:00.000 UTC [1] LOG:  duration: 5.000 ms  statement: select $$a'b$$, "mixedcol", $q$x$q$ from t where a = 0x1F and "id" = 1e5
+EOF
+out="$(slow "$TMP/pglits.log")"
+has "10. PostgreSQL：\$\$…\$\$ 与 \$tag\$…\$tag\$ 换成 ?，双引号标识符原样保留" '`select ?, "mixedcol", ? from t where a = ? and "id" = ?`' "$out"
+
+# 11. PostgreSQL 标准字符串里反斜杠不是转义（E'…' 例外）；MySQL 保持反斜杠转义
+cat > "$TMP/pgbs.log" <<'EOF'
+2026-12-20 10:00:00.000 UTC [1] LOG:  duration: 5.000 ms  statement: select * from t where a = 'C:\' and b = 2
+2026-12-20 10:00:01.000 UTC [1] LOG:  duration: 4.000 ms  statement: select * from t where a = E'it\'s' and b = 3
+EOF
+out="$(slow --top 5 "$TMP/pgbs.log")"
+has "11. PostgreSQL：'C:\\' 到引号就结束，后面的条件不被吞" '`select * from t where a = ? and b = ?`' "$out"
+has "11. E'…' 里反斜杠仍是转义" '`select * from t where a = e? and b = ?`' "$out"
+{ mkhdr 1.0; printf "SELECT * FROM t WHERE a = 'it\\\\'s' AND b = 2;\n"; } > "$TMP/mybs.log"
+out="$(slow "$TMP/mybs.log")"
+has "11. MySQL：反斜杠转义保持" '`select * from t where a = ? and b = ?`' "$out"
+
+# 12. 亚毫秒级耗时按原始精度排序
+{ mkhdr 0.000400; printf 'select a from big1;\n'; mkhdr 0.000100; printf 'select b from small;\n'; mkhdr 0.000100; printf 'select b from small;\n'; } > "$TMP/tie.log"
+out="$(slow "$TMP/tie.log")"
+has "12. 总耗时 0.4 ms 的排在 0.2 ms 的前面（不按四舍五入后的 0.000 s 比）" '| 1 | 1 | 0.000 | 0.4 | 0.4 | 1 | `select a from big1` |' "$out"
+
+# 13. 读不懂的记录要报数
+{ mkhdr 30.0 0; printf '# administrator command: Binlog Dump;\n'; mkhdr 0.5 0; printf 'select 1;\n'; } > "$TMP/adm.log"
+out="$(slow "$TMP/adm.log")"; rc=$?
+eq "13. 有一条管理命令、一条正常 → 退出 0" 0 "$rc"
+has "13. 汇总行写明跳过 1 条及原因" "跳过 1 条（管理命令" "$out"
+has "13. 正常那条仍在" '`select ?`' "$out"
+printf '# Time: x\n# User@Host: a\n# Query_time: 9.000000  Lock_time: 0.0 Rows_sent: 0  Rows_examined: 5\n' > "$TMP/hdronly.log"
+out="$(slow "$TMP/hdronly.log")"; rc=$?
+eq "13. 只有头没有语句 → 没有可排名的记录，退出 1" 1 "$rc"
+has "13. 说明跳过了 1 条、原因是只有头没有语句" "只有头没有语句" "$(cat "$TMP/err")"
+{ mkhdr 9.0 5; printf 'SELECT * FROM orders o JOIN items i ON i.oid=o.id WHERE o.status=1 AND'; } > "$TMP/trunc.log"
+out="$(slow "$TMP/trunc.log")"; rc=$?
+eq "13. 末条被截断也照常排名 → 退出 0" 0 "$rc"
+has "13. 并标出疑似截断" "疑似被截断" "$out"
+{ mkhdr 1.0; printf '/* 只有注释 */;\n'; mkhdr 2.0; printf 'select 2;\n'; } > "$TMP/blank.log"
+out="$(slow "$TMP/blank.log")"
+has "13. 空指纹（只剩注释）不进排名，并计入跳过" "跳过 1 条（语句为空" "$out"
+hasnt "13. 排名里没有空指纹行" '| `` |' "$out"
 
 # ───────────────────────── pdlc-explain.sh ─────────────────────────
 EX=bin/pdlc-explain.sh
@@ -606,8 +739,11 @@ has "表格里写明索引与列" '| j2-warnings-table.txt | — | 用不上索�
 has "结论写明改法" '处 SHOW WARNINGS 报 1739' "$out"
 explain "$TMP/j2-warnings-vertical.txt" >/dev/null; eq "SHOW WARNINGS（\\G 竖排）→ 1" 1 "$?"
 explain "$TMP/j2-warnings-tab.txt" >/dev/null; eq "SHOW WARNINGS（制表符，mysql -e）→ 1" 1 "$?"
-out="$(explain "$TMP/ok-warnings-table.txt")"; rc=$?
-eq "只有 Note 1003 的 SHOW WARNINGS → 0（不当成认不出的文本）" 0 "$rc"
+# 文件前半是文本格式的 EXPLAIN 表、后半是 SHOW WARNINGS：EXPLAIN 部分没被检查过，不能当成干净的放过（对抗审查后改为 3）
+explain "$TMP/ok-warnings-table.txt" >/dev/null; eq "文本 EXPLAIN 表混着只有 Note 1003 的 SHOW WARNINGS → 3" 3 "$?"
+sed -n '/^+-------+------+/,$p' "$TMP/ok-warnings-table.txt" > "$TMP/ok-warnings-only.txt"
+out="$(explain "$TMP/ok-warnings-only.txt")"; rc=$?
+eq "整份只有 Note 1003 的 SHOW WARNINGS → 0（不当成认不出的文本）" 0 "$rc"
 hasnt "不提示改用 JSON" 'FORMAT=JSON' "$(cat "$TMP/err")"
 eq "EXPLAIN JSON 与 SHOW WARNINGS 一起给 → 1" 1 "$(explain "$TMP/j2-charset-v1.json" "$TMP/j2-warnings-table.txt" >/dev/null; echo $?)"
 hinted=""; for f in "${old_samples[@]}"; do explain "$f" | grep -q '🔗' && hinted="${hinted}${hinted:+ }$(basename "$f")"; done
@@ -841,6 +977,141 @@ explain --min-rows abc "$TMP/my-v1.json" >/dev/null; eq "--min-rows 不是数字
 explain >/dev/null; eq "没给文件 → 2" 2 "$?"
 before="$(cat "$TMP/my-v1.json")"; explain "$TMP/my-v1.json" >/dev/null
 eq "只读：输入文件不被改动" "$before" "$(cat "$TMP/my-v1.json")"
+
+echo "Test: pdlc-explain.sh · 对抗审查补的漏报与误报"
+# 1. MySQL v2 计划的根节点本身就是扫描或排序节点（jq 的 paths() 不产出根路径）
+cat > "$TMP/r1-root-scan.json" <<'JSON'
+{"query":"select * from a","operation":"Table scan on a","query_type":"select","table_name":"a","access_type":"table","estimated_rows":50251.0,"estimated_total_cost":5065.35}
+JSON
+cat > "$TMP/r1-root-index.json" <<'JSON'
+{"query":"select id from a","covering":true,"operation":"Covering index scan on a using k","index_name":"k","table_name":"a","access_type":"index","estimated_rows":50251.0,"index_access_type":"index_scan"}
+JSON
+cat > "$TMP/r1-root-scan-an.json" <<'JSON'
+{"operation":"Table scan on a","table_name":"a","access_type":"table","estimated_rows":50251.0,"actual_rows":50000.0,"actual_loops":1}
+JSON
+cat > "$TMP/r1-root-sort.json" <<'JSON'
+{"operation":"Sort: a.v","access_type":"sort","sort_fields":["a.v"],"inputs":[{"operation":"Index range scan on a using k over (k < 9)","table_name":"a","access_type":"index","index_name":"k","estimated_rows":50251.0,"index_access_type":"index_range_scan"}]}
+JSON
+out="$(explain "$TMP/r1-root-scan.json")"; rc=$?
+eq "v2 根节点就是全表扫描（5 万行）→ 1" 1 "$rc"
+has "表格里点名这张表" '| r1-root-scan.json | a | 全表扫描 | 50251 |' "$out"
+explain "$TMP/r1-root-index.json" >/dev/null; eq "v2 根节点是整段索引扫描 → 1" 1 "$?"
+explain "$TMP/r1-root-scan-an.json" >/dev/null; eq "v2 根节点是全表扫描（ANALYZE 实测）→ 1" 1 "$?"
+out="$(explain "$TMP/r1-root-sort.json")"; rc=$?
+eq "v2 根节点就是排序 → 1" 1 "$rc"
+has "排序行写明依据" '| r1-root-sort.json | a | 排序（filesort） | 50251 |' "$out"
+
+# 2. PostgreSQL 分区表：每个分区都低于阈值，合计却是大表
+pgpart() { # $1 = 分区数；$2 = 每个分区的节点字段（JSON 片段，不含首尾花括号）
+    local n="$1" body="$2" i sep=""
+    printf '[{"Plan":{"Node Type":"Append","Parallel Aware":false,"Plan Rows":%s,"Plans":[' "$((n * 300))"
+    for ((i = 0; i < n; i++)); do
+        printf '%s{"Node Type":"Seq Scan","Parent Relationship":"Member","Relation Name":"pt_%s","Alias":"pt_%s",%s}' "$sep" "$i" "$((i + 1))" "$body"
+        sep=","
+    done
+    printf ']}}]\n'
+}
+pgpart 5 '"Plan Rows":300' > "$TMP/r2-part.json"
+pgpart 5 '"Plan Rows":2,"Actual Rows":10,"Actual Loops":1,"Filter":"(v ~~ '"'"'%9'"'"'::text)","Rows Removed by Filter":290' > "$TMP/r2-part-an.json"
+pgpart 5 '"Plan Rows":300,"Filter":"(v ~~ '"'"'%9'"'"'::text)"' > "$TMP/r2-part-filter.json"
+pgpart 5 '"Plan Rows":100' > "$TMP/r2-part-small.json"
+out="$(explain "$TMP/r2-part.json")"; rc=$?
+eq "分区表每个分区 300 行、合计 1500 行 → 1" 1 "$rc"
+has "合并成一处，写明分区数与合计行数" '| r2-part.json | pt 的 5 个分区合计 | 全表扫描 | 1500 |' "$out"
+eq "只报一处，不是每个分区各一行" "1" "$(printf '%s\n' "$out" | grep -c '^| r2-part.json |')"
+out="$(explain "$TMP/r2-part-an.json")"; rc=$?
+eq "分区表（ANALYZE，读过的行 = 实际 + 被过滤）→ 1" 1 "$rc"
+has "ANALYZE 的合计取实测" '| r2-part-an.json | pt 的 5 个分区合计 | 全表扫描 | 1500 | 实测 |' "$out"
+explain "$TMP/r2-part-filter.json" >/dev/null; eq "分区表不带 ANALYZE 且有过滤条件 → 3（看不出读多少）" 3 "$?"
+out="$(explain "$TMP/r2-part-small.json")"; rc=$?
+eq "分区表合计也低于阈值 → 0" 0 "$rc"
+has "合计低于阈值的列在小表里" '小表全表扫描，忽略：pt 的 5 个分区合计（500 行' "$out"
+cat > "$TMP/r2-union.json" <<'JSON'
+[{"Plan":{"Node Type":"Append","Plan Rows":1200,"Plans":[
+ {"Node Type":"Seq Scan","Parent Relationship":"Member","Relation Name":"small_a","Alias":"small_a","Plan Rows":600},
+ {"Node Type":"Seq Scan","Parent Relationship":"Member","Relation Name":"other_b","Alias":"other_b","Plan Rows":600}]}}]
+JSON
+explain "$TMP/r2-union.json" >/dev/null; eq "UNION ALL 两张不相干的小表不当成分区合并 → 0" 0 "$?"
+
+# 3. 文件里混进 SHOW WARNINGS：整份都是 SHOW WARNINGS 才按 warnings 处理
+printf 'EXPLAIN\n{\n  "query_block": {"select_id": 1, "table": {"table_name": "a", "access_type": "ALL", "rows_examined_per_scan": 50251}}\n}\nLevel\tCode\tMessage\nNote\t1003\tselect 1\n' > "$TMP/r3-json-warn.txt"
+printf 'id\tselect_type\ttable\ttype\trows\n1\tSIMPLE\ta\tALL\t50251\nLevel\tCode\tMessage\nNote\t1003\tselect 1\n' > "$TMP/r3-text-warn.txt"
+printf 'Level\tCode\tMessage\nNote\t1003\t/* select#1 */ select 1\n' > "$TMP/r3-pure-warn.txt"
+out="$(explain "$TMP/r3-json-warn.txt")"; rc=$?
+eq "EXPLAIN JSON 和 SHOW WARNINGS 混在一个文件 → 3，不当成纯 warnings 放过" 3 "$rc"
+has "提示分开存两个文件" '分开存' "$out"
+explain "$TMP/r3-text-warn.txt" >/dev/null; eq "文本格式 EXPLAIN 夹着 SHOW WARNINGS → 3" 3 "$?"
+explain "$TMP/r3-pure-warn.txt" >/dev/null; eq "整份都是 SHOW WARNINGS（只有 Note 1003）→ 0" 0 "$?"
+printf '+-------+------+------+\n| Level | Code | Message |\n+-------+------+------+\n| Note  | 1003 | select 1 |\n+-------+------+------+\r\n1 row in set (0.00 sec)\n' > "$TMP/r3-pure-table.txt"
+explain "$TMP/r3-pure-table.txt" >/dev/null; eq "整份都是 SHOW WARNINGS（表格，带 CRLF 与行数尾行）→ 0" 0 "$?"
+sed 's/^Note.*/Warning\t1739\tCannot use ref access on index '"'"'ix'"'"' due to type or collation conversion on field '"'"'c'"'"'/' "$TMP/r3-text-warn.txt" > "$TMP/r3-text-1739.txt"
+explain "$TMP/r3-text-1739.txt" >/dev/null; eq "混着内容但确认了 1739 → 仍然 1（有问题优先于无法判定）" 1 "$?"
+
+# 4. MySQL v2 的 UPDATE / DELETE 计划里没有任何认得的节点
+printf '{"operation":"<not executable by iterator executor>","query_type":"delete"}\n' > "$TMP/r4-del.json"
+printf '{"query":"select 1 AS `1`","operation":"Rows fetched before execution","query_type":"select","access_type":"rows_fetched_before_execution","estimated_rows":1.0}\n' > "$TMP/r4-nofrom.json"
+printf '{"operation":"Zero rows (Impossible WHERE)","query_type":"select","access_type":"zero_rows","estimated_rows":0.0}\n' > "$TMP/r4-zero.json"
+printf '{"operation":"Insert into b","query_type":"insert","table_name":"b","schema_name":"audit"}\n' > "$TMP/r4-insert-values.json"
+out="$(explain "$TMP/r4-del.json")"; rc=$?
+eq "v2 DELETE 计划（not executable by iterator executor）→ 3" 3 "$rc"
+has "提示改用 v1 格式" 'explain_json_format_version=1' "$(cat "$TMP/err")"
+explain "$TMP/r4-nofrom.json" >/dev/null; eq "select 1（Rows fetched before execution）→ 0" 0 "$?"
+explain "$TMP/r4-zero.json" >/dev/null; eq "Zero rows（Impossible WHERE）→ 0" 0 "$?"
+explain "$TMP/r4-insert-values.json" >/dev/null; eq "INSERT … VALUES（没有读表）→ 0" 0 "$?"
+
+# 5. MySQL v1 窗口函数的排序
+cat > "$TMP/r5-win.json" <<'JSON'
+{"query_block":{"select_id":1,"windowing":{"windows":[{"name":"<unnamed window>","using_filesort":true,"filesort_key":["`v`"],"functions":["row_number"]}],"table":{"table_name":"a","access_type":"index","key":"k","rows_examined_per_scan":49289,"rows_produced_per_join":49289}}}}
+JSON
+sed 's/"using_filesort":true/"using_filesort":false/' "$TMP/r5-win.json" > "$TMP/r5-win-nosort.json"
+out="$(explain --min-rows 100000 "$TMP/r5-win.json")"; rc=$?
+eq "v1 窗口函数的 filesort（4.9 万行）→ 1" 1 "$rc"
+has "排序行写明依据" '| r5-win.json | a | 排序（filesort） | 49289 |' "$out"
+explain --min-rows 100000 "$TMP/r5-win-nosort.json" >/dev/null; eq "窗口按索引顺序（using_filesort 为 false）→ 0" 0 "$?"
+
+# 6. 不带 ANALYZE 时直接位于 LIMIT 下的扫描：读多少由 LIMIT 决定，看不出来
+cat > "$TMP/r6-limit.json" <<'JSON'
+{"limit":10,"inputs":[{"operation":"Table scan on a","table_name":"a","access_type":"table","estimated_rows":50251.0}],"operation":"Limit: 10 row(s)","query_type":"select","access_type":"limit","limit_offset":0,"estimated_rows":10.0}
+JSON
+cat > "$TMP/r6-limit-an.json" <<'JSON'
+{"inputs":[{"operation":"Table scan on a","table_name":"a","access_type":"table","estimated_rows":50251.0,"actual_rows":10.0,"actual_loops":1}],"operation":"Limit: 10 row(s)","access_type":"limit","limit_offset":0,"actual_rows":10.0,"actual_loops":1}
+JSON
+cat > "$TMP/r6-limit-sort.json" <<'JSON'
+{"inputs":[{"inputs":[{"operation":"Table scan on a","table_name":"a","access_type":"table","estimated_rows":50251.0}],"operation":"Sort: a.v, limit input to 10 row(s) per chunk","access_type":"sort","sort_fields":["a.v"]}],"operation":"Limit: 10 row(s)","access_type":"limit","limit_offset":0}
+JSON
+cat > "$TMP/r6-limit-pg.json" <<'JSON'
+[{"Plan":{"Node Type":"Limit","Plan Rows":10,"Plans":[{"Node Type":"Seq Scan","Parent Relationship":"Outer","Relation Name":"a","Alias":"a","Plan Rows":50000}]}}]
+JSON
+cat > "$TMP/r6-limit-pg-an.json" <<'JSON'
+[{"Plan":{"Node Type":"Limit","Plan Rows":10,"Actual Rows":10,"Actual Loops":1,"Plans":[{"Node Type":"Seq Scan","Parent Relationship":"Outer","Relation Name":"a","Alias":"a","Plan Rows":50000,"Actual Rows":10,"Actual Loops":1}]}}]
+JSON
+cat > "$TMP/r6-limit-pg-sort.json" <<'JSON'
+[{"Plan":{"Node Type":"Limit","Plan Rows":10,"Plans":[{"Node Type":"Sort","Parent Relationship":"Outer","Plan Rows":50000,"Plans":[{"Node Type":"Seq Scan","Parent Relationship":"Outer","Relation Name":"a","Alias":"a","Plan Rows":50000}]}]}}]
+JSON
+out="$(explain "$TMP/r6-limit.json")"; rc=$?
+eq "v2 不带 ANALYZE：LIMIT 下直接扫描 → 3，不报全表扫描" 3 "$rc"
+hasnt "不出现全表扫描的 ❌" '❌' "$out"
+has "提示改用 ANALYZE" 'ANALYZE' "$out"
+explain "$TMP/r6-limit-an.json" >/dev/null; eq "v2 带 ANALYZE：实测只读了 10 行 → 0" 0 "$?"
+explain "$TMP/r6-limit-sort.json" >/dev/null; eq "v2 LIMIT 下隔着排序：排序要读全表，仍然 1" 1 "$?"
+explain "$TMP/r6-limit-pg.json" >/dev/null; eq "PostgreSQL 不带 ANALYZE：LIMIT 下直接 Seq Scan → 3" 3 "$?"
+explain "$TMP/r6-limit-pg-an.json" >/dev/null; eq "PostgreSQL 带 ANALYZE → 0" 0 "$?"
+explain "$TMP/r6-limit-pg-sort.json" >/dev/null; eq "PostgreSQL LIMIT 下隔着 Sort → 仍然 1" 1 "$?"
+
+# 7. 超长数字的阈值
+explain --min-rows 99999999999999999999 "$TMP/r1-root-scan.json" >/dev/null; eq "--min-rows 超过 15 位 → 2" 2 "$?"
+explain --min-sort-rows 99999999999999999999 "$TMP/r1-root-scan.json" >/dev/null; eq "--min-sort-rows 超过 15 位 → 2" 2 "$?"
+has "说明原因" '过长' "$(cat "$TMP/err")"
+explain --min-rows 999999999999999 "$TMP/r1-root-scan.json" >/dev/null; eq "--min-rows 恰好 15 位仍可用 → 0" 0 "$?"
+
+# 8. 文件名里的竖线要转义，免得表格错位
+cp "$TMP/r1-root-scan.json" "$TMP/sp ace|pipe.json"
+has "表格里文件名的 | 转义成 \\|" '| sp ace\|pipe.json | a |' "$(explain "$TMP/sp ace|pipe.json")"
+
+# 9. 进程替换、/dev/stdin 这类不是普通文件的输入
+explain <(cat "$TMP/r1-root-scan.json") >/dev/null; eq "进程替换 <(cmd) → 1（读成功并给出结论）" 1 "$?"
+explain /dev/stdin < "$TMP/r1-root-scan.json" >/dev/null; eq "/dev/stdin → 1" 1 "$?"
+explain "$TMP" >/dev/null; eq "目录 → 2" 2 "$?"
 
 echo ""
 echo "Final: $pass passed, $fail failed"

@@ -7,7 +7,8 @@
 #          LATEST DETECTED DEADLOCK（两个事务的语句、持有与等待的锁、回滚了谁）和 TRANSACTIONS（长事务、LOCK WAIT）；
 #          也认 innodb_print_all_deadlocks 写进错误日志的死锁（要 log_error_verbosity = 3，默认的 2 不写事务分隔）
 #   pg     PostgreSQL 服务器日志（消息为英文，lc_messages = 'C'）：deadlock detected 与 DETAIL 里的 Process … waits for …；
-#          log_lock_waits 打出的 still waiting / acquired；idle-in-transaction 超时断开的连接
+#          log_lock_waits 打出的 still waiting / acquired；lock_timeout / NOWAIT / statement_timeout（带等锁信息时）取消的语句；
+#          idle-in-transaction 与 transaction_timeout 超时断开的连接。csvlog / jsonlog 不认（用 log_destination = 'stderr'）
 #   auto   按内容判断（默认）
 #   --long-tx-sec N  MySQL 里 ACTIVE 达到 N 秒算长事务（默认 10）；PostgreSQL 日志不记事务时长，不受它影响
 #
@@ -15,7 +16,7 @@
 # 事务空闲却开着、外键检查等锁、改表结构等表锁），看不出就说看不出，不猜。
 #
 # 退出码：0 没发现死锁、长事务或锁等待 · 1 发现了 · 2 参数错误或文件读不了
-#         3 认不出格式（或输出不完整）——不是「没问题」
+#         3 认不出格式、输出不完整（如 STATUS 没有结尾、日志混着本地化文字）或语句超时看不出是不是锁——不是「没问题」
 # 兼容 macOS 自带的 bash 3.2 与 BSD awk（只用 POSIX awk）。
 set -u
 
@@ -88,9 +89,72 @@ mysql_awk() {
         }
         return out
     }
+    # MySQL 的 latin1 连接把 UTF-8 的表名按单字节再编码了一次（订单 → è®¢å…），这里尝试还原：
+    # 每个字符转回单字节（ISO-8859-1，再加 cp1252 里 0x80–0x9F 那一段的映射），得到的字节串是合法 UTF-8
+    # 且含非 ASCII 字符才采用，否则原样保留。用 od / printf 取字节与还原字节，转不了就不动、不报错
+    function fixname(t,    esc, cmd, ln, nb, b, i, n, p, c, k, kv, need, nonascii, oct, r, nr, cpv, R) {
+        if (t !~ /[^ -~]/) return t
+        if (t in FX) return FX[t]
+        FX[t] = t
+        esc = t; gsub(/\047/, "\047\\\047\047", esc)
+        cmd = "printf %s \047" esc "\047 | od -An -v -tu1 2>/dev/null"
+        nb = 0
+        while ((cmd | getline ln) > 0) { n = split(ln, p, " "); for (i = 1; i <= n; i++) b[++nb] = p[i] + 0 }
+        close(cmd)
+        if (nb == 0) return t
+        if (!cp_init) {
+            n = split("8364:128 8218:130 402:131 8222:132 8230:133 8224:134 8225:135 710:136 8240:137 352:138 8249:139 338:140 381:142 8216:145 8217:146 8220:147 8221:148 8226:149 8211:150 8212:151 732:152 8482:153 353:154 8250:155 339:156 382:158 376:159", p, " ")
+            for (i = 1; i <= n; i++) { split(p[i], kv, ":"); CP[kv[1]] = kv[2] + 0 }
+            cp_init = 1
+        }
+        # 先把 UTF-8 解成码点，再把每个码点转回一个字节
+        nr = 0; i = 1
+        while (i <= nb) {
+            c = b[i]
+            if (c < 128) { cpv = c; need = 0 }
+            else if (c >= 194 && c <= 223) { cpv = c - 192; need = 1 }
+            else if (c >= 224 && c <= 239) { cpv = c - 224; need = 2 }
+            else return t
+            for (k = 1; k <= need; k++) { if (i + k > nb || b[i + k] < 128 || b[i + k] > 191) return t; cpv = cpv * 64 + (b[i + k] - 128) }
+            i += need + 1
+            if (cpv < 256) R[++nr] = cpv
+            else if (cpv in CP) R[++nr] = CP[cpv]
+            else return t
+        }
+        # 校验还原出的字节串：合法 UTF-8 且含非 ASCII
+        i = 1; nonascii = 0
+        while (i <= nr) {
+            c = R[i]
+            if (c < 128) { i++; continue }
+            if (c >= 194 && c <= 223) need = 1
+            else if (c >= 224 && c <= 239) need = 2
+            else if (c >= 240 && c <= 244) need = 3
+            else return t
+            for (k = 1; k <= need; k++) if (i + k > nr || R[i + k] < 128 || R[i + k] > 191) return t
+            nonascii = 1; i += need + 1
+        }
+        if (!nonascii) return t
+        oct = ""
+        for (i = 1; i <= nr; i++) oct = oct sprintf("\\%03o", R[i])
+        cmd = "printf \047" oct "\047 2>/dev/null"
+        r = ""
+        if ((cmd | getline r) > 0 && r != "") FX[t] = r
+        close(cmd)
+        return FX[t]
+    }
     function tblname(l,    t) {
         if (!match(l, /table `[^`]*`(\.`[^`]*`)?/)) return "?"
         t = substr(l, RSTART + 6, RLENGTH - 6); sub(/^`[^`]*`\./, "", t); gsub(/`/, "", t)
+        return fixname(t)
+    }
+    # 语句操作的第一张表（去掉库名与反引号，转小写），认不出返回空
+    function stmt_tbl(s,    t) {
+        s = plain(s)
+        if (match(s, /^update ((low_priority|ignore) )*[^ (,;]+/)) { t = substr(s, RSTART, RLENGTH); sub(/^update ((low_priority|ignore) )*/, "", t) }
+        else if (match(s, /^delete .*from [^ (,;]+/)) { t = substr(s, RSTART, RLENGTH); sub(/^.*from /, "", t) }
+        else if (match(s, / from [^ (,;]+/)) { t = substr(s, RSTART + 6, RLENGTH - 6) }
+        else return ""
+        gsub(/`/, "", t); sub(/^[^.]*\./, "", t)
         return t
     }
     # 解析一行 RECORD LOCKS / TABLE LOCK，记成第 nl 把锁
@@ -156,15 +220,22 @@ mysql_awk() {
         }
         NI_n = 0
     }
-    function noindex(owner, sql,    i, c, k) {
+    function noindex(owner, sql,    i, c, k, st, other) {
         if (!lockstmt(sql) || !eqonly(sql)) return 0
+        st = stmt_tbl(sql); other = ""
         for (i = 1; i <= nl; i++) {
             if (L_own[i] != owner || L_kind[i] != "nk" || L_idx[i] != "PRIMARY") continue
+            # 锁所在的表和语句操作的表对不上：这把锁来自该事务更早的语句，不能算到当前语句头上
+            if (st == "" || tolower(L_tbl[i]) != st) {
+                if (st != "" && index("、" other "、", "、" L_tbl[i] "、") == 0) other = (other == "" ? L_tbl[i] : other "、" L_tbl[i])
+                continue
+            }
             c = eqcols(sql); k = L_tbl[i] "(" c ")"
             if (!(k in NI_s)) { NI_n++; NI_k[NI_n] = k; NI_t[k] = L_tbl[i]; NI_c[k] = c; NI_s[k] = code(sql) }
             else if (index(NI_s[k], code(sql)) == 0) NI_s[k] = NI_s[k] "、" code(sql)
             return 1
         }
+        if (other != "") hint("事务 (" owner ") 在 " other " 的主键上持有 next-key 锁，但它当前语句操作的是 " st "——这把锁来自该事务更早的语句，不能据此判断当前语句缺索引")
         return 0
     }
     function dl_reset(    i) {
@@ -175,7 +246,14 @@ mysql_awk() {
     function dl_flush(    i, j, row, ni, gi, ordered, tbls, t) {
         if (!dl_open) return
         dl_open = 0; inq = 0; cur = 0
-        if (ntx == 0) return
+        if (ntx == 0) {
+            # 只有「检测到死锁」的头、没有内容：死锁确实发生过，只是日志被截断了，不能当成没有
+            ndl++
+            print "### 死锁 " ndl (dl_time != "" ? "（" dl_time "）" : "")
+            print ""
+            print "- 日志里只有死锁的头，内容被截断，看不到双方事务的语句与锁（日志被截断或轮转了？）。拿完整的错误日志再看，或用 SHOW ENGINE INNODB STATUS\\G 取最近一次死锁\n"
+            return
+        }
         ndl++
         hints = ""; for (i in seen) delete seen[i]
         print "### 死锁 " ndl (dl_time != "" ? "（" dl_time "）" : "")
@@ -272,7 +350,8 @@ mysql_awk() {
             if (line ~ /^(RECORD LOCKS|TABLE LOCK)/) { inq = 0; newlock(line, cur, part); next }
             if (line ~ /^Record lock, heap no /) { addrec(line); next }
             if (line ~ /^ [0-9]+: len /) next
-            if (line == "") { inq = 0; next }
+            if (line == "") next
+            if (line ~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9][T ]/) { inq = 0; next }
             if (inq) D_sql[cur] = D_sql[cur] " " line
             next
         }
@@ -294,7 +373,8 @@ mysql_awk() {
                 next
             }
             if (line ~ /^Record lock, heap no /) { if (T_wl == nt + 1) addrec(line); next }
-            if (line ~ /^(-+|Trx read view.*| [0-9]+: len .*|mysql tables in use.*)$/ || line == "") { inq = 0; next }
+            if (line == "") next
+            if (line ~ /^(-+|Trx read view.*| [0-9]+: len .*|mysql tables in use.*)$/ || line ~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9][T ]/) { inq = 0; next }
             if (inq) T_q = T_q " " line
             next
         }
@@ -328,7 +408,7 @@ mysql_awk() {
         }
         if (ndl == 0 && nt == 0) print (status_form ? "没有死锁记录，也没有 ACTIVE ≥ " long " 秒的事务或锁等待。" : "没有死锁记录。")
         print "@@COUNTS " ndl " " nlong " " nwait " " (status_form || seen_dl || seen_tx ? 1 : 0)
-    }' "$1"
+    }' < "$1"
 }
 
 # ---------------------------------------------------------------- PostgreSQL
@@ -365,7 +445,25 @@ pg_awk() {
         }
         return 1
     }
-    function flush(    n, i, ls, ln, pid, lk, ob, by, tb, alltx, anyrel, tbls, k, key) {
+    # 前缀里的进程号（log_line_prefix 含 %p 时是 [123]）；认不出返回空
+    function pidof(p) {
+        if (!match(p, /\[[0-9]+\]/)) return ""
+        return substr(p, RSTART + 1, RLENGTH - 2)
+    }
+    # 新记一条锁等待
+    function addwait(pid, lk, ob, ms, tot, by, ctx, st, note) {
+        nw++; W_pid[nw] = pid; W_lk[nw] = lk; W_ob[nw] = ob; W_ms[nw] = ms; W_tot[nw] = tot
+        W_by[nw] = by; W_ctx[nw] = ctx; W_st[nw] = st; W_can[nw] = note
+        return nw
+    }
+    # 这个进程正在等的锁因超时 / NOWAIT 被取消了：把还开着的那次等待收尾（之后同一把锁再等算新的一条），返回它的序号，没有返回 0
+    function cancelwait(pid, note,    k, hit) {
+        hit = 0
+        for (k in W_idx) if (index(k, pid "|") == 1) { if (W_idx[k] > hit) hit = W_idx[k]; delete W_idx[k] }
+        if (hit) { W_can[hit] = note; if (W_ctx[hit] == "") W_ctx[hit] = context; if (W_st[hit] == "") W_st[hit] = statement }
+        return hit
+    }
+    function flush(    n, i, ls, ln, pid, lk, ob, by, tb, alltx, anyrel, tbls, k, key, nwl, nst, wl, wo, w, note) {
         if (lvl == "") return
         if (lvl == "ERROR" && msg ~ /^deadlock detected/) {
             ndl++; hints = ""; for (k in seen) delete seen[k]
@@ -379,7 +477,7 @@ pg_awk() {
                 ln = trim(ls[i])
                 if (match(ln, /^Process [0-9]+: /)) { pid = substr(ln, 9, RLENGTH - 10); P_st[pid] = substr(ln, RLENGTH + 1) }
             }
-            first = ""; tbls = ""
+            first = ""; tbls = ""; nwl = 0
             for (i = 1; i <= n; i++) {
                 ln = trim(ls[i])
                 if (ln !~ /^Process [0-9]+ waits for /) continue
@@ -388,12 +486,15 @@ pg_awk() {
                 sub(/^[^ ]+ on /, "", ob); sub(/; blocked by .*$/, "", ob)
                 by = ln; sub(/^.*blocked by process /, "", by); sub(/\.$/, "", by)
                 if (first == "") first = pid
+                nwl++
                 if (!(lk == "ShareLock" && ob ~ /^transaction /)) alltx = 0
                 if (ob ~ /^relation /) anyrel = 1
                 tb = tblof(P_st[pid]); if (tb != "" && index("、" tbls "、", "、" tb "、") == 0) tbls = (tbls == "" ? tb : tbls "、" tb)
-                print "| " pid (pid == first ? " · **报错回滚**" : "") " | " lk " on " ob " | " by " | " (pid in P_st ? code(P_st[pid]) : "（未记录）") " |"
+                print "| " pid (pid == first ? " · **报错回滚**" : "") " | " lk " on " ob " | " by " | " (trim(P_st[pid]) != "" ? code(P_st[pid]) : "（未记录）") " |"
             }
             print ""
+            nst = 0; for (k in P_st) if (trim(P_st[k]) != "") nst++
+            if (first != "" && (nwl < 2 || nst < nwl)) print "- 死锁记录不完整：DETAIL 里只有 " nwl " 行「waits for」、" nst " 条语句（日志被截断了？），看不全双方。拿完整的日志再看\n"
             if (first == "") {
                 print "- DETAIL 里没有解析出 Process … waits for …（日志被截断，或消息是本地化文字：把 lc_messages 设为 \047C\047）\n"
                 lvl = ""; msg = ""; detail = ""; context = ""; statement = ""; pfx = ""; tag = ""
@@ -410,15 +511,26 @@ pg_awk() {
             if (!k) hint("成因从日志里看不出来：两边的语句已列在上表，按表核对两段代码的加锁顺序；DETAIL 只写当前语句，之前加锁的语句不在这里")
             hint("报错回滚的是进程 " first "，应用收到 SQLSTATE 40P01。死锁无法完全避免：应用对 40P01 做有限次整事务重试")
             printf "%s\n", hints
+        } else if (lvl == "ERROR" && (msg ~ /^canceling statement due to (lock|statement) timeout/ || msg ~ /^could not obtain lock on /)) {
+            pid = pidof(pfx); wl = ""; wo = ""
+            if (match(context, /waiting for [A-Za-z]+ on [^\n]+/)) {
+                w = substr(context, RSTART + 12, RLENGTH - 12); wl = w; sub(/ on .*$/, "", wl); wo = w; sub(/^[^ ]+ on /, "", wo)
+            }
+            if (msg ~ /^canceling statement due to statement timeout/ && wl == "") {
+                nstmt++
+            } else {
+                if (msg ~ /lock timeout/) note = "被 lock_timeout 取消"
+                else if (msg ~ /statement timeout/) note = "被 statement_timeout 取消"
+                else { note = "NOWAIT：拿不到锁直接报错"; wl = "（NOWAIT）"; wo = msg; sub(/^could not obtain lock on /, "", wo) }
+                if (wl == "") { wl = "—"; wo = "（日志没写）" }
+                if (!(pid != "" && cancelwait(pid, note))) addwait(pid != "" ? pid : "—", wl, wo, "", "", "", context, statement, note)
+            }
         } else if (lvl == "LOG" && msg ~ /^process [0-9]+ (still waiting|acquired) /) {
             pid = msg; sub(/^process /, "", pid); sub(/ .*$/, "", pid)
             lk = msg; sub(/^process [0-9]+ (still waiting for|acquired) /, "", lk); ob = lk; sub(/ on .*$/, "", lk)
             sub(/^[^ ]+ on /, "", ob); ms = ob; sub(/ after .*$/, "", ob); sub(/^.* after /, "", ms); sub(/ ms.*$/, "", ms)
             key = pid "|" lk "|" ob
-            if (!(key in W_idx)) {
-                nw++; W_idx[key] = nw; W_pid[nw] = pid; W_lk[nw] = lk; W_ob[nw] = ob; W_ms[nw] = ""; W_tot[nw] = ""
-                W_by[nw] = ""; W_ctx[nw] = context; W_st[nw] = statement; W_pfx[nw] = trim(pfx)
-            }
+            if (!(key in W_idx)) W_idx[key] = addwait(pid, lk, ob, "", "", "", context, statement, "")
             i = W_idx[key]
             if (msg ~ / still waiting /) {
                 W_ms[i] = ms
@@ -426,12 +538,15 @@ pg_awk() {
             } else W_tot[i] = ms
             if (W_ctx[i] == "") W_ctx[i] = context
             if (W_st[i] == "") W_st[i] = statement
+            if (msg ~ / acquired /) delete W_idx[key]
         } else if (lvl == "FATAL" && msg ~ /idle-in-transaction timeout/) {
             nidle++
+        } else if (lvl == "FATAL" && msg ~ /terminating connection due to transaction timeout/) {
+            ntxto++
         }
         lvl = ""; msg = ""; detail = ""; context = ""; statement = ""; pfx = ""; tag = ""
     }
-    BEGIN { ndl = 0; nw = 0; nidle = 0; lvl = ""; tag = "" }
+    BEGIN { ndl = 0; nw = 0; nidle = 0; ntxto = 0; nstmt = 0; lvl = ""; tag = "" }
     {
         line = $0; sub(/\r$/, "", line)
         if (line ~ /^\t/ && tag != "") {
@@ -465,7 +580,9 @@ pg_awk() {
             for (i = 1; i <= nw; i++) {
                 ob = W_ob[i]
                 if (match(W_ctx[i], /in relation "[^"]+"/)) ob = ob "（" substr(W_ctx[i], RSTART + 13, RLENGTH - 14) "）"
-                d = (W_tot[i] != "" ? W_tot[i] " ms 后拿到" : "≥ " W_ms[i] " ms，日志里没有拿到锁的记录（超时、被取消或仍在等）")
+                if (W_tot[i] != "") d = W_tot[i] " ms 后拿到"
+                else if (W_ms[i] != "") d = "≥ " W_ms[i] " ms，日志里没有拿到锁的记录（超时、被取消或仍在等）" (W_can[i] != "" ? "；" W_can[i] : "")
+                else d = W_can[i]
                 print "| " W_pid[i] " | " W_lk[i] " | " ob " | " d " | " (W_by[i] != "" ? W_by[i] : "—") " | " (W_st[i] != "" ? code(W_st[i]) : "—") " |"
             }
             print ""
@@ -485,59 +602,88 @@ pg_awk() {
             print "- " nidle " 个连接因 idle_in_transaction_session_timeout 被断开：应用开了事务之后长时间不发语句——事务里夹着远程调用、发消息、等用户输入，或者忘了提交。把外部调用挪到事务外，事务里只留数据库读写"
             print ""
         }
-        if (ndl == 0 && nw == 0 && nidle == 0) print "没有死锁、锁等待或事务空闲超时的记录（锁等待要开 log_lock_waits 才会写进日志）。"
-        print "@@COUNTS " ndl " " nidle " " nw " " (anyline ? 1 : 0)
-    }' "$1"
+        if (ntxto > 0) {
+            print "### 事务超时（transaction_timeout）"
+            print ""
+            print "- " ntxto " 个连接因 transaction_timeout 被断开：事务开着超过了上限——事务里夹着远程调用、等用户输入、一次处理太多行，或者忘了提交。把外部调用挪到事务外，大批量分批提交"
+            print ""
+        }
+        if (nstmt > 0) {
+            print "### 语句超时"
+            print ""
+            print "- 语句超时 " nstmt " 次，看不出是不是锁：日志里没有等锁信息（CONTEXT 没有 waiting for …）。语句本身慢、被锁挡住还是别的原因，要开 log_lock_waits 或在出问题时查 pg_stat_activity / pg_locks 才能判断"
+            print ""
+        }
+        if (ndl == 0 && nw == 0 && nidle == 0 && ntxto == 0 && nstmt == 0) print "没有死锁、锁等待或事务空闲超时的记录（锁等待要开 log_lock_waits 才会写进日志）。"
+        print "@@COUNTS " ndl " " (nidle + ntxto) " " nw " " (anyline ? 1 : 0) " " nstmt
+    }' < "$1"
 }
 
-unknown=0; total_dl=0; total_long=0; total_wait=0
+unknown=0; total_dl=0; total_long=0; total_wait=0; total_stmt=0
+# 非英文的严重级别标签（lc_messages 不是 C 时 PostgreSQL 会按本地语言写，如「错误:」「日志:」「ERREUR:」）
+NONEN='(^|[] ])(错误|日志|致命错误|警告|详细信息|详情|语句|上下文|提示|錯誤|日誌|詳細資訊|エラー|ログ|ERREUR|FEHLER|ERRORE|ERRO|AVERTISSEMENT|WARNUNG|AVVISO|JOURNAL|REGISTRO|DÉTAIL|DETALLE|DETALHE|FATALE|致命的エラー):  '
 echo "锁与长事务诊断：${#FILES[@]} 个文件，MySQL 长事务阈值 ${LONG} 秒"
 for f in "${FILES[@]}"; do
     echo ""
-    fmt="$FORMAT"; src="$f"; kind=""; why=""
-    if grep -q 'INNODB MONITOR OUTPUT' "$f"; then
+    fmt="$FORMAT"; kind=""; why=""
+    # 去掉行尾 \r（CRLF 的输出）后再判断与解析，grep 的 ^…$ 才对得上
+    src="$TMP/norm"; tr -d '\r' < "$f" > "$src"
+    if grep -q 'INNODB MONITOR OUTPUT' "$src"; then
         kind="MySQL InnoDB 状态"
         # mysql -e 不带 \G 时整段状态在一行里，换行写成了字面的 \n
-        if ! grep -qE '^(TRANSACTIONS|LATEST DETECTED DEADLOCK)$' "$f" && grep -q '\\nTRANSACTIONS\\n' "$f"; then
-            src="$TMP/unescaped"; awk '{ gsub(/\\n/, "\n"); gsub(/\\t/, "\t"); print }' "$f" > "$src"
+        if ! grep -qE '^(TRANSACTIONS|LATEST DETECTED DEADLOCK)$' "$src" && grep -q '\\nTRANSACTIONS\\n' "$src"; then
+            awk '{ gsub(/\\n/, "\n"); gsub(/\\t/, "\t"); print }' < "$src" > "$TMP/unescaped"; src="$TMP/unescaped"
         fi
         if ! grep -qE '^(TRANSACTIONS|LATEST DETECTED DEADLOCK)$' "$src"; then
             fmt=bad; kind="格式无法识别"; why="像 InnoDB 状态输出，但没有 TRANSACTIONS 段（输出被截断了？）"
+        elif ! grep -q '^END OF INNODB MONITOR OUTPUT' "$src"; then
+            fmt=bad; kind="格式无法识别"; why="InnoDB 状态输出不完整：没有结尾的 END OF INNODB MONITOR OUTPUT（输出在中途被截断了？）。看不到后面的事务，不能当成没有问题——重新取一份完整的 SHOW ENGINE INNODB STATUS\\G"
         fi
         [ "$fmt" = auto ] && fmt=mysql
-    elif grep -q 'Transactions deadlock detected' "$f"; then
+    elif grep -q 'Transactions deadlock detected' "$src"; then
         kind="MySQL 错误日志"; [ "$fmt" = auto ] && fmt=mysql
-    elif grep -qE '^TRANSACTION [0-9]+, ACTIVE' "$f" && grep -q '^RECORD LOCKS ' "$f"; then
-        fmt=bad; kind="格式无法识别"; why="像 innodb_print_all_deadlocks 写的错误日志，但 log_error_verbosity 不到 3：只有锁的明细，没有事务分隔，也看不出回滚了哪一方。把 log_error_verbosity 设为 3 后再取，或改用 SHOW ENGINE INNODB STATUS\\G"
-    elif grep -qE '(LOG|ERROR|FATAL|DETAIL|STATEMENT):  ' "$f"; then
-        kind="PostgreSQL 日志"; [ "$fmt" = auto ] && fmt=pg
+    elif grep -qE '^TRANSACTION [0-9]+, ACTIVE' "$src" && grep -q '^RECORD LOCKS ' "$src"; then
+        fmt=bad; kind="格式无法识别"
+        if grep -q '\*\*\* (1) HOLDS THE LOCK' "$src"; then
+            why="像 innodb_print_all_deadlocks 写的错误日志，但死锁记录的开头不在这份日志里（被轮转截断了？）：缺 Transactions deadlock detected 那一行与第一个事务的头，看不全双方事务。取包含完整死锁记录的那段日志，或改用 SHOW ENGINE INNODB STATUS\\G"
+        else
+            why="像 innodb_print_all_deadlocks 写的错误日志，但 log_error_verbosity 不到 3：只有锁的明细，没有事务分隔，也看不出回滚了哪一方。把 log_error_verbosity 设为 3 后再取，或改用 SHOW ENGINE INNODB STATUS\\G"
+        fi
+    elif grep -qE '(LOG|ERROR|FATAL|DETAIL|STATEMENT):  ' "$src"; then
+        kind="PostgreSQL 日志"
+        if grep -qE "$NONEN" "$src"; then
+            fmt=bad; kind="格式无法识别"; why="日志里有非英文的严重级别标签（如「错误:」「日志:」「ERREUR:」），消息是本地化文字，英文的那几行读得出来、其余读不出来，结果会漏——把 lc_messages 设为 'C' 后再取"
+        elif [ "$fmt" = auto ]; then fmt=pg; fi
     elif [ "$fmt" = auto ]; then
-        fmt=bad; kind="格式无法识别"; why="不像 SHOW ENGINE INNODB STATUS、MySQL 错误日志或 PostgreSQL 日志（PostgreSQL 消息是中文等本地化文字时也认不出：把 lc_messages 设为 'C'）"
+        fmt=bad; kind="格式无法识别"; why="不像 SHOW ENGINE INNODB STATUS、MySQL 错误日志或 PostgreSQL 日志。PostgreSQL 消息是中文等本地化文字时认不出（把 lc_messages 设为 'C'）；csvlog / jsonlog 也认不出（改用 stderr 文本格式：log_destination = 'stderr'）"
     fi
     [ -n "$kind" ] || kind="$fmt"
     echo "## ${f}（${kind}）"
     echo ""
     case "$fmt" in
         mysql) mysql_awk "$src" "$f" > "$TMP/out" ;;
-        pg) pg_awk "$f" > "$TMP/out" ;;
+        pg) pg_awk "$src" > "$TMP/out" ;;
         *) echo "⚠️ 认不出格式：${why}"; unknown=$((unknown + 1)); continue ;;
     esac
-    read -r c_dl c_long c_wait c_ok <<< "$(sed -n 's/^@@COUNTS //p' "$TMP/out")"
+    c_stmt=0
+    read -r c_dl c_long c_wait c_ok c_stmt <<< "$(sed -n 's/^@@COUNTS //p' "$TMP/out")"
     if [ "${c_ok:-0}" != 1 ]; then
         echo "⚠️ 按 ${fmt} 格式没认出任何内容（--format 指定错了？）"; unknown=$((unknown + 1)); continue
     fi
     grep -v '^@@COUNTS ' "$TMP/out" | cat -s
-    total_dl=$((total_dl + c_dl)); total_long=$((total_long + c_long)); total_wait=$((total_wait + c_wait))
+    total_dl=$((total_dl + c_dl)); total_long=$((total_long + c_long)); total_wait=$((total_wait + c_wait)); total_stmt=$((total_stmt + ${c_stmt:-0}))
 done
 
 echo ""
 if [ $((total_dl + total_long + total_wait)) -gt 0 ]; then
     echo "❌ 死锁 ${total_dl} 处、长事务 ${total_long} 个、锁等待 ${total_wait} 个"
     [ "$unknown" -gt 0 ] && echo "⚠️ 另有 ${unknown} 个文件认不出格式，没有检查"
+    [ "$total_stmt" -gt 0 ] && echo "⚠️ 另有 ${total_stmt} 次语句超时看不出是不是锁"
     exit 1
 fi
-if [ "$unknown" -gt 0 ]; then
-    echo "⚠️ ${unknown} 个文件认不出格式——这不等于没问题"
+if [ "$unknown" -gt 0 ] || [ "$total_stmt" -gt 0 ]; then
+    [ "$unknown" -gt 0 ] && echo "⚠️ ${unknown} 个文件认不出格式——这不等于没问题"
+    [ "$total_stmt" -gt 0 ] && echo "⚠️ 语句超时 ${total_stmt} 次，看不出是不是锁——这不等于没问题"
     exit 3
 fi
 echo "✅ 没有死锁、长事务或锁等待"

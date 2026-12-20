@@ -24,6 +24,9 @@
 #                 不带 ANALYZE 又有过滤条件、预估低于阈值 → 无法判定；PostgreSQL 不带 ANALYZE、没有过滤条件 → 不报（读多少由上层 LIMIT 定）
 #   排序          MySQL using_filesort / MariaDB filesort 节点 / v2 与 PostgreSQL 的 Sort 节点，行数取排序的输入（下一层输出的行数）。
 #                 区间扫描本身的行数不当判据：预估不考虑 LIMIT，能直接按索引顺序取前 N 行的好计划照样显示几十万行
+# 分区表：同一个 Append / Merge Append 下同一张分区表的多个 Seq Scan 按合计行数判断（每个分区都低于阈值，合计却是大表）。
+# 不带 ANALYZE 时直接位于 LIMIT 下的扫描（MySQL v2、PostgreSQL）读多少由 LIMIT 决定，判「无法判定」。
+# 文件可以是 <(cmd)、/dev/stdin；SHOW WARNINGS 要单独存一个文件（和 EXPLAIN 混在一起的判「无法判定」）。
 # 扫描行数低于 --min-rows（默认 1000）的全表扫描视为小表，列出来但不算问题；排序的阈值是 --min-sort-rows（默认 10000）。
 #
 # 退出码：0 没有超阈值的全表扫描、整段扫描索引和排序（且每个都判断得了）
@@ -50,11 +53,17 @@ while [ $# -gt 0 ]; do
 done
 case "$MIN" in ''|*[!0-9]*) echo "--min-rows 要是非负整数：$MIN" >&2; exit 2 ;; esac
 case "$SORT_MIN" in ''|*[!0-9]*) echo "--min-sort-rows 要是非负整数：$SORT_MIN" >&2; exit 2 ;; esac
+# 数字过长时 bash 的整数比较会报错、jq 会丢精度，都不该给出结论
+[ "${#MIN}" -le 15 ] || { echo "--min-rows 数字过长（最多 15 位）：$MIN" >&2; exit 2; }
+[ "${#SORT_MIN}" -le 15 ] || { echo "--min-sort-rows 数字过长（最多 15 位）：$SORT_MIN" >&2; exit 2; }
 [ "${#FILES[@]}" -gt 0 ] || usage
 command -v jq >/dev/null 2>&1 || { echo "缺 jq，无法解析 EXPLAIN JSON（判定：无法判定）" >&2; exit 3; }
 for f in "${FILES[@]}"; do
-    [ -f "$f" ] && [ -r "$f" ] || { echo "读不了文件：$f" >&2; exit 2; }
+    # 可读且不是目录即可：<(cmd)、/dev/stdin 这类管道读完就没了，下面会先落到临时文件再反复读
+    [ -r "$f" ] && [ ! -d "$f" ] || { echo "读不了文件：$f" >&2; exit 2; }
 done
+SPOOL="$(mktemp -d)"
+trap 'rm -rf "$SPOOL"' EXIT
 
 # 每个可疑节点输出一行：表名、行数（空 = 判断不了）、依据、条件、格式（pg / v1 / v2）、类型（ALL 全表 / INDEX 整段索引 / SORT 排序），
 # 用 \x1f 分隔；认不出格式输出 FORMAT、原因
@@ -73,10 +82,32 @@ def sorttabs: if type == "object" then
 def v1rows: if has("r_rows") then (((.r_rows | num) // 0) * ((.r_loops | num) // 1)) else ((.rows_produced_per_join // .rows_examined_per_scan // .rows) | num) end;
 def v2rows: if has("actual_rows") then (((.actual_rows | num) // 0) * ((.actual_loops | num) // 1)) else (.estimated_rows | num) end;
 def pgrows: if has("Actual Rows") then (((."Actual Rows" // 0) + (."Rows Removed by Filter" // 0)) * (."Actual Loops" // 1)) else null end;
+# 一次扫描读的行数：带 ANALYZE 取实测（含被过滤掉的），没过滤条件取 Plan Rows，其余看不出（null）
+def pgscanrows: if has("Actual Rows") then pgrows elif has("Filter") | not then ."Plan Rows" else null end;
+# 分区的 Seq Scan 在计划里各是一个节点，每个都可能低于阈值，合计却是大表：同一个 Append / Merge Append 下面
+# 同一张分区表（别名去掉结尾的 _数字 后相同）的两个以上 Seq Scan 合成一个节点按合计判断。UNION ALL 的不同表不合并
+def partkey: ((.Alias // ."Relation Name" // "?") | sub("_[0-9]+$"; ""));
+def partgroup:
+  . as $g | ($g | map(pgscanrows)) as $rs | ($rs | map(select(. != null)) | add // 0) as $sum |
+  { "Node Type": "PartGroup", "Relation Name": ($g[0] | partkey), n: ($g | length), Filter: ($g | map(.Filter // empty) | first // null),
+    r: (if ($rs | index(null)) == null then $sum elif $sum >= $min then $sum else null end),
+    s: (if ($g | all(has("Actual Rows"))) then "实测" elif ($rs | index(null)) == null then "估算" elif $sum >= $min then "估算，至少" else "PG 无 ANALYZE" end) };
+def pgprep:
+  walk(if type == "object" and (."Node Type" // "" | IN("Append", "Merge Append")) and has("Plans") then
+         (.Plans | map(select(."Node Type" == "Seq Scan")) | group_by(partkey) | map(select(length >= 2))) as $gs |
+         ([$gs[][] | partkey] | unique) as $gk |
+         .Plans |= ([.[] | select((."Node Type" == "Seq Scan" and (partkey | IN($gk[]))) | not)] + ($gs | map(partgroup)))
+       elif type == "object" and ."Node Type" == "Limit" and has("Plans") then
+         # 直接位于 LIMIT 下的 Seq Scan：不带 ANALYZE 时读多少由 LIMIT 决定
+         .Plans |= map(if ."Node Type" == "Seq Scan" and (has("Actual Rows") | not) then . + {limited: true} else . end)
+       else . end);
 if type == "array" and length > 0 and (.[0] | type) == "object" and (.[0] | has("Plan")) then
-  [.[].Plan | .. | objects | select(has("Node Type"))] | .[] |
-  if ."Node Type" == "Seq Scan" then
+  [.[] | .Plan | pgprep | .. | objects | select(has("Node Type"))] | .[] |
+  if ."Node Type" == "PartGroup" then
+    row((."Relation Name" + " 的 " + (.n | tostring) + " 个分区合计"); .r; .s; .Filter; "pg"; "ALL")
+  elif ."Node Type" == "Seq Scan" then
     ( if has("Actual Rows") then {r: pgrows, s: "实测"}
+      elif .limited == true and (has("Filter") | not) and ."Plan Rows" >= $min then {r: null, s: "LIMIT 无 ANALYZE"}
       elif has("Filter") | not then {r: ."Plan Rows", s: "估算"}
       else {r: null, s: "PG 无 ANALYZE"} end ) as $r |
     row(."Relation Name" // "?"; $r.r; $r.s; .Filter; "pg"; "ALL")
@@ -108,18 +139,35 @@ elif type == "object" and has("query_block") then
   ( [.. | objects | select(.using_filesort == true)] + [.. | objects | .filesort? // empty | objects] | .[] |
     [sorttabs] as $ts | select($ts | length > 0) |
     ([$ts[] | v1rows] | map(select(. != null)) | max) as $n |
+    row($ts[0].table_name; $n; (if ($ts[0] | has("r_rows")) then "实测" elif $n == null then "无行数" else "估算" end); null; "v1"; "SORT") ),
+  # 窗口函数的排序：windowing.windows[].using_filesort，排的是 windowing 里读出来的表（与上面的 using_filesort 对象不重复：窗口对象自己下面没有表）
+  ( [.. | objects | select(has("windowing")) | .windowing | select(((.windows // []) | map(select(.using_filesort == true)) | length) > 0)] | .[] |
+    . as $w | [$w | sorttabs] as $ts | select($ts | length > 0) |
+    ([$ts[] | v1rows] | map(select(. != null)) | max) as $n |
+    ($w.windows | map(select(.using_filesort == true)) | length) as $k |
+    range(0; $k) as $_ |
     row($ts[0].table_name; $n; (if ($ts[0] | has("r_rows")) then "实测" elif $n == null then "无行数" else "估算" end); null; "v1"; "SORT") )
 elif type == "object" and ([.. | objects | select(has("operation"))] | length > 0) then
-  . as $root | [paths(type == "object")] | .[] | . as $p | ($root | getpath($p)) as $n |
+  . as $root |
+  # v2 里单表 UPDATE / DELETE 的计划只有一个 "<not executable by iterator executor>"：没有任何扫描节点，不能当成「没问题」。
+  # 认得的节点都带 access_type；没读表的合法计划（INSERT … VALUES、select 1、Impossible WHERE）按 operation 放行
+  (if ([.. | objects | select(has("access_type"))] | length) == 0 and
+      ([.. | objects | .operation? // empty | strings | select(test("^(Insert into |Rows fetched before execution|Zero rows|No tables used)"))] | length) == 0
+   then ["FORMAT", "MySQL v2 计划里没有认得的节点（单表 UPDATE / DELETE 的计划只有 \"<not executable by iterator executor>\"）。请改用 v1 格式（SET explain_json_format_version=1）或 SELECT 形式的 EXPLAIN 再查"] | join("\u001f")
+   else empty end),
+  ( [[]] + [paths(type == "object")] | .[] | . as $p | ($root | getpath($p)) as $n |
   ($n.operation // "" | tostring) as $op |
   # 过滤条件挂在上一层的 Filter 节点（路径 …, "inputs", i）
   (if ($p | length) >= 2 then ($root | getpath($p[:-2])) else null end) as $up |
   (if ($up | type) == "object" and $up.access_type == "filter" then $up.condition else null end) as $c |
+  # 直接位于 LIMIT 下的扫描：不带 ANALYZE 时读多少由 LIMIT 决定，预估的整表行数说明不了问题
+  (($up | type) == "object" and $up.access_type == "limit" and ($n | has("actual_rows") | not)) as $lim |
   if ($op | startswith("Table scan on")) then
     ($n.table_name // ($op | ltrimstr("Table scan on ") | split(" ")[0])) as $t |
     select(($t | tostring) | startswith("<") | not) |
     ($n | v2rows) as $r |
-    row($t; $r; (if $r == null then "无行数" elif ($n | has("actual_rows")) then "实测" else "估算" end); $c; "v2"; "ALL")
+    if $lim and ($r == null or $r >= $min) then row($t; null; "LIMIT 无 ANALYZE"; $c; "v2"; "ALL")
+    else row($t; $r; (if $r == null then "无行数" elif ($n | has("actual_rows")) then "实测" else "估算" end); $c; "v2"; "ALL") end
   elif ($op | test("^(Covering )?[Ii]ndex scan on ")) then
     ($n.table_name // "?") as $t | ($n | v2rows) as $r |
     if ($n | has("actual_rows") | not) and $c != null and ($r == null or $r < $min) then row($t; null; "LIMIT 折算"; $c; "v2"; "INDEX")
@@ -127,7 +175,7 @@ elif type == "object" and ([.. | objects | select(has("operation"))] | length > 
   elif $n.access_type == "sort" then
     ($n.inputs[0] // {}) as $in | ([$in | .. | objects | .table_name? // empty] | first // "?") as $t | ($in | v2rows) as $r |
     row($t; $r; (if $r == null then "无行数" elif ($in | has("actual_rows")) then "实测" else "估算" end); null; "v2"; "SORT")
-  else empty end
+  else empty end )
 else
   ["FORMAT", "认不出的 JSON（不是 MySQL EXPLAIN FORMAT=JSON，也不是 PostgreSQL EXPLAIN (FORMAT JSON)）"] | join("\u001f")
 end
@@ -192,7 +240,7 @@ elif type == "object" and ([.. | objects | select(has("operation"))] | length > 
   . as $root |
   ([.. | objects | select(has("table_name") and ((.table_name | tostring) | startswith("<") | not))] | length) as $nt |
   ([.. | objects | select(.access_type == "filter" and (.condition // "" | onlynn | not)) | .condition] | length) as $nf |
-  ( select($nt >= 2 and $nf > 0) | [paths(type == "object")] | .[] | . as $p | ($root | getpath($p)) as $n |
+  ( select($nt >= 2 and $nf > 0) | [[]] + [paths(type == "object")] | .[] | . as $p | ($root | getpath($p)) as $n |
     ($n.operation // "" | tostring) as $op |
     select(($op | startswith("Table scan on")) or ($op | test("^(Covering )?[Ii]ndex scan on "))) |
     (if ($p | length) >= 2 then ($root | getpath($p[:-2])) else null end) as $up |
@@ -309,7 +357,7 @@ elif type == "object" and has("query_block") then
     out("DEPSUB"; "v1"; ("select #" + ($q.query_block.select_id | tostring)); $loc; ""; $inner) )
 elif type == "object" and ([.. | objects | select(has("operation"))] | length > 0) then
   . as $root |
-  ( [paths(type == "object")] | .[] | . as $p | ($root | getpath($p)) as $n |
+  ( [[]] + [paths(type == "object")] | .[] | . as $p | ($root | getpath($p)) as $n |
     ($n.operation // "" | tostring) as $op |
     select(($op | startswith("Table scan on")) or ($op | test("^(Covering )?[Ii]ndex scan on "))) |
     (if ($p | length) >= 2 then ($root | getpath($p[:-2])) else null end) as $up |
@@ -331,6 +379,12 @@ else empty end
 '
 
 # SHOW WARNINGS 的输出（表格、制表符、\G 竖排都行）：认出 1739「因类型或排序规则转换用不上索引」
+# 整份文件都是 SHOW WARNINGS 的输出（表头、分隔线、Note / Warning / Error 行、\G 的 Level / Code / Message 行、行数尾行）才算；
+# 夹着 EXPLAIN 表头、文本格式 EXPLAIN 或 JSON 的不算——那样 EXPLAIN 部分没被检查过，不能当成干净的放过
+only_warnings() {
+    local t=$'\t'
+    ! tr -d '\r' < "$1" | grep -Ev "^[[:space:]]*$|^\+[-+]+\+$|^\|[[:space:]]*(Level|Note|Warning|Error)[[:space:]]*\||^(Level|Note|Warning|Error)${t}|^\*+ [0-9]+\. row \*+$|^[[:space:]]*(Level|Code):|^[[:space:]]*Message:|^[0-9]+ rows? in set|^Empty set" | grep -q .
+}
 is_warnings() { grep -Eq '(^|[|[:space:]])(Note|Warning|Error)[[:space:]|]+[0-9]{4}([[:space:]|]|$)|^[[:space:]]*Code:[[:space:]]*[0-9]{4}' "$1"; }
 
 found=0      # 超阈值的全表扫描
@@ -351,6 +405,14 @@ npat=0
 pat() { pats="${pats}- 🐢 $1"$'\n'; npat=$((npat + 1)); }
 for f in "${FILES[@]}"; do
     name="$(basename "$f")"
+    mdname="${name//|/\\|}"   # 文件名里的 | 会弄乱 Markdown 表格
+    spool=0; [ -f "$f" ] || spool=1
+    case "$f" in /dev/*) spool=1 ;; esac   # /dev/stdin 重定向自文件时 -f 也为真，但重新打开会从当前偏移读
+    if [ "$spool" = 1 ]; then
+        # 管道 / 进程替换只能读一次，而下面要读好几遍
+        cat "$f" > "$SPOOL/in" 2>/dev/null || { echo "读不了文件：$f" >&2; exit 2; }
+        f="$SPOOL/in"
+    fi
     # 空文件：jq 读空输入不报错、什么也不输出，会被当成「没有问题」。多半是导出 EXPLAIN 的命令没跑成
     # （变量没展开、连错库、重定向写错），Java + MySQL 真机评审时就这样报过一次「通过」。
     # 紧跟在 EXPLAIN 之后的 SHOW WARNINGS 至少有一条 1003，也不会是空的
@@ -366,8 +428,13 @@ for f in "${FILES[@]}"; do
             while IFS=$'\x1f' read -r w_idx w_col; do
                 [ -n "$w_idx" ] || continue
                 conv_found=$((conv_found + 1))
-                rows_md="${rows_md}| ${name} | — | 用不上索引（1739） | — | SHOW WARNINGS | 索引 \`${w_idx}\`，列 \`${w_col}\` |"$'\n'
+                rows_md="${rows_md}| ${mdname} | — | 用不上索引（1739） | — | SHOW WARNINGS | 索引 \`${w_idx}\`，列 \`${w_col}\` |"$'\n'
             done <<< "$(sed -nE "s/.*Cannot use [a-z]+ access on index '([^']+)' due to type or collation conversion on field '([^']+)'.*/\1$(printf '\037')\2/p" "$f")"
+            if ! only_warnings "$f"; then
+                unknown=$((unknown + 1))
+                echo "· ${name}：文件里混着 SHOW WARNINGS 以外的内容（EXPLAIN 表头、文本格式 EXPLAIN 或 JSON），EXPLAIN 部分没法检查。请把 EXPLAIN FORMAT=JSON 和 SHOW WARNINGS 分开存成两个文件" >&2
+                notes="${notes}- ⚠️ ${name}：SHOW WARNINGS 输出里混着别的内容，无法判定（把 EXPLAIN JSON 和 SHOW WARNINGS 分开存成两个文件，各自检查）"$'\n'
+            fi
             continue
         fi
         unknown=$((unknown + 1))
@@ -392,6 +459,8 @@ for f in "${FILES[@]}"; do
             unknown=$((unknown + 1))
             if [ "$src" = "LIMIT 折算" ]; then
                 notes="${notes}- ⚠️ ${name} 的 ${tbl}：整段扫描索引、边扫边过滤，预估行数是按 LIMIT 折算的——实际要读多少取决于过滤条件在索引顺序上的分布，看不出来。改用 EXPLAIN ANALYZE 导出 JSON 再查（MySQL 8.3+ 先 \`SET explain_json_format_version = 2\`）"$'\n'
+            elif [ "$src" = "LIMIT 无 ANALYZE" ]; then
+                notes="${notes}- ⚠️ ${name} 的 ${tbl}：全表扫描直接位于 LIMIT 下，不带 ANALYZE 时读多少行由 LIMIT 决定，预估的整表行数说明不了问题，看不出来。改用 EXPLAIN ANALYZE 导出 JSON 再查（MySQL 8.3+ 先 \`SET explain_json_format_version = 2\` 再 EXPLAIN ANALYZE FORMAT=JSON；PostgreSQL 用 EXPLAIN (ANALYZE, FORMAT JSON)）"$'\n'
             elif [ "$src" = "PG 无 ANALYZE" ]; then
                 notes="${notes}- ⚠️ ${name} 的 ${tbl}：PostgreSQL 不带 ANALYZE 且有过滤条件，Plan Rows 是过滤后的行数，看不出要读多少——改用 EXPLAIN (ANALYZE, FORMAT JSON) 再查"$'\n'
             else
@@ -412,7 +481,7 @@ for f in "${FILES[@]}"; do
         esac
         [ "$kind" = v1 ] && alias_v1=1
         c=""; [ -n "$cond" ] && c="\`${cond}\`"
-        rows_md="${rows_md}| ${name} | ${tbl} | ${what} | ${rows} | ${src} | ${c} |"$'\n'
+        rows_md="${rows_md}| ${mdname} | ${tbl} | ${what} | ${rows} | ${src} | ${c} |"$'\n'
     done <<< "$out"
     pout="$(jq -r --argjson min "$MIN" "$JQP" "$f" 2>/dev/null)" || pout=""
     while IFS=$'\x1f' read -r pk pf pt pa pb pc; do
