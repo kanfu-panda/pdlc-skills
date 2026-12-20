@@ -118,7 +118,7 @@ bash tests/locks-check.sh                    # bin/pdlc-locks.sh deadlock / long
 for f in tests/*.sh; do echo "== $f"; bash "$f" || break; done
 
 shellcheck install.sh tests/*.sh bin/*.sh adapters/*.sh evals/run.sh \
-  evals/fixtures/*/scenario.sh .githooks/pre-commit
+  evals/fixtures/*/scenario.sh .githooks/pre-commit docs/assets/demo/*.sh
 ```
 
 **All fifteen count** — 1577 assertions at the time of writing; run them for the current number rather

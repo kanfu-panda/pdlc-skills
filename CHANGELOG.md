@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **README 动图的录制素材进仓库**（`docs/assets/demo/`）：演示项目、真跑录下来的循环输出、回放脚本和两份 vhs 脚本。以前这些放在临时目录，用完就没了，每次重录都要从头搭项目。现在只改字幕时直接渲染，不花钱；驱动输出变了就用 `record.sh` 重新真跑。动图也按这次真跑重录了：演示项目没配覆盖率命令，`coverage_pass` 显示为 `null`，字幕和 README 写明这是「判不出，不算通过」
+
 ### Fixed
 
 - **Go / Java 的覆盖率命令会虚报通过**：`/pdlc-test-setup` 给 Go 推荐的 `go test ./... -cover` 只打印覆盖率，覆盖率再低也退出 0；Java 只写了「jacoco check」，没说达标线在构建文件里、命令要跑到它（`mvn test` 和 Gradle 默认的 `check` 都到不了）。现在给出能失败的写法：Go 接一段 `go tool cover -func` 的达标线比对，Maven 用 `mvn verify`，Gradle 点名 `jacocoTestCoverageVerification`；立地基时要确认覆盖率不足时命令真会失败（把达标线临时改成 100 跑一次，或确认构建文件里有规则），找不到达标线就留空。`--refresh` 也会查现有的 coverage 能不能失败。检查脚本兜底：`coverage` 只由 `go test` / `go tool cover` / `gotestsum` 组成时记 `null`、不执行，老项目 yml 里的这种命令不会再报「覆盖率达标」。以上写法都在 Go 1.23、Maven 3.9、Gradle 8.10 官方镜像里实测过

@@ -1,0 +1,113 @@
+{
+  "feature_id": "F20261220-100000",
+  "feature_name": "coupon",
+  "created_at": "2026-12-20T17:15:05+08:00",
+  "current_stage": "review",
+  "run_mode": "autonomous",
+  "history": [
+    {
+      "stage": "requirements",
+      "done_at": "2026-12-20T17:15:05+08:00",
+      "produced": [
+        "docs/01_requirements/prd/F20261220-100000-coupon-prd.md"
+      ],
+      "checks": {}
+    },
+    {
+      "stage": "design",
+      "done_at": "2026-12-20T17:15:05+08:00",
+      "produced": [
+        "docs/02_design/architecture/F20261220-100000-coupon-arch.md"
+      ],
+      "checks": {}
+    },
+    {
+      "stage": "tdd",
+      "done_at": "2026-12-20T17:15:49+08:00",
+      "produced": [
+        "docs/04_testing/unit-tests/F20261220-100000-coupon-test-plan.md",
+        "tests/test_coupon.py"
+      ],
+      "checks": {
+        "red_verified": true
+      },
+      "auto_decisions": [
+        {
+          "point": "测试位置",
+          "chose": "沿用既有 tests/ unittest 布局，不新建目录",
+          "at": "2026-12-20T17:15:49+08:00"
+        }
+      ],
+      "tests_fingerprint": {
+        "tests/test_coupon.py": "133066e18d6cb4d03710f7d285b138e36d9605e31d09218d52fb1525a3868cc2"
+      }
+    },
+    {
+      "stage": "impl",
+      "done_at": "2026-12-20T17:16:15+08:00",
+      "produced": [
+        "shop/coupon.py",
+        "CHANGELOG.md"
+      ],
+      "checks": {
+        "tests_pass": true,
+        "coverage_pass": null,
+        "lint_clean": true
+      },
+      "auto_decisions": [
+        {
+          "point": "CHANGELOG.md 不存在",
+          "chose": "创建并写入[未发布]条目",
+          "at": "2026-12-20T17:16:15+08:00"
+        }
+      ]
+    },
+    {
+      "stage": "review",
+      "done_at": "2026-12-20T17:16:44+08:00",
+      "produced": [
+        "docs/07_reviews/code/F20261220-100000-coupon-review.md"
+      ],
+      "checks": {
+        "tests_pass": true,
+        "coverage_pass": null,
+        "lint_clean": true,
+        "e2e_pass": null,
+        "perf_pass": null,
+        "migration_safe": null
+      },
+      "auto_decisions": [
+        {
+          "point": "覆盖率命令为空",
+          "chose": "记 null 不阻塞，报告提示补 test-setup",
+          "at": "2026-12-20T17:16:44+08:00"
+        }
+      ]
+    }
+  ],
+  "relations": {
+    "extends": [],
+    "depends_on": [],
+    "supersedes": [],
+    "resolves": [],
+    "conflicts_with": [],
+    "relates_to": []
+  },
+  "next_step": "pdlc-ship",
+  "last_phase_result": {
+    "stage": "review",
+    "ok": true,
+    "advanced_to": "ship",
+    "checks": {
+      "tests_pass": true,
+      "coverage_pass": null,
+      "lint_clean": true,
+      "e2e_pass": null,
+      "perf_pass": null,
+      "migration_safe": null
+    },
+    "blocked_reason": null,
+    "run_mode": "autonomous",
+    "at": "2026-12-20T17:16:44+08:00"
+  }
+}

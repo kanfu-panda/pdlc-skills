@@ -1,0 +1,5 @@
+# 检查命令的唯一真源（/pdlc-test-setup 生成）
+unit: "python3 -m unittest -q"
+coverage: ""
+lint: "python3 -m compileall -q shop tests"
+e2e: ""
