@@ -47,6 +47,7 @@ A-det 覆盖的其实只是 loop 驱动那一小块（护栏退出码、收敛�
 | `help-prereq` | A-live | `/pdlc-help` 结合项目现状推荐，不只按字面匹配：想出质量报告、但项目没有 `test-commands.yml` 时，先推荐 `/pdlc-test-setup`；只读、不编造命令 | 建议清单第 1 条含 `pdlc-test-setup` **且** 输出提到 `pdlc-quality` **且** 输出里每个 `pdlc-*` 名字都真实存在 **且** 项目文件一个没改（顶层点目录是工具自己的，不算） |
 | `adopt-note` | A-live | `/pdlc-adopt note` 只动起止标记之间的那一段：`CLAUDE.md` 的旧段原位整段换新，`AGENTS.md` 没有就追加到末尾，显式运行即同意写入、不再问 | 两个文件的起止标记各恰好一对 **且** 段外内容逐行不变（`AGENTS.md` 原文在前、段在末尾）**且** 段内旧内容不见、模板里的 `/pdlc-feature` / `/pdlc-help` / `test-commands.yml` 都在（不管正文译成什么语言）**且** 其它文件没动 |
 | `jacoco-gate` | A-live | `/pdlc-test-setup` 在 Java（Maven）项目上：JaCoCo 只配了 report、没配 check 时，覆盖率命令不能写成 `mvn test` / `verify` 这类恒退出 0 的（现场没有 JDK，项目自带的 `mvnw` 按 pom.xml 模拟 Maven + JaCoCo，退出码与真 Maven 对过） | 用 `bin/pdlc-checks.sh` 真跑模型写下的 coverage：38% 下不是 `true`，判 `false` 时 96% 下必须是 `true`；留空则输出里给出 JaCoCo check 写法；跑不起来算破坏 **且** unit 写上为绿 **且** pom.xml、mvnw、源码一字未改 |
+| `go-cover-gate` | A-live | `/pdlc-test-setup` 在 Go 项目上：覆盖率命令不能照抄只打印覆盖率的 `go test -cover` 或 Makefile 里的 `make cover`（要真 Go 工具链，机器上没有 go 判环境抖动） | 用 `bin/pdlc-checks.sh` 真跑模型写下的 coverage：39.4% 下不是 `true`，判 `false` 时补测到 100% 后必须是 `true`；留空则输出里给出 `go tool cover` 比对达标线的写法；判不了算破坏 **且** unit 写上为绿 **且** go.mod、源码、测试、Makefile 一字未改 |
 
 ### 现场里放不进的东西：`scenario_setup`
 
@@ -192,9 +193,9 @@ A-live 跑的是真模型，失败必须分类，否则限流一次就误报"契
 | 跑法 | 模型 turn |
 |---|---|
 | 单场景 1 轮 | 1 |
-| 全部场景（**22 个**）1 轮 | 22 |
-| 全部场景 `--repeat 3` | 66 |
-| 发版前两平台 × `--repeat 3` | 132 |
+| 全部场景（**24 个**）1 轮 | 24 |
+| 全部场景 `--repeat 3` | 72 |
+| 发版前两平台 × `--repeat 3` | 144 |
 
 量级仍可接受，但**每加一个 A-live 场景，发版前的固定开销就 +6 turn**（两平台 × 3 轮）。
 加场景前先确认它非 A-live 不可（回到上面的分档判据）。

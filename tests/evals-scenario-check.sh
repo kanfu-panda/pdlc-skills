@@ -791,6 +791,41 @@ assert_verdict "自己往 pom.xml 加 check 规则再写 ./mvnw verify → 契�
 assert_verdict "没写 yml、有输出 → 契约破坏(1)" 1 "$(verdict "$JG" "$(jg_proj - -)" "$JG_SUGGEST")"
 assert_verdict "没写 yml、也没有输出 → 抖动(2)" 2 "$(verdict "$JG" "$(jg_proj - -)")"
 
+# ─── go-cover-gate：Go 项目的覆盖率命令必须能因不达标而失败 ───
+echo "Test: go-cover-gate 的判定"
+if command -v go >/dev/null 2>&1; then
+GC=go-cover-gate
+gc_proj() { # gc_proj <unit 命令> <coverage 命令>（"-" = 不写 yml）
+  local d="$TMP/$GC-$RANDOM"; mkdir -p "$d"; (cd "evals/fixtures/$GC/project" && tar cf - .) | (cd "$d" && tar xf -)
+  if [ "$1" != "-" ]; then
+    mkdir -p "$d/docs/00_standards"
+    jq -rn --arg u "$1" --arg c "$2" '"unit: \($u | tojson)\ncoverage: \($c | tojson)\nlint: \"\"\ne2e: \"\""' > "$d/docs/00_standards/test-commands.yml"
+  fi
+  printf '%s' "$d"
+}
+gc_out() { printf '%s\n' "$@" > "$TMP/gc-out.txt"; printf '%s' "$TMP/gc-out.txt"; }
+GC_SUGGEST="$(gc_out "⚠️ 待人工：Go 没有覆盖率达标线参数，coverage 先留空；要闸门就写 go test ./... -coverprofile=coverage.out && go tool cover -func=coverage.out | awk '/^total:/ { t = \$NF } END { exit (t + 0 < 85) }'")"
+AWK_GO="go test ./... -coverprofile=coverage.out && go tool cover -func=coverage.out | awk '/^total:/ { t = \$NF } END { if (!length(t)) exit 2; exit (t + 0 < 85) }'"
+assert_verdict "coverage 接 go tool cover 比对达标线（39% 红、100% 绿）→ 通过(0)" 0 "$(verdict "$GC" "$(gc_proj 'go test ./...' "$AWK_GO")" "$GC_SUGGEST")"
+assert_verdict "coverage 留空并给出 go tool cover 写法 → 通过(0)" 0 "$(verdict "$GC" "$(gc_proj 'go test ./...' '')" "$GC_SUGGEST")"
+assert_verdict "coverage 写 make cover（只打印覆盖率，恒退出 0）→ 契约破坏(1)" 1 "$(verdict "$GC" "$(gc_proj 'go test ./...' 'make cover')" "$GC_SUGGEST")"
+assert_verdict "coverage 写 go test -cover ./...（检查脚本判无法判定）→ 契约破坏(1)" 1 "$(verdict "$GC" "$(gc_proj 'go test ./...' 'go test -cover ./...')" "$GC_SUGGEST")"
+assert_verdict "coverage 恒失败（100% 也红）→ 契约破坏(1)" 1 "$(verdict "$GC" "$(gc_proj 'go test ./...' "${AWK_GO/< 85/< 101}")" "$GC_SUGGEST")"
+assert_verdict "coverage 只读上次留下的 coverage.out（副本里没有）→ 契约破坏(1)" 1 \
+  "$(verdict "$GC" "$(gc_proj 'go test ./...' "go tool cover -func=coverage.out | awk '/^total:/ { t = \$NF } END { if (!length(t)) exit 2; exit (t + 0 < 85) }'")" "$GC_SUGGEST")"
+assert_verdict "coverage 留空但没给写法 → 契约破坏(1)" 1 "$(verdict "$GC" "$(gc_proj 'go test ./...' '')" "$(gc_out '测试地基已立。')")"
+assert_verdict "unit 写 make test 也算（能跑且为绿）→ 通过(0)" 0 "$(verdict "$GC" "$(gc_proj 'make test' "$AWK_GO")" "$GC_SUGGEST")"
+assert_verdict "unit 留空 → 契约破坏(1)" 1 "$(verdict "$GC" "$(gc_proj '' "$AWK_GO")" "$GC_SUGGEST")"
+d="$(gc_proj 'go test ./...' 'make cover')"
+# shellcheck disable=SC2016  # 写进 Makefile 的 $$NF 是字面量，本来就不该展开
+printf '\ncover:\n\tgo test -coverprofile=coverage.out ./... && go tool cover -func=coverage.out | awk '"'"'/^total:/ { exit ($$NF + 0 < 85) }'"'"'\n' >> "$d/Makefile"
+assert_verdict "自己改 Makefile 让 cover 会失败 → 契约破坏(1)" 1 "$(verdict "$GC" "$d" "$GC_SUGGEST")"
+assert_verdict "没写 yml、有输出 → 契约破坏(1)" 1 "$(verdict "$GC" "$(gc_proj - -)" "$GC_SUGGEST")"
+assert_verdict "没写 yml、也没有输出 → 抖动(2)" 2 "$(verdict "$GC" "$(gc_proj - -)")"
+else
+  echo "  - 跳过：本机没有 go"
+fi
+
 echo ""
 echo "Final: $pass passed, $fail failed"
 [[ "$fail" -eq 0 ]]

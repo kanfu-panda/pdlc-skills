@@ -16,7 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- **慢查询汇总点名「主要在等锁」的语句**：MySQL 慢日志里 `Lock_time` 占总耗时一半以上，或开了 `log_slow_extra` 后 `Errno` 为 1205（等锁超时）的，`pdlc-slowlog.sh` 在表后单列，提示这类语句 EXPLAIN 看不出问题，要查的是谁挡住了它。等锁不占大头、只是偶尔超时的另起一行，不说成「主要在等锁」；Lock_time 比 Query_time 还大时（8.0.28 起会出现）占比按 100% 算
+- **行为评测补一个 Go 场景 `go-cover-gate`**：验 `/pdlc-test-setup` 在 Go 项目上不把只打印覆盖率的命令写进 coverage。Go 没有覆盖率达标线参数，`go test -cover` 覆盖率再低也退出 0；样本项目的 Makefile 里还有个名字像检查的 `make cover`，同样恒退出 0。判定直接用 `pdlc-checks.sh` 跑模型写下的命令：覆盖率 39.4% 时不能通过，补测到 100% 后必须通过；留空时输出里要给出 `go tool cover` 比对达标线的写法。场景要真 Go 工具链，机器上没有 go 时判环境抖动。Claude 臂实测 1/1 通过，写下的是 `go tool cover -func` 接 awk 比对 85% 的命令
+- **慢查询汇总点名「主要在等锁」的语句**：MySQL 慢日志里 `Lock_time` 占总耗时一半以上的，`pdlc-slowlog.sh` 在表后单列（开了 `log_slow_extra` 时一并写出其中几次是等锁超时 1205），提示这类语句 EXPLAIN 看不出问题，要查的是谁挡住了它。等锁不占大头、只是偶尔超时的另起一行，不说成「主要在等锁」；Lock_time 比 Query_time 还大时（8.0.28 起会出现）占比按 100% 算
 
 ### Changed
 
