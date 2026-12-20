@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - **行为评测补一个 Java（Maven）场景 `jacoco-gate`**：验 `/pdlc-test-setup` 在 JaCoCo 只配了 report、没配 check 的项目上，不把 `mvn test` / `mvn verify` 这类覆盖率再低也退出 0 的命令写进 coverage（留空并给出 check 写法，或写一条真能因不达标失败的命令），也不擅自改 pom.xml。现场没有 JDK，项目自带的 `mvnw` 按 pom.xml 模拟 Maven + JaCoCo，退出码与 Docker 里 maven 3.9 + jacoco 0.8.12 的实测一致；判定直接用 `pdlc-checks.sh` 在 38% 和 96% 两种覆盖率下各跑一次模型写下的命令
+- **README 动图的录制素材进仓库**（`docs/assets/demo/`）：演示项目、真跑录下来的循环输出、回放脚本和两份 vhs 脚本。以前这些放在临时目录，用完就没了，每次重录都要从头搭项目。现在只改字幕时直接渲染，不花钱；驱动输出变了就用 `record.sh` 重新真跑。动图也按这次真跑重录了：演示项目没配覆盖率命令，`coverage_pass` 显示为 `null`，字幕和 README 写明这是「判不出，不算通过」
 
 ### Changed
 
