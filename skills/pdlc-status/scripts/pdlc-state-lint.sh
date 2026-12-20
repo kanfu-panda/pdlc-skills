@@ -19,6 +19,7 @@
 #   2  无法体检：没有 docs/.pdlc-state/、缺 jq，或体检自身出错
 #
 # 只读：不写任何文件。兼容 macOS 自带的 bash 3.2（不用 mapfile / 关联数组）。
+# 已知限制：同一个对象里重复的键（{"a":1,"a":2}）jq 只留后一个，这里查不出来；各家 JSON 解析器取法不一，别这么写。
 set -u
 
 # 下面三份清单由 tests/frontmatter-check.sh 断言：
@@ -28,7 +29,7 @@ set -u
 LEGAL_STAGES="requirements design tdd impl review e2e ship deploy fix refactor feature"
 STAGE_ALIASES="prd:requirements implement:impl implementation:impl bugfix:fix"
 # shellcheck disable=SC2034  # 脚本自己不读它：它是偏差代码的声明清单，供 frontmatter-check 与片段对账
-FINDING_CODES="json-invalid missing-field field-type-invalid missing-last_phase_result terminal_state-in-instance non-contract-field stage-alias stage-unknown current_stage-unknown next_step-not-command timestamp-no-time checks-key-unknown checks-value-invalid ok-checks-mismatch done-legacy relations-not-object relations-unknown-type relations-target-not-id relations-dangling id-prefix-mismatch second-state-dir"
+FINDING_CODES="json-invalid missing-field field-type-invalid missing-last_phase_result terminal_state-in-instance non-contract-field stage-alias stage-unknown current_stage-unknown stage-inconsistent next_step-not-command timestamp-no-time timestamp-invalid feature_id-mismatch checks-key-unknown checks-value-invalid ok-checks-mismatch done-legacy relations-not-object relations-unknown-type relations-target-not-id relations-dangling id-prefix-mismatch second-state-dir"
 
 ROOT="${1:-.}"
 STATE_DIR="$ROOT/docs/.pdlc-state"
@@ -67,30 +68,62 @@ findings=0
 broken=0
 
 for f in "$STATE_DIR"/*.json; do
-    [ -e "$f" ] || continue
+    # 悬空的符号链接 [ -e ] 不成立，以前被静默跳过、不计数；现在算「读不了」
+    [ -e "$f" ] || [ -L "$f" ] || continue
     is_state_file "$f" || continue
     base="${f##*/}"
     files=$((files + 1))
 
-    # 先单独判合法性：把「文件坏了」和「体检程序自己出错」分开，后者属于无法体检
-    if ! jq empty "$f" >/dev/null 2>&1; then
+    # 读不了（权限、悬空链接）不是「文件坏了」，是没体检成：退出 2
+    if [ ! -e "$f" ] || [ ! -r "$f" ]; then
+        echo "pdlc-state-lint: 读不了 ${base}（权限不够或是悬空的符号链接），该文件未体检" >&2
+        broken=1
+        continue
+    fi
+    # 先单独判合法性：把「文件坏了」和「体检程序自己出错」分开，后者属于无法体检。
+    # jq empty 对空文件（零个 JSON 值）也成功、对 {…}{…} 逐个放行；要求恰好一个值
+    if ! nvals="$(jq -s length "$f" 2>/dev/null)"; then
         printf '%s\t%s\t%s\n' "$base" "json-invalid" "不是合法 JSON，已跳过"
+        findings=$((findings + 1))
+        continue
+    elif [ "$nvals" != 1 ]; then
+        if [ "$nvals" = 0 ]; then why="是空文件"; else why="里有 ${nvals} 个并排的 JSON 值"; fi
+        printf '%s\t%s\t%s\n' "$base" "json-invalid" "${why}，应恰好一个 JSON 对象，已跳过"
         findings=$((findings + 1))
         continue
     fi
 
-    if ! out="$(jq -r --arg legal "$LEGAL_STAGES" --arg aliases "$STAGE_ALIASES" --argjson ids "$ids_json" '
+    if ! out="$(jq -r --arg legal "$LEGAL_STAGES" --arg aliases "$STAGE_ALIASES" --argjson ids "$ids_json" --arg fname "${base%.json}" '
         def emit($c; $d): "\($c)\t\($d | tostring | gsub("[\t\r\n]"; " "))";
         def inarr($a; $x): ($a | map(. == $x) | any);
         def legal: ($legal | split(" "));
         def aliasmap: ($aliases | split(" ") | map(split(":") | {(.[0]): .[1]}) | add);
         def canon($v): (aliasmap[$v] // $v);
-        def hastime: (type == "string") and test("T[0-9]{2}:[0-9]{2}");
+        def checkkeys: ["tests_pass", "coverage_pass", "lint_clean", "e2e_pass", "perf_pass", "migration_safe", "red_verified"];
+        # 时间戳：只认 ISO 8601 扩展格式（2026-07-28T10:40:00+08:00），时区可省；以前只找子串「T时:分」，2026-13-45T99:99、garbageT12:00 都能过。
+        # 正则一律用 \z 收尾：$ 在末尾换行之前也算匹配，"pdlc-ship\n" 会骗过去
+        def tsre: "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9](:[0-5][0-9](\\.[0-9]+)?)?(Z|[+-]([01][0-9]|2[0-3]):?[0-5][0-9])?\\z";
+        def tscheck($where; $v; $nodesc):
+            if ($v | type) != "string" then empty
+            elif ($v | test(tsre)) then empty
+            elif ($v | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}\\z")) then emit("timestamp-no-time"; "\($where)=\($v) \($nodesc)")
+            else emit("timestamp-invalid"; "\($where)=\($v) 不是合法的 ISO 8601 时间（应形如 2026-07-28T10:40:00+08:00），耗时类指标不可测")
+            end;
+        def nextcmds: ["pdlc-tdd", "pdlc-implement", "pdlc-review", "pdlc-design", "pdlc-ship", "pdlc-deploy"];
+        def checkscheck($where; $c):
+            if ($c | type) != "object" then
+              emit("field-type-invalid"; "\($where) 应为 object，实际是 \($c | type)，不据此判定任何 check")
+            else
+              $c | to_entries[]
+              | ( select(inarr(checkkeys; .key) | not)
+                  | emit("checks-key-unknown"; "\($where).\(.key) 不是状态机的键（只认 \(checkkeys | join(" / "))），消费方读不到它") ),
+                ( select(.value != null and (.value | type) != "boolean")
+                  | emit("checks-value-invalid"; "\($where).\(.key)=\(.value | tojson) 不是布尔或 null，按「无法判定」处理") )
+            end;
         def sixkeys: ["extends", "depends_on", "supersedes", "resolves", "conflicts_with", "relates_to"];
         def allowed: ["feature_id", "feature_name", "created_at", "current_stage", "run_mode",
                       "history", "last_phase_result", "relations", "next_step"];
-        def idre: "^[FB][0-9]{8}-([0-9]{6}|[0-9]{2})$";
-        def checkkeys: ["tests_pass", "coverage_pass", "lint_clean", "e2e_pass", "perf_pass", "migration_safe", "red_verified"];
+        def idre: "^[FB][0-9]{8}-([0-9]{6}|[0-9]{2})\\z";
         def hist: (.history | if type == "array" then to_entries[] | select(.value | type == "object") else empty end);
         # 字段在、类型不对：只查 has() 会把 current_stage 是数字、history 不是数组这类文件放过去
         def typecheck($k; $want):
@@ -118,28 +151,62 @@ for f in "$STATE_DIR"/*.json; do
               | emit("field-type-invalid"; "history[\(.key)] 应为 object，实际是 \(.value | type)，该条跳过")
             else empty end ),
           ( hist | .key as $i | .value
-            | ( select(has("stage") and (.stage | type) != "string")
+            | ( ["stage", "done_at"][] as $k | select(has($k) | not)
+                | emit("missing-field"; "history[\($i)] 缺 \($k)，复盘的阶段计数与耗时少算这一条") ),
+              ( select(has("checks")) | checkscheck("history[\($i)].checks"; .checks) ),
+              ( .auto_decisions | if type == "array" then to_entries[] | select(.value | type == "object") | .key as $j
+                  | tscheck("history[\($i)].auto_decisions[\($j)].at"; .value.at; "没有时刻") else empty end ),
+              ( select(has("stage") and (.stage | type) != "string")
                 | emit("field-type-invalid"; "history[\($i)].stage 应为 string，实际是 \(.stage | type)") ),
               ( select(has("done_at") and (.done_at | type) != "string")
                 | emit("field-type-invalid"; "history[\($i)].done_at 应为 string，实际是 \(.done_at | type)") ) ),
+          ( select((.history | type) == "array" and (.history | length) == 0 and (.current_stage | type) == "string")
+            | emit("missing-field"; "history 是空数组，但 current_stage=\(.current_stage)——走过的阶段一条都没记") ),
+          ( .run_mode as $m | select(($m | type) == "string" and ($m != "interactive") and ($m != "autonomous"))
+            | emit("field-type-invalid"; "run_mode=\($m) 只能是 interactive / autonomous，按缺失处理") ),
+          ( .feature_id as $id | select(($id | type) == "string")
+            | if ($id | test(idre) | not) then
+                emit("feature_id-mismatch"; "feature_id=\($id) 不是 F/B<YYYYMMDD>-<HHMMSS> 格式")
+              elif $id != $fname then
+                emit("feature_id-mismatch"; "feature_id=\($id) 与文件名 \($fname).json 不一致（复制来的文件？）；关系与悬空判断按文件名算")
+              else empty end ),
           ( select((.last_phase_result | type) == "object") | .last_phase_result
-            | ( select(has("stage") and (.stage | type) != "string")
+            | ( ["ok", "stage", "at"][] as $k | select(has($k) | not)
+                | emit("missing-field"; "last_phase_result 缺 \($k)\(if $k == "ok" then "，循环判停读不到本阶段结果" else "" end)") ),
+              ( select(has("ok") and (.ok | type) != "boolean")
+                | emit("field-type-invalid"; "last_phase_result.ok=\(.ok | tojson) 应为布尔，按缺失处理（字符串 \"true\" 不算成功）") ),
+              ( .run_mode as $m | select(($m | type) == "string" and ($m != "interactive") and ($m != "autonomous"))
+                | emit("field-type-invalid"; "last_phase_result.run_mode=\($m) 只能是 interactive / autonomous") ),
+              ( select(.ok == true and .blocked_reason != null)
+                | emit("ok-checks-mismatch"; "ok=true，但 blocked_reason=\(.blocked_reason | tojson)——交还人类的阶段不该算成功") ),
+              ( select(.ok == true and (canon(.stage // "") == "tdd") and ((.checks | type) == "object")
+                       and (.checks | has("red_verified")) and .checks.red_verified != true)
+                | emit("ok-checks-mismatch"; "tdd 阶段 ok=true，但 red_verified=\(.checks.red_verified | tojson)——红灯没验证不该推进") ),
+              ( select(.advanced_to != null) | stage_check("last_phase_result.advanced_to"; .advanced_to) ),
+              ( select(has("stage") and (.stage | type) != "string")
                 | emit("field-type-invalid"; "last_phase_result.stage 应为 string，实际是 \(.stage | type)") ),
               ( select(has("at") and (.at | type) != "string")
                 | emit("field-type-invalid"; "last_phase_result.at 应为 string，实际是 \(.at | type)") ) ),
           ( select((.last_phase_result | type) == "object") | .last_phase_result
             | select(has("checks")) | .checks as $c
-            | if ($c | type) != "object" then
-                emit("field-type-invalid"; "last_phase_result.checks 应为 object，实际是 \($c | type)，不据此判定任何 check")
-              else
-                ( $c | to_entries[]
-                  | ( select(inarr(checkkeys; .key) | not)
-                      | emit("checks-key-unknown"; "checks.\(.key) 不是状态机的键（只认 \(checkkeys | join(" / "))），消费方读不到它") ),
-                    ( select(.value != null and (.value | type) != "boolean")
-                      | emit("checks-value-invalid"; "checks.\(.key)=\(.value | tojson) 不是布尔或 null，按「无法判定」处理") ) ),
-                ( select(.ok == true) | $c | to_entries[] | select(.value == false)
-                  | emit("ok-checks-mismatch"; "ok=true，但 checks.\(.key)=false——本阶段不该算成功") )
-              end ),
+            | checkscheck("checks"; $c),
+              ( select(.ok == true and ($c | type) == "object") | $c | to_entries[] | select(.value == false)
+                | emit("ok-checks-mismatch"; "ok=true，但 checks.\(.key)=false——本阶段不该算成功") ) ),
+          # 本阶段成功时三处应该对得上：last_phase_result.stage = history 末条 = current_stage（ship / deploy 是 <阶段>_done）。
+          # 旧版 /pdlc-feature 只在最后写一条 feature，不比
+          ( select((.last_phase_result | type) == "object" and .last_phase_result.ok == true
+                   and ((.last_phase_result.stage | type) == "string") and ((.history | type) == "array") and (.history | length) > 0)
+            | canon(.last_phase_result.stage) as $ls
+            | ([.history[] | select(type == "object")] | last | .stage // null) as $hs
+            | select(($hs | type) == "string" and $hs != "feature")
+            | ( select(canon($hs) != $ls)
+                | emit("stage-inconsistent"; "last_phase_result.stage=\(.last_phase_result.stage) 与 history 末条 \($hs) 对不上") ),
+              ( .current_stage as $cs | select(($cs | type) == "string" and $cs != $ls and $cs != "\($ls)_done" and canon($cs) != $ls)
+                | emit("stage-inconsistent"; "current_stage=\($cs) 与 last_phase_result.stage=\(.last_phase_result.stage) 对不上") ) ),
+          ( select(.current_stage == "deploy_done" and .next_step != null)
+            | emit("stage-inconsistent"; "current_stage=deploy_done 已是终点，next_step 却是 \(.next_step | tojson)") ),
+          ( select(.current_stage == "ship_done" and .next_step != null and .next_step != "pdlc-deploy")
+            | emit("stage-inconsistent"; "current_stage=ship_done，next_step 只能是 pdlc-deploy 或 null，实际是 \(.next_step | tojson)") ),
           ( select(has("last_phase_result") | not)
             | emit("missing-last_phase_result"; "缺 last_phase_result（多为旧文件），不推断本阶段结果与 checks") ),
           ( select(has("terminal_state"))
@@ -156,22 +223,24 @@ for f in "$STATE_DIR"/*.json; do
             | select(($cs | endswith("_done")) and ($cs != "ship_done") and ($cs != "deploy_done"))
             | emit("done-legacy"; "current_stage=\($cs) 是旧版终态写法，分不清是否已发布（_done 只由 ship / deploy 写）") ),
           ( select(has("next_step")) | .next_step as $n | select($n != null)
-            | select((($n | type) == "string" and ($n | test("^pdlc-[a-z][a-z-]*$"))) | not)
-            | emit("next_step-not-command"; "next_step=\($n) 不是纯命令名，不据此推断下一步") ),
-          ( select((.created_at | type) == "string") | select(.created_at | hastime | not)
-            | emit("timestamp-no-time"; "created_at=\(.created_at) 没有时刻") ),
-          ( hist | .key as $i | .value | select((.done_at | type) == "string") | select(.done_at | hastime | not)
-            | emit("timestamp-no-time"; "history[\($i)].done_at=\(.done_at) 没有时刻，耗时类指标不可测") ),
-          ( select((.last_phase_result | type) == "object" and ((.last_phase_result.at | type) == "string"))
-            | select(.last_phase_result.at | hastime | not)
-            | emit("timestamp-no-time"; "last_phase_result.at=\(.last_phase_result.at) 没有时刻") ),
+            | if (($n | type) == "string" and ($n | test("^pdlc-[a-z][a-z-]*\\z"))) | not then
+                emit("next_step-not-command"; "next_step=\($n | tojson) 不是纯命令名，不据此推断下一步")
+              elif inarr(nextcmds; $n) | not then
+                emit("next_step-not-command"; "next_step=\($n) 不是状态机里的下一跳（只认 \(nextcmds | join(" / "))），不据此推断下一步")
+              else empty end ),
+          tscheck("created_at"; .created_at; "没有时刻"),
+          ( hist | .key as $i | .value | tscheck("history[\($i)].done_at"; .done_at; "没有时刻，耗时类指标不可测") ),
+          ( select((.last_phase_result | type) == "object") | tscheck("last_phase_result.at"; .last_phase_result.at; "没有时刻") ),
           ( select(has("relations")) | .relations as $r
             | if ($r | type) == "object" then
+                tscheck("relations._updated_at"; $r._updated_at; "没有时刻"),
                 ( $r | to_entries[] | select(.key != "_updated_at") | . as $e
                   | if (inarr(sixkeys; $e.key) | not) then
                       emit("relations-unknown-type"; "关系类型 \($e.key) 不在六类之内，不入图")
+                    elif ($e.value | type) != "array" then
+                      emit("field-type-invalid"; "relations.\($e.key) 应为 ID 数组，实际是 \($e.value | type)，该键的关系不入图")
                     else
-                      ($e.value | if type == "array" then .[] else . end) as $t
+                      $e.value[] as $t
                       | if (($t | type) == "string" and ($t | test(idre))) then
                           ( select(inarr($ids; $t) | not)
                             | emit("relations-dangling"; "\($e.key) → \($t)，没有对应的状态文件") )
