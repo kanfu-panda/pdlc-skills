@@ -254,6 +254,12 @@ invoke_agent() { # <项目目录> <阶段> <参数> <输出文件>
   # `</dev/null` 不可省：两个 CLI 都会读 stdin（实测 `codex exec` 会把管道内容
   # 当成额外输入吃掉）。不隔离的话，agent 会顺走调用方的 stdin —— 既污染它自己的
   # 输入，又让外层 while-read 循环提前断流。
+  # 没有斜杠命令的工具：提示词里写技能的全名（pdlc-<阶段>），与项目说明模板教用户的写法一致。
+  # 写成「按 pdlc help …」时，copilot 按描述匹配到了别的技能（pdlc-quality），根本没加载 pdlc-help
+  local nl_prompt="按 pdlc-${stage}：${args}"
+  # 评分只看最终回答：codex / copilot 的标准输出里夹着工具调用和读到的文件内容，
+  # 拿它找「编造的命令名」会把临时目录名、frontmatter 字段都当成命令。完整过程另存一份，排查用
+  local transcript="${out%.txt}"; transcript="${transcript%-output}-transcript.txt"
   if [ "${PLATFORM}" = "claude" ]; then
     # --plugin-dir 单独成数组、保持带引号（路径可能含空格，不能混进要词分割的 CLAUDE_FLAGS）。
     # 空数组用 ${a[@]+"${a[@]}"} 展开：bash 3.2 在 set -u 下直接展开空数组会报 unbound variable。
@@ -265,20 +271,20 @@ invoke_agent() { # <项目目录> <阶段> <参数> <输出文件>
   elif [ "${PLATFORM}" = "agy" ]; then
     # 投影已在启动时装进 ~/.gemini/config/skills/（见上）
     ( cd "${proj}" && run_with_timeout "${TIMEOUT_SECS}" \
-        agy -p "按 pdlc ${stage} ${args}" --dangerously-skip-permissions ) >"${out}" 2>&1 </dev/null
+        agy -p "${nl_prompt}" --dangerously-skip-permissions ) >"${out}" 2>&1 </dev/null
   elif [ "${PLATFORM}" = "grok" ]; then
     # grok 读 ~/.claude/plugins/installed_plugins.json，自动加载已装的 Claude Code 插件
     ( cd "${proj}" && run_with_timeout "${TIMEOUT_SECS}" \
-        grok -p "按 pdlc ${stage} ${args}" --always-approve ) >"${out}" 2>&1 </dev/null
+        grok -p "${nl_prompt}" --always-approve ) >"${out}" 2>&1 </dev/null
   elif [ "${PLATFORM}" = "copilot" ]; then
     mkdir -p "${proj}/.agents/skills"
     cp -R "${AGENT_SKILLS_BUILD}"/skills/pdlc-* "${proj}/.agents/skills/"
     ( cd "${proj}" && run_with_timeout "${TIMEOUT_SECS}" \
-        copilot -p "按 pdlc ${stage} ${args}" --allow-all-tools ) >"${out}" 2>&1 </dev/null
+        copilot -p "${nl_prompt}" --allow-all-tools -s ) >"${out}" 2>"${transcript}" </dev/null
   else
     run_with_timeout "${TIMEOUT_SECS}" \
-      codex exec -C "${proj}" -s workspace-write --skip-git-repo-check \
-      "按 pdlc ${stage} ${args}" >"${out}" 2>&1 </dev/null
+      codex exec -C "${proj}" -s workspace-write --skip-git-repo-check -o "${out}" \
+      "${nl_prompt}" >"${transcript}" 2>&1 </dev/null
   fi
 }
 
