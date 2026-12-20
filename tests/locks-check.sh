@@ -880,7 +880,7 @@ eq "26 次锁等待 → 退出 1" 1 "$rc"
 has "汇总行计数不受归并影响" "❌ 死锁 0 处、长事务 0 个、锁等待 26 个" "$out"
 has "超过 20 次 → 归并，并说明怎么逐条看" "共 26 次，按等待的锁、表和语句归成 2 类，次数多的在前（逐条列出加 --all）" "$out"
 has "同一条语句归成一行：次数、最长等待（取最大的那次）" '| 25 | ShareLock | stock | 1025.500 ms | 0 | `SELECT * FROM stock WHERE product_id = ANY($1) FOR UPDATE` |' "$out"
-has "没拿到的单列次数" '| 1 | ShareLock | stock | — | 1 次 | `UPDATE stock SET reserved = reserved + 1 WHERE product_id = 9` |' "$out"
+has "没拿到的单列次数；归并后语句里的字面量换成 ?" '| 1 | ShareLock | stock | — | 1 次 | `UPDATE stock SET reserved = reserved + ? WHERE product_id = ?` |' "$out"
 first="$(printf '%s\n' "$out" | grep -n '^| 25 |' | cut -d: -f1)"; second="$(printf '%s\n' "$out" | grep -n '^| 1 |' | cut -d: -f1)"
 ordered=1; [ -n "$first" ] && [ -n "$second" ] && [ "$first" -lt "$second" ] && ordered=0
 eq "次数多的排在前面" 0 "$ordered"
@@ -896,6 +896,50 @@ pg_waits 19 > "$TMP/pg_twenty.log"
 out="$(locks "$TMP/pg_twenty.log")"
 has "正好 20 次 → 照旧逐条列" "| 1019 | ShareLock |" "$out"
 hasnt "正好 20 次 → 不归并" "归成" "$out"
+
+echo "Test: pdlc-locks.sh · 归并的对抗审查补的问题"
+
+# 造 n 次锁等待：pg_wait_lines <次数> <等待的对象，%d = 序号> <语句，%d = 序号> [拿到锁时的 ms，空 = 没拿到]
+pg_wait_lines() {
+    awk -v n="$1" -v ob="$2" -v st="$3" -v got="${4-}" 'BEGIN {
+        for (k = 1; k <= n; k++) {
+            p = 3000 + k; o = sprintf(ob, k % 2); q = sprintf(st, k)
+            printf "2026-12-20 10:00:00.100 UTC [%d] LOG:  process %d still waiting for AccessExclusiveLock on %s after 1000.100 ms\n", p, p, o
+            printf "2026-12-20 10:00:00.100 UTC [%d] STATEMENT:  %s\n", p, q
+            if (got != "") printf "2026-12-20 10:00:01.100 UTC [%d] LOG:  process %d acquired AccessExclusiveLock on %s after %s ms\n", p, p, o, got
+        }
+    }'
+}
+pg_wait_lines 21 "relation 1600%d of database 5" "LOCK TABLE x" 5.000 > "$TMP/pg_oid.log"
+out="$(locks "$TMP/pg_oid.log")"
+has "取不到表名时按 OID 分开，不把两张表并成一类" "归成 2 类" "$out"
+has "OID 原样保留" "| relation 16001 of database 5 |" "$out"
+
+{ for k in $(seq 1 21); do
+    printf '2026-12-20 10:00:00.000 UTC [%d] ERROR:  could not obtain lock on row in relation "orders_202%d"\n' "$((4000 + k))" "$((k % 2 + 4))"
+    printf '2026-12-20 10:00:00.000 UTC [%d] STATEMENT:  select * from orders for update nowait\n' "$((4000 + k))"
+done; } > "$TMP/pg_nowait_many.log"
+out="$(locks "$TMP/pg_nowait_many.log")"
+has "NOWAIT：表名里的数字不抹掉，分表各成一类" "归成 2 类" "$out"
+has "NOWAIT：表名原样" 'row in relation "orders_2025"' "$out"
+
+pg_wait_lines 21 "transaction 77%d" "UPDATE a SET x = %d" 0.000 > "$TMP/pg_zero.log"
+out="$(locks "$TMP/pg_zero.log")"
+has "拿到锁只等了 0 ms 也照写，不显示成 —" "| 0.000 ms | 0 |" "$out"
+has "事务号归一，同一条语句不因事务号不同被拆开" "归成 1 类" "$out"
+has "字面量不同的同一条语句归成一类，显示成 ?" '`UPDATE a SET x = ?`' "$out"
+
+pg_wait_lines 21 "transaction 77%d" "UPDATE t_7 SET note = 'it''s %d', n = \$1::int[] WHERE id = 42" > "$TMP/pg_lit.log"
+out="$(locks "$TMP/pg_lit.log")"
+has "单引号字符串（含 '' 转义）换成 ?；\$1、类型名、标识符里的数字不动" "\`UPDATE t_7 SET note = ?, n = \$1::int[] WHERE id = ?\`" "$out"
+hasnt "归并表里不出现真实参数值" "it''s" "$out"
+
+# 类很多：25 类各 1 次 + 1 类 9 次，次数多的排第一
+{ pg_wait_lines 25 "transaction 77%d" "UPDATE t_%d SET x = 1"; pg_wait_lines 9 "transaction 88%d" "DELETE FROM hot WHERE id = %d"; } > "$TMP/pg_classes.log"
+out="$(locks "$TMP/pg_classes.log")"
+has "26 类" "归成 26 类" "$out"
+first_row="$(printf '%s\n' "$out" | grep -m1 '^| [0-9]* | ')"
+has "次数最多的那类排第一" '| 9 | AccessExclusiveLock | transaction N | — | 9 次，记到的最长 ≥ 1000.100 ms | `DELETE FROM hot WHERE id = ?` |' "$first_row"
 
 echo "Test: pdlc-locks.sh · 对抗审查补的问题"
 
