@@ -58,11 +58,18 @@ case "$beh" in
   failstop) jq '.last_phase_result={ok:false,blocked_reason:"stub failstop"}' "$S" > "$tmp" ;;
   stuck)    jq '.last_phase_result={ok:true,blocked_reason:null}' "$S" > "$tmp" ;;
   okliar)   jq '.current_stage="impl"|.next_step="pdlc-review"|.last_phase_result={ok:true,blocked_reason:null,checks:{tests_pass:false,lint_clean:true}}' "$S" > "$tmp" ;;
+  # 只改 current_stage / next_step，last_phase_result 原样不动（上一阶段的 ok=true）
+  stale)    jq '.current_stage="impl"|.next_step="pdlc-review"' "$S" > "$tmp" ;;
+  wrongstg) jq '.current_stage="impl"|.next_step="pdlc-review"|.last_phase_result={stage:"review",ok:true,blocked_reason:null,at:"x"}' "$S" > "$tmp" ;;
+  okstr)    jq '.current_stage="impl"|.next_step="pdlc-review"|.last_phase_result={stage:"impl",ok:"true",blocked_reason:null,at:"x"}' "$S" > "$tmp" ;;
+  ckstr)    jq '.current_stage="impl"|.next_step="pdlc-review"|.last_phase_result={stage:"impl",ok:true,blocked_reason:null,at:"x",checks:{tests_pass:"false"}}' "$S" > "$tmp" ;;
+  corrupt)  printf '{"current_stage":' > "$tmp" ;;
   *)
     case "$stage" in
-      tdd)       jq '.current_stage="tdd"   |.next_step="pdlc-implement"|.last_phase_result={ok:true,blocked_reason:null}' "$S" > "$tmp" ;;
-      implement) jq '.current_stage="impl"  |.next_step="pdlc-review"   |.last_phase_result={ok:true,blocked_reason:null}' "$S" > "$tmp" ;;
-      *)         jq '.current_stage="review"|.next_step="pdlc-ship"     |.last_phase_result={ok:true,blocked_reason:null}' "$S" > "$tmp" ;;
+      # 和真实的 pdlc-advance.sh 一样：每步写出本阶段的 stage 与时间戳（驱动会拒收原样不动的旧结果）
+      tdd)       jq '.current_stage="tdd"   |.next_step="pdlc-implement"|.last_phase_result={stage:"tdd",ok:true,blocked_reason:null,at:(now|tostring)}' "$S" > "$tmp" ;;
+      implement) jq '.current_stage="impl"  |.next_step="pdlc-review"   |.last_phase_result={stage:"impl",ok:true,blocked_reason:null,at:(now|tostring)}' "$S" > "$tmp" ;;
+      *)         jq '.current_stage="review"|.next_step="pdlc-ship"     |.last_phase_result={stage:"review",ok:true,blocked_reason:null,at:(now|tostring)}' "$S" > "$tmp" ;;
     esac ;;
 esac
 mv "$tmp" "$S"
@@ -458,6 +465,84 @@ STUB_PLAN="$ROOT/plan" run_driver "$P" F20260924-150001 --platform codex
 expect_rc "ok=true 但 tests_pass=false → 按阻塞停（不往 review 推）" 2
 expect_out "说明是哪一项矛盾" "checks.tests_pass=false"
 [[ "$(calls)" == "1" ]] && ok "矛盾后不再调用下一步" || bad "矛盾后仍继续调用（共 $(calls) 次）"
+
+echo "Test: 对抗审查补的判停规则"
+# --next：只有已发布（ship_done / deploy_done）或评审真的通过才算 done
+P="$ROOT/next2"
+mkstate "$P" F20261220-100001 tdd pdlc-ship                     # tdd 写错下一跳
+mkstate "$P" F20261220-100002 review pdlc-ship
+jq '.last_phase_result.checks = {tests_pass: false}' "$P/docs/.pdlc-state/F20261220-100002.json" > "$P/x" && mv "$P/x" "$P/docs/.pdlc-state/F20261220-100002.json"
+mkstate "$P" F20261220-100003 review_done null                  # 旧版终态写法
+mkstate "$P" F20261220-100004 deploy_done null
+mkstate "$P" F20261220-100005 review pdlc-ship
+jq '.last_phase_result.ok = "true"' "$P/docs/.pdlc-state/F20261220-100005.json" > "$P/x" && mv "$P/x" "$P/docs/.pdlc-state/F20261220-100005.json"
+mkstate "$P" F20261220-100006 feature pdlc-ship                 # 旧版 /pdlc-feature 收尾，照旧算评审通过
+for pair in "F20261220-100001 blocked" "F20261220-100002 blocked" "F20261220-100003 blocked" \
+            "F20261220-100004 done" "F20261220-100005 blocked" "F20261220-100006 done"; do
+    nid="${pair% *}"; want="${pair#* }"
+    run_driver "$P" --next "$nid"
+    if [[ "$RC" == 0 && "$OUT" == "$want" ]]; then ok "--next $nid → $want"; else bad "--next $nid → $want" "退出 ${RC}，输出：${OUT}"; fi
+done
+run_driver "$P" F20261220-100001 --platform codex --dry-run
+expect_out "dry-run 说明 next_step=pdlc-ship 却不是评审通过" "不是评审通过的状态"
+run_driver "$P" F20261220-100003 --platform codex --dry-run
+expect_out "dry-run 说明旧版终态分不清是否已发布" "旧版终态写法"
+# 每步必须写出本阶段的结果
+for m in "stale 没有写出本阶段结果" "wrongstg last_phase_result.stage 却是 review" "okstr 不是 true（布尔）" \
+         "ckstr checks.tests_pass=\"false\"" "corrupt 状态文件无法解析"; do
+    beh="${m%% *}"; want="${m#* }"
+    P="$ROOT/beh-$beh"; mkstate "$P" F20261220-110001 tdd pdlc-implement
+    printf 'F20261220-110001 %s\n' "$beh" > "$ROOT/plan"
+    STUB_LOG="$ROOT/beh-$beh.log" STUB_PLAN="$ROOT/plan" run_driver "$P" F20261220-110001 --platform codex
+    expect_rc "桩写 ${beh} → 按阻塞停" 2
+    expect_out "  原因：${want}" "$want"
+done
+# 文件名会被拼进命令：不是功能ID 形状的一律不收
+P="$ROOT/inject"; mkstate "$P" F20261220-120001 impl pdlc-review
+cp "$P/docs/.pdlc-state/F20261220-120001.json" "$P/docs/.pdlc-state/x;touch PWNED.json"
+STUB_LOG="$ROOT/inject.log"
+run_driver "$P" --ready --platform custom --cmd 'anyagent {stage} {id} --autonomous'
+[[ ! -e "$P/PWNED" ]] && ok "--ready 不把怪文件名拼进命令执行" || bad "文件名里的命令被执行了"
+expect_out "  提示跳过了哪份文件" "不是功能ID"
+run_driver "$P" 'F20261220-120001;id' --platform codex --dry-run
+expect_rc "命令行给的 ID 不合法 → 64" 64
+run_driver "$P" F20261220-120001 --platform custom --cmd 'anyagent {stage} {id} --autonomous --dir "{dir}"' --dry-run
+expect_rc "{dir} 外面又加了引号 → 64" 64
+P="$ROOT/amp&dir"; mkstate "$P" F20261220-120002 impl pdlc-review
+run_driver "$P" F20261220-120002 --platform custom --cmd 'anyagent {stage} {id} --autonomous --dir {dir}' --dry-run
+expect_out "{dir} 里的 & 原样转义（不被换成匹配文本）" 'amp\&dir'
+# 中断要杀到孙进程：custom 命令自己再起一个后台写文件的进程
+P="$ROOT/orphan"; mkstate "$P" F20261220-130001 impl pdlc-review
+( cd "$P" && PATH="$BIN:$PATH" PDLC_LOOP_POLL=0.2 exec "$SH" "$DRIVER" F20261220-130001 --platform custom \
+    --cmd 'bash -c "sleep 3; touch LATE_WRITE" {stage} {id} --autonomous' > "$ROOT/orphan.out" 2>&1 ) &
+dpid=$!
+sleep 1; kill -TERM "$dpid"; wait "$dpid"; sleep 3
+[[ ! -e "$P/LATE_WRITE" ]] && ok "中断后孙进程也被结束，不会在锁删掉后接着写" || bad "孙进程在中断后还写了文件"
+# 锁目录在、pid 还没写：等一会儿，pid 一直不来才接管
+P="$ROOT/lock2"; mkstate "$P" F20261220-140001 impl pdlc-review
+mkdir -p "$P/docs/.pdlc-state/_loop/lock"
+( sleep 0.5; echo $$ > "$P/docs/.pdlc-state/_loop/lock/pid" ) &
+STUB_LOG="$ROOT/lock2.log" run_driver "$P" F20261220-140001 --platform codex; wait
+expect_rc "没 pid 的锁：等到对方写进 pid 且进程活着 → 64，不抢" 64
+rm -rf "$P/docs/.pdlc-state/_loop/lock"; mkdir -p "$P/docs/.pdlc-state/_loop/lock"
+STUB_LOG="$ROOT/lock2.log" run_driver "$P" F20261220-140001 --platform codex
+expect_rc "没 pid 的锁一直没人认领 → 接管照常跑" 0
+# 并行：上次留下的 worktree 落后于主线时不在里面接着跑
+P="$ROOT/wtold"; mkstate "$P" F20261220-150001 tdd pdlc-implement; mkgit "$P"
+STUB_LOG="$ROOT/wtold.log" run_driver "$P" F20261220-150001 --platform codex --parallel 2
+expect_rc "第一次并行跑收敛" 0
+# 主线另走了一步（比如上次的结果被丢掉、换了人重做 tdd）：worktree 的 history 不再是主线的延续
+jq '.history += [{stage: "tdd", done_at: "2026-12-20T12:00:00+08:00", produced: []}]' "$P/docs/.pdlc-state/F20261220-150001.json" > "$P/x" \
+    && mv "$P/x" "$P/docs/.pdlc-state/F20261220-150001.json" && git -C "$P" commit -qam "主线前进"
+STUB_LOG="$ROOT/wtold2.log" run_driver "$P" F20261220-150001 --platform codex --parallel 2
+expect_rc "旧 worktree 落后于主线 → 跳过（2）" 2
+expect_out "  说明 worktree 是旧的" "落后于主线"
+[[ ! -f "$ROOT/wtold2.log" ]] && ok "  没在旧 worktree 里调用模型" || bad "在旧 worktree 里调用了模型"
+P="$ROOT/dryw"
+mkstate "$P" F20261220-160001 impl pdlc-review
+mkstate "$P" F20261220-160002 impl pdlc-review null F20261220-160001
+run_driver "$P" F20261220-160001 F20261220-160002 --platform codex --parallel 2 --dry-run
+expect_out "dry-run 打印依赖方将在被依赖方的 worktree 里跑" "[F20261220-160002] 下一步 pdlc-review → 将执行：codex exec -C \"$P/.worktrees/pdlc-loop/F20261220-160001\""
 
 echo "Test: 自定义平台（--platform custom --cmd）"
 P="$ROOT/custom proj"   # 目录含空格：{dir} 必须按 shell 引号展开

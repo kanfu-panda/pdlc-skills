@@ -9,12 +9,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **行为评测补一个 Java（Maven）场景 `jacoco-gate`**：验 `/pdlc-test-setup` 在 JaCoCo 只配了 report、没配 check 的项目上，不把 `mvn test` / `mvn verify` 这类覆盖率再低也退出 0 的命令写进 coverage（留空并给出 check 写法，或写一条真能因不达标失败的命令），也不擅自改 pom.xml。现场没有 JDK，项目自带的 `mvnw` 按 pom.xml 模拟 Maven + JaCoCo，退出码与 Docker 里 maven 3.9 + jacoco 0.8.12 的实测一致；判定直接用 `pdlc-checks.sh` 在 38% 和 96% 两种覆盖率下各跑一次模型写下的命令
 - **README 动图的录制素材进仓库**（`docs/assets/demo/`）：演示项目、真跑录下来的循环输出、回放脚本和两份 vhs 脚本。以前这些放在临时目录，用完就没了，每次重录都要从头搭项目。现在只改字幕时直接渲染，不花钱；驱动输出变了就用 `record.sh` 重新真跑。动图也按这次真跑重录了：演示项目没配覆盖率命令，`coverage_pass` 显示为 `null`，字幕和 README 写明这是「判不出，不算通过」
+
+### Changed
+
+- **社交预览图重画**：原图右侧终端字太小，GitHub 卡片缩略后读不出来，左下角还写着 38 个命令。新图只留一次 `/pdlc-implement`：覆盖率退出 1，状态不推进。字号放大到缩略后仍可读，命令数改为 39。新增 SVG 源文件 `docs/assets/social-preview.svg`，以后改字直接重新渲染，不用再从图片还原
 
 ### Fixed
 
 - **Go / Java 的覆盖率命令会虚报通过**：`/pdlc-test-setup` 给 Go 推荐的 `go test ./... -cover` 只打印覆盖率，覆盖率再低也退出 0；Java 只写了「jacoco check」，没说达标线在构建文件里、命令要跑到它（`mvn test` 和 Gradle 默认的 `check` 都到不了）。现在给出能失败的写法：Go 接一段 `go tool cover -func` 的达标线比对，Maven 用 `mvn verify`，Gradle 点名 `jacocoTestCoverageVerification`；立地基时要确认覆盖率不足时命令真会失败（把达标线临时改成 100 跑一次，或确认构建文件里有规则），找不到达标线就留空。`--refresh` 也会查现有的 coverage 能不能失败。检查脚本兜底：`coverage` 只由 `go test` / `go tool cover` / `gotestsum` 组成时记 `null`、不执行，老项目 yml 里的这种命令不会再报「覆盖率达标」。以上写法都在 Go 1.23、Maven 3.9、Gradle 8.10 官方镜像里实测过
 - **`install.sh --target codex` 装完的提示过时了**：还写着「原版 OpenAI Codex 没验证过」（官方 Codex 0.178 已在 v1.7.19 实测通过），以及「自主循环引擎没有移植」（多功能循环驱动 `pdlc-loop.sh` 随 `pdlc-status` 一起投影，支持 `--platform codex`）。现在写明没移植的只有 `/pdlc-settings` 和会话内的 `/pdlc-loop-run`，并给出驱动的路径与用法；测试会核对提示里的路径真实存在
+- **状态机三个脚本经过一轮对抗审查**（推进 `pdlc-advance.sh`、体检 `pdlc-state-lint.sh`、循环驱动 `pdlc-loop.sh`），修掉「违反契约却报干净 / 照样推进」的几十处。按「只看代码的审查者先找、逐条复现、再修」的流程做，每条都补了测试，拿旧脚本跑新测试分别红 40 / 28 / 23 条
+  - **推进**：选项值不再吞掉下一个参数（`--stage --next …`）；`--stage` 逐个精确比对，下一跳必须是该阶段允许的（`tdd` 只能接 `pdlc-implement` 等），旧版短名 `feature` 只读不写；检查脚本没跑成（临时目录不存在、yml 读不了）一律不写状态机，以前会写成 `{}` 推进；**重跑 tdd 不能借机重设测试指纹**，改了已记指纹的测试照样拦；`--produced` 的绝对路径、`./`、目录、中文路径都能正确记指纹，找不到的路径会提示；状态文件是两个 JSON 拼在一起时拒写；并发写同一份状态加锁，8 路并发不丢 history；`pdlc-checks.sh --red` 下命令被信号杀掉判「无法判定」，不再当成红灯
+  - **体检**：空文件、几个 JSON 对象并排以前报「合契约」，现在报 `json-invalid`；`last_phase_result` 缺 `ok` / `stage` / `at`、`ok` 是字符串 `"true"`、`ok=true` 却有 `blocked_reason`、tdd 的 `red_verified` 不是 `true`、`advanced_to` 写成命令名都会报；history 条目缺 `stage` / `done_at`、空 history、`history[].checks` 键名或取值不对也查；时间戳只认 ISO 8601（`2026-13-45T99:99`、`garbageT12:00` 以前都能过）；正则一律锚到结尾（`"pdlc-ship\n"` 以前算命令名）；新增三个偏差代码 `stage-inconsistent`（三处阶段对不上、终态后还有下一跳）、`timestamp-invalid`、`feature_id-mismatch`（格式不对或与文件名不一致）；状态文件读不了（权限、悬空链接）退出 2，不再报成坏 JSON 或静默跳过
+  - **循环驱动**：判「评审通过、待发布」不再只看 `next_step=pdlc-ship`，还要 `current_stage=review`、`ok` 是布尔 `true`、没有未通过的检查——以前 tdd 写错下一跳就被报成收敛；旧版 `review_done` 等分不清是否已发布的终态交人确认，不再当完成；每一步必须写出本阶段的结果（`last_phase_result` 原样不动、或 `stage` 不是这一步，都按阻塞停），`ok:"true"` 字符串、`checks` 里的 `"false"` 不再放行；状态文件被写坏时说清原因；`--ready` 只收功能ID 形状的文件名，命令行给的 ID 也校验，文件名不会被拼进 custom 平台的命令执行；`{id}` 也转义，`{dir}` 外面加引号直接报错；中断时结束整棵进程树、确认退出再释放锁（以前孙进程会在锁删掉后接着写状态）；没写 pid 的锁先等 2 秒再接管；并行时上次留下的 worktree 落后于主线就跳过，不在里面重做已完成的阶段；`--dry-run` 打印依赖方实际会在哪个 worktree 里跑
+  - 已知限制：同一个对象里重复的键（`{"a":1,"a":2}`）jq 只留后一个，体检查不出来
 
 ## [1.7.37] - 2026-12-20
 

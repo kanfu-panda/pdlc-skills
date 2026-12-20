@@ -359,6 +359,121 @@ grep -q 'CLAUDE_PLUGIN_ROOT}/bin/pdlc-guard.sh' <<< "$(jq -r '[.. | .command? //
     && ok "hook 命令走 \${CLAUDE_PLUGIN_ROOT}/bin/pdlc-guard.sh" || bad "hook 命令路径不对"
 [ -x "$GUARD" ] && ok "pdlc-guard.sh 可执行" || bad "pdlc-guard.sh 不可执行"
 
+echo "Test: 对抗审查补的守卫（参数、阶段、下一跳）"
+A="$(mkproj)"
+adv "$A" "$FID" --stage requirements --next pdlc-design --name audit >/dev/null
+echo 1 > "$A/.unit_rc"
+adv "$A" "$FID" --stage tdd --next pdlc-implement --produced tests/test_a.sh >/dev/null
+echo 0 > "$A/.unit_rc"; echo 'echo changed' > "$A/tests/test_a.sh"
+adv "$A" "$FID" --stage impl --next pdlc-review --tests-changed --autonomous >/dev/null; rc=$?
+eq "--tests-changed 漏写值、后面紧跟 --autonomous → 退出 2（以前吞成理由、自主模式变交互、照常推进）" 2 "$rc"
+eq "  状态没动" tdd "$(st "$A" .current_stage)"
+adv "$A" "$FID" --stage review --next pdlc-ship --produced --blocked "评审有阻塞项" >/dev/null; rc=$?
+eq "--produced 漏写值吞掉 --blocked → 退出 2" 2 "$rc"
+( cd "$A" && "$BASH_BIN" "$ADV" "$FID" --stage design --next pdlc-tdd . extra ) >/dev/null 2>&1; rc=$?
+eq "多余的位置参数 → 退出 2（以前悄悄覆盖项目根）" 2 "$rc"
+adv "$A" "$FID" --stage "impl review" --next pdlc-ship >/dev/null; rc=$?
+eq "--stage 写成多个词 → 退出 2（以前子串匹配通过、不跑检查就推进）" 2 "$rc"
+( cd "$A" && "$BASH_BIN" "$ADV" "$FID"$'\nevil' --stage design --next pdlc-tdd --name x . ) >/dev/null 2>&1; rc=$?
+eq "功能ID 带换行 → 退出 2" 2 "$rc"
+[ -z "$(find "$A/docs/.pdlc-state" -name '*evil*')" ] && ok "  没有建出带换行的文件名" || bad "建出了带换行的文件名"
+adv "$A" "$FID" --stage design --next pdlc-ship >/dev/null; rc=$?
+eq "design 直接接 pdlc-ship → 退出 2（不跑检查的阶段不能把功能送到待发布）" 2 "$rc"
+adv "$A" "$FID" --stage feature --next pdlc-ship >/dev/null; rc=$?
+eq "旧短名 feature 只读不写 → 退出 2" 2 "$rc"
+grep -q "旧版短名" "$TMP/adv.err" && ok "  报错说明 feature 是旧版短名" || bad "  报错没说明原因" "$(cat "$TMP/adv.err")"
+eq "  状态仍没动" tdd "$(st "$A" .current_stage)"
+# 白名单与各 skill frontmatter 的 next_step 一致：每个写状态的 skill 声明的下一跳都必须被允许
+allowed_line="$(sed -n 's/^NEXT_ALLOWED="\(.*\)"/\1/p' bin/pdlc-advance.sh)"
+drift=""
+for f in skills/*/SKILL.md; do
+    stg="$(awk -F': *' '/^stage:/{print $2; exit}' "$f")"; nxt="$(awk -F': *' '/^next_step:/{print $2; exit}' "$f")"
+    case " $(sed -n 's/^LEGAL_STAGES="\(.*\)"/\1/p' bin/pdlc-advance.sh) " in *" $stg "*) ;; *) continue ;; esac
+    [ "$stg" = feature ] && continue
+    grep -q "pdlc-advance.sh" "$f" || continue   # 只看写状态的 skill（pdlc-arch 等阶段名也叫 design，但不推进状态）
+    al=""; for pair in $allowed_line; do [ "${pair%%:*}" = "$stg" ] && al="${pair#*:}"; done
+    case ",$al," in *",$nxt,"*) ;; *) drift="$drift ${stg}→${nxt}" ;; esac
+done
+eq "每个 skill frontmatter 的「阶段 → 下一跳」都在 NEXT_ALLOWED 里" "" "${drift# }"
+
+echo "Test: 有 yml 时检查脚本没跑成 → 不写状态机"
+B="$(mkproj)"
+adv "$B" "$FID" --stage requirements --next pdlc-design --name audit >/dev/null
+echo 1 > "$B/.unit_rc"
+before="$(cat "$B/docs/.pdlc-state/$FID.json")"
+( cd "$B" && TMPDIR=/nonexistent/dir "$BASH_BIN" "$ADV" "$FID" --stage impl --next pdlc-review . ) >/dev/null 2>&1; rc=$?
+eq "建不了日志目录（检查脚本退出 2）→ 退出 2（以前当成没有 yml，checks={} 推进）" 2 "$rc"
+eq "  状态文件原样" "$before" "$(cat "$B/docs/.pdlc-state/$FID.json")"
+if [ "$(id -u)" != 0 ]; then
+    chmod 000 "$B/docs/00_standards/test-commands.yml"
+    adv "$B" "$FID" --stage impl --next pdlc-review >/dev/null; rc=$?
+    chmod 644 "$B/docs/00_standards/test-commands.yml"
+    eq "test-commands.yml 读不了 → 退出 2（以前全判「未配置」照常推进）" 2 "$rc"
+    eq "  状态文件原样" "$before" "$(cat "$B/docs/.pdlc-state/$FID.json")"
+fi
+rm "$B/docs/00_standards/test-commands.yml"
+adv "$B" "$FID" --stage impl --next pdlc-review >/dev/null; rc=$?
+eq "真没有 yml 时仍按旧规则 checks={} 推进" 0 "$rc"
+printf '{"a":1}{"b":2}' > "$B/docs/.pdlc-state/$FID.json"
+adv "$B" "$FID" --stage review --next pdlc-ship >/dev/null; rc=$?
+eq "状态文件里并排两个 JSON 值 → 退出 2，不覆盖" 2 "$rc"
+eq "  原样" '{"a":1}{"b":2}' "$(cat "$B/docs/.pdlc-state/$FID.json")"
+
+echo "Test: 重跑 tdd 不能把改过的测试记成新基准"
+C="$(mkproj)"
+adv "$C" "$FID" --stage requirements --next pdlc-design --name audit >/dev/null
+echo 1 > "$C/.unit_rc"
+adv "$C" "$FID" --stage tdd --next pdlc-implement --produced tests/test_a.sh >/dev/null
+echo 'echo weakened' > "$C/tests/test_a.sh"
+adv "$C" "$FID" --stage tdd --next pdlc-implement --produced tests/test_a.sh >/dev/null; rc=$?
+eq "改了已记指纹的测试再跑 tdd → 退出 3" 3 "$rc"
+grep -q "已记过指纹的测试被改动" <<< "$(st "$C" .last_phase_result.blocked_reason)" && ok "  原因写明" || bad "  原因没写明" "$(st "$C" .last_phase_result.blocked_reason)"
+echo 0 > "$C/.unit_rc"
+adv "$C" "$FID" --stage impl --next pdlc-review >/dev/null; rc=$?
+eq "  之后的 impl 照样被拦" 3 "$rc"
+echo 1 > "$C/.unit_rc"; echo 'echo test2' > "$C/tests/test_b.sh"
+adv "$C" "$FID" --stage tdd --next pdlc-implement --produced tests/test_b.sh --tests-changed "人确认原断言写错" >/dev/null; rc=$?
+eq "人同意（交互模式带 --tests-changed）→ 推进" 0 "$rc"
+eq "  新基准同时含旧测试与新测试" '["tests/test_a.sh","tests/test_b.sh"]' "$(st "$C" '.history[-1].tests_fingerprint | keys | tojson')"
+
+echo "Test: --produced 的路径写法"
+D="$(mkproj)"; mkdir -p "$D/pkg/testdata" "$D/tests/sub"
+echo g > "$D/pkg/testdata/golden.json"; echo t > "$D/tests/sub/test_c.sh"; echo s > "$D/tests/sub/order.snap"
+adv "$D" "$FID" --stage requirements --next pdlc-design --name audit >/dev/null
+echo 1 > "$D/.unit_rc"
+adv "$D" "$FID" --stage tdd --next pdlc-implement --produced "$D/tests/test_a.sh,./pkg/testdata/golden.json,tests/sub/,tests/nope.sh" >/dev/null; rc=$?
+eq "绝对路径、./ 前缀、目录混写 → 推进" 0 "$rc"
+eq "  全部规范成相对路径记了指纹（目录展开，testdata / .snap 算测试文件）" \
+   '["pkg/testdata/golden.json","tests/sub/order.snap","tests/sub/test_c.sh","tests/test_a.sh"]' \
+   "$(st "$D" '.history[-1].tests_fingerprint | keys | tojson')"
+grep -q "找不到，未记指纹：tests/nope.sh" "$TMP/adv.err" && ok "  找不到的路径在 stderr 点名" || bad "  找不到的路径没提示" "$(cat "$TMP/adv.err")"
+
+echo "Test: git 补记扫描认中文路径"
+E="$(mkproj)"
+( cd "$E" && git init -q && git add -A && git -c user.email=t@t -c user.name=t commit -qm init )
+adv "$E" "$FID" --stage requirements --next pdlc-design --name audit >/dev/null
+mkdir -p "$E/tests/订单"; echo x > "$E/tests/订单/test_下单.sh"; echo y > "$E/tests/test with space.sh"
+echo 1 > "$E/.unit_rc"
+adv "$E" "$FID" --stage tdd --next pdlc-implement >/dev/null
+eq "没列进 --produced 的中文、带空格路径都补记了指纹" '["tests/test with space.sh","tests/订单/test_下单.sh"]' \
+   "$(st "$E" '.history[-1].tests_fingerprint | keys | tojson')"
+
+echo "Test: 并发推进不丢 history"
+F="$(mkproj)"
+adv "$F" "$FID" --stage requirements --next pdlc-design --name audit >/dev/null
+for _ in 1 2 3 4 5 6 7 8; do ( cd "$F" && "$BASH_BIN" "$ADV" "$FID" --stage design --next pdlc-tdd . >/dev/null 2>&1 ) & done; wait
+eq "8 个并发的 design 推进 → history 多出 8 条" 9 "$(st "$F" '.history | length')"
+[ -e "$F/docs/.pdlc-state/$FID.json.lock" ] && bad "  锁没释放" || ok "  锁已释放"
+
+echo "Test: 大状态文件"
+G="$(mkproj)"
+adv "$G" "$FID" --stage requirements --next pdlc-design --name audit >/dev/null
+jq '.history = [range(0; 12000) | {stage: "design", done_at: "2026-12-20T10:00:00+08:00", produced: [], checks: {}}]' \
+   "$G/docs/.pdlc-state/$FID.json" > "$G/big.json" && mv "$G/big.json" "$G/docs/.pdlc-state/$FID.json"
+adv "$G" "$FID" --stage design --next pdlc-tdd >/dev/null; rc=$?
+eq "超过 1MB 的状态文件照常推进（以前超过命令行长度上限）" 0 "$rc"
+eq "  history 一条不少" 12001 "$(st "$G" '.history | length')"
+
 echo ""
 echo "Final: $pass passed, $fail failed"
 [[ "$fail" -eq 0 ]]

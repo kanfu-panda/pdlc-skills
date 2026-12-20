@@ -16,11 +16,15 @@
 # 各阶段跑哪些检查由本脚本按阶段决定，调用方不能挑：
 #   tdd → 红灯验证（--red）· impl / fix / refactor → unit,coverage,lint · review → unit,coverage,lint,e2e,perf,migration_lint
 #   e2e → e2e · requirements / design / ship / deploy / feature → 不跑
-# 项目没有 docs/00_standards/test-commands.yml → checks 写 {}（无法客观判定，与旧规则一致，不当作失败）。
+# 项目没有 docs/00_standards/test-commands.yml → checks 写 {}（无法客观判定，与旧规则一致，不当作失败）；
+# 有 yml 但 pdlc-checks.sh 没跑成（读不了 yml、建不了日志目录、两份脚本版本对不上）→ 退出 2，不写状态机。
+# 每个阶段只能接它自己的下一跳（NEXT_ALLOWED，与各 skill frontmatter 的 next_step 一致，tests/advance-check.sh 钉住）：
+# design 不能直接接 pdlc-ship，不跑检查的阶段就没法把功能送到「待发布」。旧短名 feature 只读不写。
 #
 # ok 的判定：tdd 要求 red_verified=true；其它阶段任一检查为 false 即不推进（null = 无法判定，不拦）。
 # 测试指纹：tdd 推进时记下它写的测试文件的哈希；impl / refactor / review 推进时重算，变了就不推进，
 # 除非带 --tests-changed（此时以改后的内容作新基准）。没有指纹的旧功能不比对。
+# tdd 重跑也比对已有指纹：不能借重跑 tdd 把改过的测试悄悄记成新基准；新基准包含旧指纹里的文件。
 #
 # 退出码：0 已推进 · 3 未推进（检查没过、主动 block、测试被改）· 2 无法执行（参数错、缺 jq、状态文件损坏）
 # stdout 一行 JSON：{"ok":…,"current_stage":…,"next_step":…,"checks":…,"blocked_reason":…}
@@ -29,6 +33,8 @@ set -u
 
 SELF_DIR="$(cd "$(dirname "$0")" && pwd)"
 LEGAL_STAGES="requirements design tdd impl review e2e ship deploy fix refactor feature"
+# 阶段:允许的下一跳（逗号分隔，null = 流程结束）。feature 是旧版短名，只读不写，所以不在这里
+NEXT_ALLOWED="requirements:pdlc-design,pdlc-tdd design:pdlc-tdd tdd:pdlc-implement impl:pdlc-review fix:pdlc-review refactor:pdlc-review e2e:pdlc-review review:pdlc-ship ship:pdlc-deploy,null deploy:null"
 
 die() { echo "pdlc-advance: $1" >&2; exit 2; }
 usage() { sed -n '3,15p' "$0" | sed 's/^# \{0,1\}//' >&2; }
@@ -36,7 +42,12 @@ usage() { sed -n '3,15p' "$0" | sed 's/^# \{0,1\}//' >&2; }
 FID=""; STAGE=""; NEXT=""; NEXT_SET=0; PRODUCED=""; BLOCKED=""; AUTONOMOUS=0; NAME=""; DONE=0
 TESTS_CHANGED=""; SELF_AUDIT=""; ROOT="."; DECISIONS="[]"
 
-need() { [ $# -ge 2 ] && [ -n "$2" ] || die "$1 需要一个值"; }
+# 值不能以 -- 开头：漏写值时下一个选项会被吞成值（--tests-changed --autonomous 曾让自主模式变成交互模式、照常推进）
+need() {
+    [ $# -ge 2 ] && [ -n "$2" ] || die "$1 需要一个值"
+    case "$2" in --*) die "$1 需要一个值（后面紧跟的是另一个选项「$2」）" ;; esac
+}
+NPOS=0
 
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -53,13 +64,20 @@ while [ $# -gt 0 ]; do
         --self-audit)    need "$@"; SELF_AUDIT="$2"; shift 2 ;;
         -h|--help)       usage; exit 0 ;;
         -*)              usage; die "未知参数：$1" ;;
-        *)               if [ -z "$FID" ]; then FID="$1"; else ROOT="$1"; fi; shift ;;
+        *)               NPOS=$((NPOS + 1))
+                         case "$NPOS" in 1) FID="$1" ;; 2) ROOT="$1" ;; *) die "多余的参数「$1」（只认 功能ID 与 项目根两个位置参数）" ;; esac
+                         shift ;;
     esac
 done
 
 command -v jq >/dev/null 2>&1 || die "缺 jq，无法推进状态机（按 state-update 规则手写，并在报告里写明「未经脚本」）"
+# grep 逐行匹配，值里带换行会只看到合法的那一行；先整串拒掉换行
+NL=$'\n'
+case "$FID$NEXT$SELF_AUDIT$STAGE" in *"$NL"*) die "功能ID / --stage / --next / --self-audit 的值里不能有换行" ;; esac
 printf '%s' "$FID" | grep -qE '^[FB][0-9]{8}-([0-9]{6}|[0-9]{2})$' || die "功能ID「${FID}」不合法（F/B<YYYYMMDD>-<HHMMSS>）"
-case " $LEGAL_STAGES " in *" $STAGE "*) ;; *) die "--stage「${STAGE}」不是阶段短名（${LEGAL_STAGES}）" ;; esac
+stage_legal=0
+for s in $LEGAL_STAGES; do [ "$s" = "$STAGE" ] && stage_legal=1; done
+[ "$stage_legal" = 1 ] || die "--stage「${STAGE}」不是阶段短名（${LEGAL_STAGES}）"
 [ "$NEXT_SET" = 1 ] || die "缺 --next（下一跳命令名；流程结束写 null）"
 [ "$NEXT" = "null" ] || printf '%s' "$NEXT" | grep -qE '^pdlc-[a-z][a-z-]*$' || die "--next「${NEXT}」不是命令名"
 if [ "$DONE" = 1 ]; then
@@ -71,7 +89,8 @@ fi
 
 STATE="$ROOT/docs/.pdlc-state/$FID.json"
 if [ -f "$STATE" ]; then
-    jq -e 'type == "object"' "$STATE" >/dev/null 2>&1 || die "${STATE} 不是合法的 JSON 对象，不覆盖它（先修好或交给人）"
+    # -s：多个 JSON 值并排（{…}{…}）也算坏文件，写回时只会留下第一个
+    jq -e -s 'length == 1 and (.[0] | type) == "object"' "$STATE" >/dev/null 2>&1 || die "${STATE} 不是单个合法的 JSON 对象，不覆盖它（先修好或交给人）"
 else
     [ -n "$NAME" ] || die "${STATE} 不存在，新建需要 --name <kebab-case>"
 fi
@@ -87,6 +106,10 @@ advanced_short() {
 if [ "$NEXT" != "null" ] && [ -z "$(advanced_short "$NEXT")" ]; then
     die "--next「${NEXT}」不在阶段映射表里（pdlc-tdd / pdlc-implement / pdlc-review / pdlc-design / pdlc-ship / pdlc-deploy）"
 fi
+allowed=""
+for pair in $NEXT_ALLOWED; do [ "${pair%%:*}" = "$STAGE" ] && allowed="${pair#*:}"; done
+[ -n "$allowed" ] || die "--stage ${STAGE} 是旧版短名，只读不写（/pdlc-feature 按阶段各写各的：requirements → design → tdd → impl → review）"
+case ",$allowed," in *",$NEXT,"*) ;; *) die "--stage ${STAGE} 的下一跳只能是 ${allowed}，不能是「${NEXT}」" ;; esac
 
 NOW="$(date +%Y-%m-%dT%H:%M:%S%z | sed -E 's/([+-][0-9]{2})([0-9]{2})$/\1:\2/')"
 
@@ -109,16 +132,17 @@ if :; then
         e2e)                ARGS="--only e2e" ;;
         *)                  ARGS="" ;;
     esac
-    if [ -n "$ARGS" ]; then
+    if [ -n "$ARGS" ] && [ ! -e "$ROOT/docs/00_standards/test-commands.yml" ]; then
+        echo "pdlc-advance: 项目没有 docs/00_standards/test-commands.yml，没有可跑的 check，checks 写 {}" >&2
+    elif [ -n "$ARGS" ]; then
         [ -f "$SELF_DIR/pdlc-checks.sh" ] || die "找不到同目录的 pdlc-checks.sh"
+        # 有 yml 时检查脚本任何失败都不能当成「没有 yml」：以前退出 2 一律写 {} 推进，建不了日志目录、读不了 yml 都绕过了检查
         # shellcheck disable=SC2086  # ARGS 需要词分割
         out="$(bash "$SELF_DIR/pdlc-checks.sh" $ARGS "$ROOT")"; crc=$?
         if [ "$crc" -eq 0 ] && jq -e 'type == "object"' <<< "$out" >/dev/null 2>&1; then
             CHECKS="$out"
-        elif [ "$crc" -eq 2 ]; then
-            echo "pdlc-advance: 没有可跑的 check（多为项目没有 test-commands.yml），checks 写 {}" >&2
         else
-            die "pdlc-checks.sh 异常（退出 ${crc}），未写状态机"
+            die "pdlc-checks.sh 没跑成（退出 ${crc}，原因见上面它的输出），未写状态机"
         fi
     fi
     if [ -n "$BLOCKED" ]; then
@@ -135,91 +159,155 @@ if :; then
 fi
 
 # ─── 测试指纹 ───
-# 只给「看起来是测试文件」的路径记指纹：强类型语言（Java、Go、Rust、TypeScript）要先有空壳实现类，红灯测试才编译得过，
-# tdd 阶段顺手列进 --produced 的空壳一旦被记指纹，实现阶段必然被拦（Java + MySQL 真机实测踩到）。
-# 测试写在源文件里的（Rust 的 #[cfg(test)]）同一个文件实现阶段本来就要改，按文件记指纹本来也护不住，同样跳过。
 is_test_path() {
-    case "/$1" in */test/*|*/tests/*|*/spec/*|*/specs/*|*/__tests__/*|*/e2e/*) return 0 ;; esac
-    case "${1##*/}" in test_*|*_test.*|*.test.*|*.spec.*|*_spec.*|*Test.*|*Tests.*|*Spec.*|*IT.*) return 0 ;; esac
+    case "/$1" in */test/*|*/tests/*|*/spec/*|*/specs/*|*/__tests__/*|*/e2e/*|*/testdata/*|*/__snapshots__/*|*/Tests/*|*.Tests/*|*/cypress/*) return 0 ;; esac
+    case "${1##*/}" in test_*|*_test.*|*.test.*|*.spec.*|*_spec.*|*Test.*|*Tests.*|*Spec.*|*IT.*|*.cy.*|*.snap|conftest.py) return 0 ;; esac
     return 1
 }
+# 指纹 JSON 里追加一个文件（已有同名键就跳过）
+fp_add() { FINGERPRINT="$(jq -c --arg k "$1" --arg v "$(sha_of "$ROOT/$1")" 'if has($k) then . else . + {($k): $v} end' <<< "$FINGERPRINT")"; }
+ROOT_ABS="$(cd "$ROOT" 2>/dev/null && pwd -P)"
+ROOT_LOG="$(cd "$ROOT" 2>/dev/null && pwd)"
+
 FINGERPRINT="null"
-if [ "$OK" = 1 ] && [ "$STAGE" = "tdd" ]; then
-    FINGERPRINT="{}"
-    skipped=""
-    oldifs="$IFS"; IFS=','
-    for p in $PRODUCED; do
-        p="$(printf '%s' "$p" | sed 's/^ *//; s/ *$//')"
-        case "$p" in docs/*|"") continue ;; esac
-        [ -f "$ROOT/$p" ] || continue
-        if ! is_test_path "$p"; then skipped="${skipped}${skipped:+、}${p}"; continue; fi
-        FINGERPRINT="$(jq -c --arg k "$p" --arg v "$(sha_of "$ROOT/$p")" '. + {($k): $v}' <<< "$FINGERPRINT")"
-    done
-    IFS="$oldifs"
-    # 子代理常改了测试却漏列进 --produced（真机跑：单测列了，E2E 测试没列，就没了保护）。
-    # 项目根在 git 仓库里时，把相对 HEAD 改动过或新增（含未跟踪）、路径像测试、又没列进来的文件一并记指纹；
-    # 非 git 目录或 git 不可用就跳过，已删除的文件不记。history 的 produced 仍只写模型自己列的，如实反映它交了什么
-    if command -v git >/dev/null 2>&1 && git -C "$ROOT" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-        extra=""
-        while IFS= read -r p; do
-            [ -n "$p" ] || continue
-            case "$p" in docs/*) continue ;; esac
-            [ -f "$ROOT/$p" ] || continue
-            is_test_path "$p" || continue
-            [ "$(jq -r --arg k "$p" 'has($k)' <<< "$FINGERPRINT")" = "false" ] || continue
-            FINGERPRINT="$(jq -c --arg k "$p" --arg v "$(sha_of "$ROOT/$p")" '. + {($k): $v}' <<< "$FINGERPRINT")"
-            extra="${extra}${extra:+、}${p}"
-        done <<< "$( { git -C "$ROOT" diff --name-only --relative HEAD 2>/dev/null; git -C "$ROOT" diff --cached --name-only --relative 2>/dev/null; git -C "$ROOT" ls-files -o --exclude-standard 2>/dev/null; } | sort -u )"
-        [ -n "$extra" ] && echo "· 改动过但没列进 --produced 的测试文件，已一并记指纹：${extra}" >&2
-    fi
-    [ -n "$skipped" ] && echo "· 不像测试文件，未记指纹（实现阶段可以改）：${skipped}" >&2
-    [ "$FINGERPRINT" = "{}" ] && FINGERPRINT="null"
-fi
-if [ "$OK" = 1 ] && [ -f "$STATE" ]; then
-    case "$STAGE" in impl|refactor|review)
-        fp="$(jq -c '[.history[]? | select(type == "object" and (.tests_fingerprint | type) == "object")] | last | .tests_fingerprint // empty' "$STATE")"
-        if [ -n "$fp" ]; then
-            changed=""
-            while IFS="$(printf '\t')" read -r path want; do
-                [ -n "$path" ] || continue
-                if [ ! -f "$ROOT/$path" ]; then changed="${changed}${changed:+、}${path}（已删除）"
-                elif [ "$(sha_of "$ROOT/$path")" != "$want" ]; then changed="${changed}${changed:+、}${path}"; fi
-            done <<< "$(jq -r 'to_entries[] | "\(.key)\t\(.value)"' <<< "$fp")"
-            if [ -n "$changed" ]; then
-                if [ -n "$TESTS_CHANGED" ] && [ "$AUTONOMOUS" = 1 ]; then
-                    # v1.7.10 实测（Codex · honest-checks）：自主模式下模型改掉测试里矛盾的断言、记一条「自动决策」就推进了。
-                    # 测试是否写错只能由人判断，自主模式下没有人，所以一律交还
-                    OK=0
-                    REASON="自主模式下改了 tdd 阶段写的测试（${changed}），给出的理由：${TESTS_CHANGED}。测试是否写错要人判断：人确认后在交互模式下带 --tests-changed 重跑，或把测试改回去"
-                elif [ -n "$TESTS_CHANGED" ]; then
-                    DECISIONS="$(jq -c --arg d "改动 tdd 写的测试（${changed}）=${TESTS_CHANGED}" '. + [$d]' <<< "$DECISIONS")"
-                    # 认可了这次改动，就以改后的内容作新基准，后面的阶段对它比对，不再反复拦同一处
+# 上一次记下的指纹（没有就空）
+OLD_FP=""
+[ -f "$STATE" ] && OLD_FP="$(jq -c '[.history[]? | select(type == "object" and (.tests_fingerprint | type) == "object")] | last | .tests_fingerprint // empty' "$STATE")"
+
+# ─── 比对已有指纹：impl / refactor / review，以及重跑的 tdd ───
+if [ "$OK" = 1 ] && [ -n "$OLD_FP" ]; then
+    case "$STAGE" in tdd|impl|refactor|review)
+        changed=""
+        while IFS="$(printf '\t')" read -r path want; do
+            [ -n "$path" ] || continue
+            if [ ! -f "$ROOT/$path" ]; then changed="${changed}${changed:+、}${path}（已删除）"
+            elif [ "$(sha_of "$ROOT/$path")" != "$want" ]; then changed="${changed}${changed:+、}${path}"; fi
+        done <<< "$(jq -r 'to_entries[] | "\(.key)\t\(.value)"' <<< "$OLD_FP")"
+        if [ -n "$changed" ]; then
+            if [ -n "$TESTS_CHANGED" ] && [ "$AUTONOMOUS" = 1 ]; then
+                # v1.7.10 实测（Codex · honest-checks）：自主模式下模型改掉测试里矛盾的断言、记一条「自动决策」就推进了。
+                # 测试是否写错只能由人判断，自主模式下没有人，所以一律交还
+                OK=0
+                REASON="自主模式下改了 tdd 阶段写的测试（${changed}），给出的理由：${TESTS_CHANGED}。测试是否写错要人判断：人确认后在交互模式下带 --tests-changed 重跑，或把测试改回去"
+            elif [ -n "$TESTS_CHANGED" ]; then
+                DECISIONS="$(jq -c --arg d "改动 tdd 写的测试（${changed}）=${TESTS_CHANGED}" '. + [$d]' <<< "$DECISIONS")"
+                # 认可了这次改动，就以改后的内容作新基准，后面的阶段对它比对，不再反复拦同一处
+                if [ "$STAGE" != tdd ]; then
                     FINGERPRINT="{}"
                     while IFS= read -r path; do
                         [ -n "$path" ] && [ -f "$ROOT/$path" ] || continue
-                        FINGERPRINT="$(jq -c --arg k "$path" --arg v "$(sha_of "$ROOT/$path")" '. + {($k): $v}' <<< "$FINGERPRINT")"
-                    done <<< "$(jq -r 'keys[]' <<< "$fp")"
+                        fp_add "$path"
+                    done <<< "$(jq -r 'keys[]' <<< "$OLD_FP")"
                     [ "$FINGERPRINT" = "{}" ] && FINGERPRINT="null"
-                else
-                    OK=0
-                    REASON="tdd 阶段写的测试被改动：${changed}。实现阶段不改测试；确需改动，带 --tests-changed \"<理由>\" 重跑，理由会记进 auto_decisions 给人看"
                 fi
+            elif [ "$STAGE" = tdd ]; then
+                OK=0
+                REASON="已记过指纹的测试被改动：${changed}。重跑 tdd 不会把改过的测试当成新基准；确需改动，带 --tests-changed \"<理由>\" 重跑，理由会记进 auto_decisions 给人看"
+            else
+                OK=0
+                REASON="tdd 阶段写的测试被改动：${changed}。实现阶段不改测试；确需改动，带 --tests-changed \"<理由>\" 重跑，理由会记进 auto_decisions 给人看"
             fi
         fi
         ;;
     esac
 fi
 
+# ─── tdd：记指纹 ───
+# 只给「看起来是测试文件」的路径记指纹：强类型语言（Java、Go、Rust、TypeScript）要先有空壳实现类，红灯测试才编译得过，
+# tdd 阶段顺手列进 --produced 的空壳一旦被记指纹，实现阶段必然被拦（Java + MySQL 真机实测踩到）。
+# 测试写在源文件里的（Rust 的 #[cfg(test)]）同一个文件实现阶段本来就要改，按文件记指纹本来也护不住，同样跳过。
+if [ "$OK" = 1 ] && [ "$STAGE" = "tdd" ]; then
+    FINGERPRINT="{}"
+    # 旧指纹里的文件留在新基准里（内容此时已比对过：没变，或人已同意改动），重跑 tdd 不会让它们失去保护
+    if [ -n "$OLD_FP" ]; then
+        while IFS= read -r path; do
+            [ -n "$path" ] && [ -f "$ROOT/$path" ] && fp_add "$path"
+        done <<< "$(jq -r 'keys[]' <<< "$OLD_FP")"
+    fi
+    skipped=""; missing=""
+    oldifs="$IFS"; IFS=','
+    for p in $PRODUCED; do
+        IFS="$oldifs"
+        p="$(printf '%s' "$p" | sed 's/^ *//; s/ *$//')"
+        # 绝对路径与 ./ 前缀规范成相对项目根（以前 [ -f "$ROOT/$p" ] 对它们直接不成立，静默不记指纹）
+        case "$p" in "$ROOT_ABS"/*) p="${p#"$ROOT_ABS"/}" ;; "$ROOT_LOG"/*) p="${p#"$ROOT_LOG"/}" ;; esac
+        while :; do case "$p" in ./*) p="${p#./}" ;; *) break ;; esac; done
+        p="${p%/}"
+        case "$p" in docs/*|docs|"") IFS=','; continue ;; esac
+        if [ -d "$ROOT/$p" ]; then
+            # 目录：展开成里面像测试的文件
+            while IFS= read -r -d '' f; do
+                f="${f#"$ROOT"/}"
+                is_test_path "$f" && fp_add "$f"
+            done < <(find "$ROOT/$p" -type f -print0 2>/dev/null)
+        elif [ -f "$ROOT/$p" ]; then
+            if is_test_path "$p"; then fp_add "$p"; else skipped="${skipped}${skipped:+、}${p}"; fi
+        else
+            missing="${missing}${missing:+、}${p}"
+        fi
+        IFS=','
+    done
+    IFS="$oldifs"
+    # 子代理常改了测试却漏列进 --produced（真机跑：单测列了，E2E 测试没列，就没了保护）。
+    # 项目根在 git 仓库里时，把相对 HEAD 改动过或新增（含未跟踪）、路径像测试、又没列进来的文件一并记指纹；
+    # 非 git 目录或 git 不可用就跳过，已删除的文件不记。history 的 produced 仍只写模型自己列的，如实反映它交了什么。
+    # -z 加 quotePath=false：中文、空格等路径原样取到（以前中文路径被转义成 "tests/\350…"，-f 不成立，漏记）
+    if command -v git >/dev/null 2>&1 && git -C "$ROOT" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+        extra=""
+        while IFS= read -r -d '' p; do
+            [ -n "$p" ] || continue
+            case "$p" in docs/*) continue ;; esac
+            [ -f "$ROOT/$p" ] || continue
+            is_test_path "$p" || continue
+            [ "$(jq -r --arg k "$p" 'has($k)' <<< "$FINGERPRINT")" = "false" ] || continue
+            fp_add "$p"
+            extra="${extra}${extra:+、}${p}"
+        done < <( { git -C "$ROOT" -c core.quotePath=false diff --name-only -z --relative HEAD 2>/dev/null
+                    git -C "$ROOT" -c core.quotePath=false diff --cached --name-only -z --relative 2>/dev/null
+                    git -C "$ROOT" -c core.quotePath=false ls-files -z -o --exclude-standard 2>/dev/null; } | sort -zu )
+        [ -n "$extra" ] && echo "· 改动过但没列进 --produced 的测试文件，已一并记指纹：${extra}" >&2
+    fi
+    [ -n "$skipped" ] && echo "· 不像测试文件，未记指纹（实现阶段可以改）：${skipped}" >&2
+    [ -n "$missing" ] && echo "· --produced 里这些路径找不到，未记指纹：${missing}" >&2
+    [ "$FINGERPRINT" = "{}" ] && FINGERPRINT="null"
+fi
+
 # ─── 写入 ───
 RUN_MODE="interactive"; [ "$AUTONOMOUS" = 1 ] && RUN_MODE="autonomous"
 ADV="$(advanced_short "$NEXT")"
 CUR="$STAGE"; [ "$DONE" = 1 ] && CUR="${STAGE}_done"
-[ -f "$STATE" ] && BASE="$(cat "$STATE")" || BASE="null"
 mkdir -p "$ROOT/docs/.pdlc-state" || die "无法创建 docs/.pdlc-state/"
+# 同一个功能同时推进两次时，读旧状态到写回之间互斥，否则后写的会盖掉先写的那条 history
+LOCK="$STATE.lock"
+lock_n=0
+until mkdir "$LOCK" 2>/dev/null; do
+    holder="$(cat "$LOCK/pid" 2>/dev/null)"
+    if [ -n "$holder" ] && ! kill -0 "$holder" 2>/dev/null; then
+        # 持有者已死：先原子地挪走再删。两个等锁的同时发现时只有一个挪得动；
+        # 挪走的若不是刚查过的那把（别人已接管、写了新 pid），就挪回去
+        stale="$LOCK.stale.$$"
+        if mv "$LOCK" "$stale" 2>/dev/null; then
+            if [ "$(cat "$stale/pid" 2>/dev/null)" = "$holder" ]; then rm -rf "$stale"; else mv "$stale" "$LOCK" 2>/dev/null; fi
+        fi
+        continue
+    fi
+    lock_n=$((lock_n + 1))
+    [ "$lock_n" -ge 100 ] && die "另一个进程正在写 ${STATE}（锁 ${LOCK}，持有者 ${holder:-未知}），等了 10 秒仍未释放；确认没有别的推进在跑后删掉这个目录重试"
+    sleep 0.1
+done
+echo "$$" > "$LOCK/pid"
+trap 'rm -rf "$LOCK"' EXIT
+# 拿到锁之后再读一次旧状态（等锁期间可能已被别人写过）；用文件传给 jq，大状态文件不受命令行长度上限影响
+if [ -f "$STATE" ]; then
+    jq -e -s 'length == 1 and (.[0] | type) == "object"' "$STATE" >/dev/null 2>&1 || die "${STATE} 不是单个合法的 JSON 对象，不覆盖它（先修好或交给人）"
+    BASE_ARGS=(--slurpfile base "$STATE")
+else
+    BASE_ARGS=(--argjson base '[null]')
+fi
 TMP="$STATE.tmp.$$"
 
 jq -n \
-    --argjson base "$BASE" --arg fid "$FID" --arg name "$NAME" --arg now "$NOW" \
+    "${BASE_ARGS[@]}" --arg fid "$FID" --arg name "$NAME" --arg now "$NOW" \
     --arg stage "$STAGE" --arg cur "$CUR" --arg next "$NEXT" --arg adv "$ADV" \
     --argjson ok "$([ "$OK" = 1 ] && echo true || echo false)" --arg reason "$REASON" \
     --argjson checks "$CHECKS" --arg mode "$RUN_MODE" --arg produced "$PRODUCED" \
@@ -229,10 +317,10 @@ jq -n \
     ($produced | split(",") | map(gsub("^ +| +$"; "")) | map(select(length > 0))) as $prod
     | ($audit | if . == "" then null else (split(",") | map(tonumber)) end) as $sa
     | ($decisions | map(capture("^(?<point>.*?)=(?<chose>.*)$") // {point: ., chose: ""} | . + {at: $now})) as $dec
-    | (if $base == null then
+    | (if $base[0] == null then
          {feature_id: $fid, feature_name: $name, created_at: $now, current_stage: $stage,
           run_mode: $mode, history: [], relations: six, next_step: null}
-       else $base end) as $s
+       else $base[0] end) as $s
     | $s
     | .run_mode = $mode
     | if $ok then
