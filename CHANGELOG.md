@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.7.38] - 2026-12-20
+
+Go / Java 推荐的覆盖率命令不会再虚报通过；推进、体检、循环驱动三个状态机脚本经过一轮对抗审查，修掉几十处「违反契约却报干净 / 照样推进」；PostgreSQL 锁等待多时按锁、表、语句归并，参数值不同的同一条语句并成一类；拿 Python + PostgreSQL 项目真跑全流程，修了接入报告位置和检查命令清库两处；跨平台行为评测修正提示词与评分口径，补 Java 评测场景；README 动图的录制素材进仓库，社交预览图重画。
+
 ### Added
 
 - **行为评测补一个 Java（Maven）场景 `jacoco-gate`**：验 `/pdlc-test-setup` 在 JaCoCo 只配了 report、没配 check 的项目上，不把 `mvn test` / `mvn verify` 这类覆盖率再低也退出 0 的命令写进 coverage（留空并给出 check 写法，或写一条真能因不达标失败的命令），也不擅自改 pom.xml。现场没有 JDK，项目自带的 `mvnw` 按 pom.xml 模拟 Maven + JaCoCo，退出码与 Docker 里 maven 3.9 + jacoco 0.8.12 的实测一致；判定直接用 `pdlc-checks.sh` 在 38% 和 96% 两种覆盖率下各跑一次模型写下的命令
