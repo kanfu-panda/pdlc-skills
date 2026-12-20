@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **`install.sh --target codex` 装完的提示过时了**：还写着「原版 OpenAI Codex 没验证过」（官方 Codex 0.178 已在 v1.7.19 实测通过），以及「自主循环引擎没有移植」（多功能循环驱动 `pdlc-loop.sh` 随 `pdlc-status` 一起投影，支持 `--platform codex`）。现在写明没移植的只有 `/pdlc-settings` 和会话内的 `/pdlc-loop-run`，并给出驱动的路径与用法；测试会核对提示里的路径真实存在
+
 ## [1.7.37] - 2026-12-20
 
 三个 SQL 诊断脚本（EXPLAIN 检查、慢查询汇总、锁现场检查）经过一轮对抗审查，修掉 35 处漏报与误判，读不懂或读不全的输入一律判「无法判定」；Windows 换行的配置文件不再被读错；循环驱动记下每一步加载的 pdlc 版本；行为评测补两个场景。

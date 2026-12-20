@@ -266,14 +266,14 @@ do_codex_install() {
   echo "   Restart Codex, then drive PDLC in natural language (skills are description-triggered,"
   echo "   NOT slash commands), e.g.:  用 pdlc 写个 PRD：<一句话需求>"
   echo "   Methodology: ${CODEX_PDLC_DIR}"
-  echo "   Note: the statusline and the autonomous loop engine are Claude Code-only (not ported)."
+  echo "   Not ported: /pdlc-settings (statusline) and the in-session /pdlc-loop-run (Claude Code subagents)."
+  echo "   The multi-feature loop driver does work with Codex — from your project root:"
+  echo "     bash ~/.codex/skills/pdlc-status/scripts/pdlc-loop.sh <feature-id>... --platform codex"
   echo ""
-  echo "   ⚠️  Scope: this adapter targets Codex distributions that read ~/.codex/skills/"
-  echo "       (Claude-Code-compatible ones). Vanilla OpenAI Codex is UNVERIFIED — we have"
-  echo "       no such environment to test on. If Codex ignores the skills after a restart,"
-  echo "       it does not read that directory; fall back to the platform-neutral route:"
-  echo "       append ${CODEX_PDLC_DIR}/pdlc-methodology.md to your project's AGENTS.md"
-  echo "       and drive PDLC in natural language. Reports welcome via GitHub issues."
+  echo "   Verified on the official OpenAI Codex CLI 0.178 (it reads ~/.codex/skills/ and ~/.agents/skills/)."
+  echo "   If Codex ignores the skills after a restart, your build does not read that directory;"
+  echo "   fall back to the platform-neutral route: append ${CODEX_PDLC_DIR}/pdlc-methodology.md"
+  echo "   to your project's AGENTS.md and drive PDLC in natural language. Reports welcome via GitHub issues."
 }
 
 do_codex_uninstall() {

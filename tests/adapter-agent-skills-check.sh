@@ -213,6 +213,13 @@ assert_eq "管道安装不留临时源码目录" "0" "$(find "$ROOT/tmp" -mindep
 pipe_inst "file://$T/src.tar.gz" --target codex; rc=$?
 assert_eq "管道安装 codex 退出 0" "0" "$rc"
 assert_eq "管道安装装到 ~/.codex/skills 的 pdlc skill 数" "37" "$(find "$H2/.codex/skills" -mindepth 1 -maxdepth 1 -name 'pdlc-*' 2>/dev/null | wc -l | tr -d ' ')"
+# 装完的提示要和实际一致：官方 Codex 0.178 实测过（v1.7.19），不能再说没验证；循环驱动随 pdlc-status 投影出去了，
+# 提示里给出的路径必须真有这个文件（原来写「循环引擎没有移植」，用户读了就不会去找它）
+grep -q "UNVERIFIED" "$ROOT/pipe.out" && bad "codex 安装提示还说原版 Codex 没验证过" "$(grep UNVERIFIED "$ROOT/pipe.out")" \
+  || ok "codex 安装提示不再说原版 Codex 没验证过"
+loop_hint="$(grep -o '[~]/.codex/skills/[^ ]*pdlc-loop.sh' "$ROOT/pipe.out" | head -1)"
+[[ -n "$loop_hint" && -f "${H2}${loop_hint#\~}" ]] && ok "codex 安装提示给出的循环驱动路径真实存在（${loop_hint}）" \
+  || bad "codex 安装提示没给出循环驱动，或给的路径不存在" "提示里的路径：「${loop_hint}」"
 rm -rf "$H2/.agents"
 echo "not a tarball" > "$T/bad.tar.gz"
 pipe_inst "file://$T/bad.tar.gz" --target agents; rc=$?
