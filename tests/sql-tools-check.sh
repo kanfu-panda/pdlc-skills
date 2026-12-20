@@ -196,14 +196,17 @@ cat > "$TMP/pg-ext.log" <<'EOF'
 2026-12-18 17:11:42.000 UTC [70] LOG:  duration: 1.000 ms  statement: COMMIT
 EOF
 out="$(slow "$TMP/pg-ext.log")"
-has "扩展协议：parse / bind 不重复计数，只算两次 execute" '| 1 | 2 | 0.042 | 21.0 | 30.0 | — |' "$out"
+has "扩展协议：parse / bind 不重复计数，只算两次 execute" '| 1 | 2 | 0.042 | 21.2 | 30.0 | — |' "$out"
 out="$(slow --sample 1 "$TMP/pg-ext.log")"; rc=$?
 eq "--sample 1 → 退出 0" 0 "$rc"
-eq "--sample：取耗时最长那次，\$n 换成 DETAIL 里的参数值（\$11 不当成 \$1、NULL 原样、值里的 \$9 不再替换），以分号结尾" \
-    "SELECT o.id, o.note FROM orders o WHERE o.user_id = '7'::BIGINT AND o.status = 'it''s, \$9'::VARCHAR AND o.note IS DISTINCT FROM NULL LIMIT '20';" "$out"
+eq "--sample：取耗时最长那次，\$n 换成 DETAIL 里的参数值（\$11 不当成 \$1、NULL 原样、值里的 \$9 不再替换），保留原始换行、以分号结尾" \
+    "SELECT o.id, o.note FROM orders o
+WHERE o.user_id = '7'::BIGINT AND o.status = 'it''s, \$9'::VARCHAR AND o.note IS DISTINCT FROM NULL LIMIT '20';" "$out"
 out="$(slow --sample 1 "$TMP/mysql.log")"
-eq "--sample：MySQL 原句本身带值，去掉 use / SET timestamp，取 2.5 s 那次" \
-    "SELECT * FROM orders WHERE user_id = 42 AND status = 'paid' ORDER BY created_at DESC LIMIT 10;" "$out"
+eq "--sample：MySQL 原句本身带值，去掉 use / SET timestamp，保留原始换行，取 2.5 s 那次" \
+    "SELECT * FROM orders
+WHERE user_id = 42 AND status = 'paid'
+ORDER BY created_at DESC LIMIT 10;" "$out"
 out="$(slow --sample 2 "$TMP/pg.log")"
 hasnt "--sample 只输出一条语句，不带汇总表" "| 排名 |" "$out"
 slow --sample 9 "$TMP/pg-ext.log" >/dev/null; eq "--sample 超出语句种数 → 退出 1" 1 "$?"
@@ -217,6 +220,136 @@ slow --format mysql "$TMP/pg.log" >/dev/null; eq "指定的格式对不上内容
 slow --top 0 "$TMP/pg.log" >/dev/null; eq "--top 0 → 参数错误 2" 2 "$?"
 slow "$TMP/nope.log" >/dev/null; eq "文件不存在 → 2" 2 "$?"
 slow >/dev/null; eq "没给文件 → 2" 2 "$?"
+
+echo "Test: pdlc-slowlog.sh · 对抗审查补的问题"
+# 样本取自对抗审查里复现的日志，精简后内联；MySQL 头字段与真实日志一致
+mkhdr() { printf '# Time: 2026-12-20T03:39:24.134512Z\n# User@Host: app[app] @ localhost []  Id:    42\n# Query_time: %s  Lock_time: 0.000000 Rows_sent: 0  Rows_examined: %s\nSET timestamp=1;\n' "$1" "${2:-1}"; }
+
+# 1. PostgreSQL 扩展协议：parse / bind 的耗时要计入，次数只按 execute / statement 算
+cat > "$TMP/pgbind.log" <<'EOF'
+2026-12-20 10:00:00.000 UTC [1] LOG:  duration: 5.000 ms  statement: select 1
+2026-12-20 10:00:01.000 UTC [1] LOG:  duration: 5.000 ms  parse <unnamed>: select 1
+2026-12-20 10:00:01.000 UTC [1] LOG:  duration: 900.000 ms  bind <unnamed>: select * from huge where a = $1
+2026-12-20 10:00:01.000 UTC [1] DETAIL:  Parameters: $1 = '1'
+2026-12-20 10:00:01.000 UTC [1] LOG:  duration: 1.000 ms  execute <unnamed>: select * from huge where a = $1
+2026-12-20 10:00:01.000 UTC [1] DETAIL:  Parameters: $1 = '1'
+EOF
+out="$(slow "$TMP/pgbind.log")"
+has "1. bind 的 900 ms 计入：huge 排第一，总耗时 0.901 s、只算 1 次" '| 1 | 1 | 0.901 | 901.0 | 900.0 | — | `select * from huge where a = ?` |' "$out"
+has "1. parse 的耗时计入 select 1、次数仍只算 statement 那 1 次" '| 2 | 1 | 0.010 | 10.0 | 5.0 | — | `select ?` |' "$out"
+
+# 2. 逐个文件判格式：空文件跳过，格式不一致不静默混读
+: > "$TMP/empty.log"
+printf 'SELECT tail;\n# Time: x\n' > "$TMP/rot.log"
+out="$(slow "$TMP/empty.log" "$TMP/mysql.log")"; rc=$?
+eq "2. 第一个文件是空的 → 照常读后面的（不整体退出）" 0 "$rc"
+has "2. 空文件跳过后 3 条照样解析" "mysql 格式）：共 3 条" "$out"
+out="$(slow "$TMP/mysql.log" "$TMP/empty.log")"; rc=$?
+eq "2. 空文件在后面也一样" 0 "$rc"
+slow "$TMP/mysql.log" "$TMP/pg.log" >/dev/null; eq "2. MySQL 与 PostgreSQL 日志混着给 → 用法错误 2" 2 "$?"
+has "2. 说明是格式不一致" "格式不一致" "$(cat "$TMP/err")"
+slow "$TMP/pg.log" "$TMP/mysql.log" >/dev/null; eq "2. 换个顺序也一样（不再只看第一个）" 2 "$?"
+slow "$TMP/empty.log" >/dev/null; eq "2. 全是空文件 → 退出 1" 1 "$?"
+slow "$TMP/rot.log" >/dev/null; eq "2. 轮转后只剩半截、没有头的文件 → 认不出，退出 1" 1 "$?"
+
+# 3. MySQL 多行语句里以「# 」开头的注释行不是记录头
+{ mkhdr 5.0 100; printf 'SELECT * FROM big\n# 注释行\n WHERE x = 1;\n'; mkhdr 0.1; printf 'SELECT 1;\n'; } > "$TMP/hashline.log"
+out="$(slow --sample 1 "$TMP/hashline.log")"
+has "3. # 开头的注释行不截断语句：WHERE 还在" "WHERE x = 1;" "$out"
+out="$(slow "$TMP/hashline.log")"
+has "3. 指纹里注释行去掉，WHERE 条件在" '`select * from big where x = ?`' "$out"
+
+# 4. MySQL 的 # 行尾注释：指纹里剥掉，--sample 保留换行
+{ mkhdr 2.0; printf 'SELECT a FROM t # 取 a\n WHERE x = 1;\n'; mkhdr 1.0; printf 'SELECT a FROM t # 另一个注释\n WHERE x = 2;\n'; } > "$TMP/hashcmt.log"
+out="$(slow "$TMP/hashcmt.log")"
+has "4. # 行尾注释剥掉，两条归成一行" '| 1 | 2 | 3.000 | 1500.0 | 2000.0 | 1 | `select a from t where x = ?` |' "$out"
+out="$(slow --sample 1 "$TMP/hashcmt.log")"
+eq "4. --sample 保留原始换行，WHERE 不会被 # 注释吞掉" "$(printf 'SELECT a FROM t # 取 a\n WHERE x = 1;')" "$out"
+{ mkhdr 2.0; printf 'SELECT a FROM t WHERE x = 1 -- 末行注释\n'; } > "$TMP/endcmt.log"
+out="$(slow --sample 1 "$TMP/endcmt.log")"
+eq "4. 最后一行带注释时分号另起一行，不被注释吞掉" "$(printf 'SELECT a FROM t WHERE x = 1 -- 末行注释\n;')" "$out"
+
+# 5. CRLF 换行
+{ mkhdr 2.0 | sed 's/$/\r/'; printf 'SELECT * FROM o WHERE id = 1;\r\n'; mkhdr 3.0 | sed 's/$/\r/'; printf 'SELECT * FROM o WHERE id = 2;\r\n'; } > "$TMP/crlf.log"
+out="$(slow "$TMP/crlf.log")"
+has "5. CRLF 日志：两条换了参数的语句归成一行" '| 1 | 2 | 5.000 | 2500.0 | 3000.0 | 1 | `select * from o where id = ?` |' "$out"
+
+# 6. csvlog / jsonlog 不支持，不出排名
+cat > "$TMP/pg.csv" <<'EOF'
+2026-12-20 03:40:25.798 UTC,"postgres","postgres",250,"[local]",abc.1,5,"SELECT",2026-12-20 03:40:25 UTC,3/0,0,LOG,00000,"duration: 5000.000 ms  statement: select * from big where a = 'x, y'",,,,,,,,,"psql","client backend",,0
+EOF
+printf '%s\n' '{"timestamp":"2026-12-20 03:40:25.798 UTC","user":"postgres","pid":250,"error_severity":"LOG","message":"duration: 5000.000 ms  statement: select * from big where a = 1","backend_type":"client backend"}' > "$TMP/pg.json"
+out="$(slow "$TMP/pg.csv")"; rc=$?
+eq "6. csvlog → 退出 1（按认不出格式处理）" 1 "$rc"
+has "6. 提示不支持并指路 stderr 文本日志" "不支持" "$(cat "$TMP/err")"
+hasnt "6. 不出排名表" "| 排名 |" "$out"
+out="$(slow "$TMP/pg.json")"; rc=$?
+eq "6. jsonlog → 退出 1" 1 "$rc"
+has "6. jsonlog 同样提示不支持" "不支持" "$(cat "$TMP/err")"
+slow --format pg "$TMP/pg.csv" >/dev/null; eq "6. 手动指定 --format pg 也拦住 csv" 1 "$?"
+
+# 7 / 8. 字符串里的 /* 与块注释里的 --，按引号状态逐字扫描
+{ mkhdr 1.0; printf "SELECT * FROM t WHERE a = '/*' AND b = 2 AND c = '*/';\n"; } > "$TMP/strcmt.log"
+out="$(slow "$TMP/strcmt.log")"
+has "7. 字符串里的 /* 不当注释起点，整条语句还在" '`select * from t where a = ? and b = ? and c = ?`' "$out"
+{ mkhdr 1.0; printf 'SELECT /* -- x */ a FROM t WHERE x = 1;\n'; } > "$TMP/blkdash.log"
+out="$(slow "$TMP/blkdash.log")"
+has "8. 块注释里的 -- 不截掉同行后半句" '`select a from t where x = ?`' "$out"
+
+# 9. 超大单条语句线性：约 1.5 MB 的批量插入要在几秒内跑完（改前是二次方，2 MB 要近一分钟）
+{ mkhdr 2.0 0; awk 'BEGIN { printf "insert into t values (0,0,\047n0\047)"; for (i = 1; i < 60000; i++) printf ",(%d,%d,\047name%d\047)", i, i * 2, i; print ";" }'; } > "$TMP/big.log"
+start=$SECONDS
+out="$(slow "$TMP/big.log")"; rc=$?
+took=$((SECONDS - start))
+eq "9. 超大语句 → 退出 0" 0 "$rc"
+has "9. 批量 VALUES 折成一组" '`insert into t values (?,?,?)`' "$out"
+if [ "$took" -le 15 ]; then ok "9. 1.5 MB 单条语句 ${took} 秒内跑完（线性，上限 15 秒）"; else bad "9. 1.5 MB 单条语句用了 ${took} 秒（上限 15 秒，疑似二次方）"; fi
+
+# 10. 十六进制 / 科学计数 / 点开头小数；MySQL 双引号字符串；PostgreSQL 的 $$…$$（双引号是标识符，不能换）
+{ mkhdr 1.0; printf 'SELECT 0x1F, 1e5, .5, "abc", 2.5E-3 FROM t WHERE a = 0xDEADbeef AND b = -7;\n'; } > "$TMP/lits.log"
+out="$(slow "$TMP/lits.log")"
+has "10. MySQL：十六进制、科学计数、点开头小数、双引号字符串都换成 ?" '`select ?, ?, ?, ?, ? from t where a = ? and b = ?`' "$out"
+cat > "$TMP/pglits.log" <<'EOF'
+2026-12-20 10:00:00.000 UTC [1] LOG:  duration: 5.000 ms  statement: select $$a'b$$, "mixedcol", $q$x$q$ from t where a = 0x1F and "id" = 1e5
+EOF
+out="$(slow "$TMP/pglits.log")"
+has "10. PostgreSQL：\$\$…\$\$ 与 \$tag\$…\$tag\$ 换成 ?，双引号标识符原样保留" '`select ?, "mixedcol", ? from t where a = ? and "id" = ?`' "$out"
+
+# 11. PostgreSQL 标准字符串里反斜杠不是转义（E'…' 例外）；MySQL 保持反斜杠转义
+cat > "$TMP/pgbs.log" <<'EOF'
+2026-12-20 10:00:00.000 UTC [1] LOG:  duration: 5.000 ms  statement: select * from t where a = 'C:\' and b = 2
+2026-12-20 10:00:01.000 UTC [1] LOG:  duration: 4.000 ms  statement: select * from t where a = E'it\'s' and b = 3
+EOF
+out="$(slow --top 5 "$TMP/pgbs.log")"
+has "11. PostgreSQL：'C:\\' 到引号就结束，后面的条件不被吞" '`select * from t where a = ? and b = ?`' "$out"
+has "11. E'…' 里反斜杠仍是转义" '`select * from t where a = e? and b = ?`' "$out"
+{ mkhdr 1.0; printf "SELECT * FROM t WHERE a = 'it\\\\'s' AND b = 2;\n"; } > "$TMP/mybs.log"
+out="$(slow "$TMP/mybs.log")"
+has "11. MySQL：反斜杠转义保持" '`select * from t where a = ? and b = ?`' "$out"
+
+# 12. 亚毫秒级耗时按原始精度排序
+{ mkhdr 0.000400; printf 'select a from big1;\n'; mkhdr 0.000100; printf 'select b from small;\n'; mkhdr 0.000100; printf 'select b from small;\n'; } > "$TMP/tie.log"
+out="$(slow "$TMP/tie.log")"
+has "12. 总耗时 0.4 ms 的排在 0.2 ms 的前面（不按四舍五入后的 0.000 s 比）" '| 1 | 1 | 0.000 | 0.4 | 0.4 | 1 | `select a from big1` |' "$out"
+
+# 13. 读不懂的记录要报数
+{ mkhdr 30.0 0; printf '# administrator command: Binlog Dump;\n'; mkhdr 0.5 0; printf 'select 1;\n'; } > "$TMP/adm.log"
+out="$(slow "$TMP/adm.log")"; rc=$?
+eq "13. 有一条管理命令、一条正常 → 退出 0" 0 "$rc"
+has "13. 汇总行写明跳过 1 条及原因" "跳过 1 条（管理命令" "$out"
+has "13. 正常那条仍在" '`select ?`' "$out"
+printf '# Time: x\n# User@Host: a\n# Query_time: 9.000000  Lock_time: 0.0 Rows_sent: 0  Rows_examined: 5\n' > "$TMP/hdronly.log"
+out="$(slow "$TMP/hdronly.log")"; rc=$?
+eq "13. 只有头没有语句 → 没有可排名的记录，退出 1" 1 "$rc"
+has "13. 说明跳过了 1 条、原因是只有头没有语句" "只有头没有语句" "$(cat "$TMP/err")"
+{ mkhdr 9.0 5; printf 'SELECT * FROM orders o JOIN items i ON i.oid=o.id WHERE o.status=1 AND'; } > "$TMP/trunc.log"
+out="$(slow "$TMP/trunc.log")"; rc=$?
+eq "13. 末条被截断也照常排名 → 退出 0" 0 "$rc"
+has "13. 并标出疑似截断" "疑似被截断" "$out"
+{ mkhdr 1.0; printf '/* 只有注释 */;\n'; mkhdr 2.0; printf 'select 2;\n'; } > "$TMP/blank.log"
+out="$(slow "$TMP/blank.log")"
+has "13. 空指纹（只剩注释）不进排名，并计入跳过" "跳过 1 条（语句为空" "$out"
+hasnt "13. 排名里没有空指纹行" '| `` |' "$out"
 
 # ───────────────────────── pdlc-explain.sh ─────────────────────────
 EX=bin/pdlc-explain.sh
