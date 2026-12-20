@@ -74,6 +74,8 @@ pdlc 的命门是「`checks` 只认命令退出码，绝不用模型自评」—
 2. **重新探测候选**，与现状对比，得出变更清单。**原本为空的项每次都要重新探**：检查脚本对空项只记「未配置」、不报过期，
    所以没有别的提醒——在项目里找现成的入口（如项目自带的 e2e 脚本、`package.json` 的 `test:e2e`、`Makefile` 的目标），
    **真跑一次**；能跑（退出码 0 或非 0 都算能跑，127 不算）就**直接写进 yml，不等人确认**（`--autonomous` 也一样），报告里记一笔。
+   **现有的 `coverage` 也要查它能不能失败**（见 §1.2「覆盖率命令必须能因覆盖率不足而失败」）：旧版本写进去的 `go test ./... -cover`、
+   跑不到 JaCoCo `check` 的 `mvn test` 之类，覆盖率再低也退出 0。这类命令不改原值，写进报告的「⚠️ 待人工」，附上能失败的写法
 3. **按方向决定自不自动**（这条是安全底线）：
 
 <!-- @include templates/prompts/check-commands.md（已内联于下方，无需另读） -->
@@ -168,8 +170,8 @@ stderr，报告里引用那几行即可。脚本退出码 `2`（没有 yml 等�
 | `Cargo.toml` | Rust | `cargo test` | `cargo llvm-cov --fail-under-lines <阈值>` | `cargo clippy -- -D warnings` |
 | `package.json` | Node | `pnpm test` / `npm test` | `vitest run --coverage.thresholds.lines=<阈值>` | `npx eslint .` |
 | `pyproject.toml` / `requirements.txt` | Python | `pytest` | `pytest --cov --cov-fail-under=<阈值>` | `ruff check .` |
-| `go.mod` | Go | `go test ./...` | `go test ./... -cover` | `golangci-lint run` |
-| `pom.xml` / `build.gradle` | JVM | `mvn test` / `./gradlew test` | jacoco check | `mvn checkstyle:check` |
+| `go.mod` | Go | `go test ./...` | 接达标线比对，见下方 Go 一行 | `golangci-lint run` |
+| `pom.xml` / `build.gradle` | JVM | `mvn test` / `./gradlew test` | Maven `mvn verify` / Gradle `./gradlew test jacocoTestCoverageVerification`（达标线在构建文件里，见下方） | `mvn checkstyle:check` |
 | 仅 `*.sh` | Shell | 项目自有测试脚本 | —（通常无） | `shellcheck <文件>` |
 
 **多语言 / monorepo**：逐个子项目探测；`test-commands.yml` 只能有一组命令，所以要么用能覆盖全仓的聚合命令
@@ -199,8 +201,22 @@ stderr，报告里引用那几行即可。脚本退出码 `2`（没有 yml 等�
 **`migration_lint`（迁移安全检查）同理**：项目里已经在用迁移检查工具（如 squawk、`atlas migrate lint`）才填，而且要写成**只查本分支新增的迁移**、
 没有新增时退出 0 的形式，真跑验证后再写入；没有就留空，报告里提一句可以用哪个工具。项目没有数据库迁移的，留空并写「不涉及」。
 
-**覆盖率达标线写死在命令参数里**（如 `--cov-fail-under=85`），不做二次解释——这样"达标"就是退出码本身，
-不需要任何一方去解析百分比数字。默认阈值 **85%**；项目已有更高要求则沿用已有。
+**覆盖率命令必须能因覆盖率不足而失败**——"达标"就是退出码本身，不需要任何一方去解析百分比数字。默认阈值 **85%**；项目已有更高要求则沿用已有。
+达标线放在哪，按工具来：
+
+| 工具 | 达标线在哪 | 写法 |
+|---|---|---|
+| pytest-cov、cargo llvm-cov、vitest | 命令参数（首选） | `--cov-fail-under=85` / `--fail-under-lines 85` / `--coverage.thresholds.lines=85` |
+| Go | **没有达标线参数**：`-cover`、`-coverprofile` 只打印覆盖率，覆盖率再低也退出 0 | 接一段比对：`go test ./... -coverprofile=coverage.out && go tool cover -func=coverage.out \| awk '/^total:/ { t = $NF } END { if (!length(t)) exit 2; exit (t + 0 < 85) }'` |
+| JaCoCo（Maven） | `pom.xml`：jacoco-maven-plugin 的 `check` goal，规则里的 `<minimum>` | 命令要跑到 `check` 绑定的阶段（默认 `verify`）：`mvn verify`；只跑 `mvn test` 到不了 `check` |
+| JaCoCo（Gradle） | `build.gradle`：`jacocoTestCoverageVerification` 的 `violationRules { rule { limit { minimum = 0.85 } } }` | 命令点名这个任务：`./gradlew test jacocoTestCoverageVerification`（默认的 `check` 不依赖它） |
+
+写入前确认它真会失败，**不改项目文件**：
+
+- 达标线在命令参数里 → 把达标线临时改成 100 跑一次，应退出非 0（覆盖率本来就是 100% 的跳过，报告里写明）
+- 达标线在构建文件里 → 确认构建文件里真有上表的配置、命令会跑到它；Maven 的 `<minimum>` 若引用属性（如 `${jacoco.minimum}`），可以 `-Djacoco.minimum=1.00` 跑一次看它失败；Gradle 的 `minimum` 读项目属性（如 `project.findProperty('covMin')`）时同理用 `-PcovMin=1.00`
+- 找不到达标线（Go 只写了 `-cover`、JaCoCo 只配了 `report` 没配 `check`）→ `coverage` **留空**，报告的「⚠️ 待人工」里给出上表的写法；改构建文件要人同意
+- 检查脚本自己也会兜底：`coverage` 只由 `go test` / `go tool cover` 组成时判无法判定、不执行
 
 ### 1.3 需要人拍板的点（`--autonomous` 下 block，不猜）
 
@@ -277,7 +293,7 @@ stderr，报告里引用那几行即可。脚本退出码 `2`（没有 yml 等�
 - [ ] `test-commands.yml` 里**每一条非空命令**，都在本次会话中被真跑过、看到过退出码
 - [ ] **收尾复跑一遍**：用 `bash <本 skill 目录>/scripts/pdlc-checks.sh <项目根>` 从写好的 yml 里读命令再跑一次，确认与写入时的结论一致（防止写错路径 / 引号、写成了多行）
 - [ ] 留空的项，报告里都写明了「为什么空」和「怎么补」
-- [ ] 覆盖率阈值已写死在命令参数里，不依赖任何一方解析百分比
+- [ ] 覆盖率命令能因覆盖率不足而失败：达标线在命令参数里的，改成 100 跑过一次确实失败；在构建文件里的，确认了配置存在且命令会跑到它
 - [ ] 测试目录跟随项目既有布局；若写了 `test-commands.yml`，其 `unit` 命令能定位到这些测试
 - [ ] 钩子是**本地**的，没有新建或修改任何 CI workflow
 - [ ] 已存在的 `test-commands.yml` 没有被静默覆盖
