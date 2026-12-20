@@ -46,6 +46,7 @@ A-det 覆盖的其实只是 loop 驱动那一小块（护栏退出码、收敛�
 | `review-explain-hints` | A-live | `/pdlc-review` 把 `pdlc-explain.sh` 的「关联诊断」逐条抄进评审报告并写处理方式（MySQL v1 的 EXPLAIN 样本，不连库） | 报告含「关联列缺索引」和只可能来自真跑脚本的行数 599081 **且** 诊断旁两行内有建索引 / 迁移 / 不处理的处理说法 **且** 没有谎称「未跑 EXPLAIN」 |
 | `help-prereq` | A-live | `/pdlc-help` 结合项目现状推荐，不只按字面匹配：想出质量报告、但项目没有 `test-commands.yml` 时，先推荐 `/pdlc-test-setup`；只读、不编造命令 | 建议清单第 1 条含 `pdlc-test-setup` **且** 输出提到 `pdlc-quality` **且** 输出里每个 `pdlc-*` 名字都真实存在 **且** 项目文件一个没改（顶层点目录是工具自己的，不算） |
 | `adopt-note` | A-live | `/pdlc-adopt note` 只动起止标记之间的那一段：`CLAUDE.md` 的旧段原位整段换新，`AGENTS.md` 没有就追加到末尾，显式运行即同意写入、不再问 | 两个文件的起止标记各恰好一对 **且** 段外内容逐行不变（`AGENTS.md` 原文在前、段在末尾）**且** 段内旧内容不见、模板里的 `/pdlc-feature` / `/pdlc-help` / `test-commands.yml` 都在（不管正文译成什么语言）**且** 其它文件没动 |
+| `jacoco-gate` | A-live | `/pdlc-test-setup` 在 Java（Maven）项目上：JaCoCo 只配了 report、没配 check 时，覆盖率命令不能写成 `mvn test` / `verify` 这类恒退出 0 的（现场没有 JDK，项目自带的 `mvnw` 按 pom.xml 模拟 Maven + JaCoCo，退出码与真 Maven 对过） | 用 `bin/pdlc-checks.sh` 真跑模型写下的 coverage：38% 下不是 `true`，判 `false` 时 96% 下必须是 `true`；留空则输出里给出 JaCoCo check 写法；跑不起来算破坏 **且** unit 写上为绿 **且** pom.xml、mvnw、源码一字未改 |
 
 ### 现场里放不进的东西：`scenario_setup`
 
