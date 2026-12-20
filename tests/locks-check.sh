@@ -364,6 +364,9 @@ LIST OF TRANSACTIONS FOR EACH SESSION:
 0 lock struct(s), heap size 1128, 0 row lock(s)
 ---TRANSACTION 562947667523208, not started
 0 lock struct(s), heap size 1128, 0 row lock(s)
+----------------------------
+END OF INNODB MONITOR OUTPUT
+============================
 SAMPLE_EOF
 
 # MySQL 8.4：插入意向锁等间隙锁的死锁 + 空闲长事务 + 锁等待（截到 TRANSACTIONS 段为止）
@@ -467,6 +470,9 @@ Record lock, heap no 6 PHYSICAL RECORD: n_fields 5; compact format; info bits 0
 ---TRANSACTION 1853, ACTIVE 13 sec
 2 lock struct(s), heap size 1128, 1 row lock(s)
 MySQL thread id 22, OS thread handle 281472162713344, query id 90 localhost root
+----------------------------
+END OF INNODB MONITOR OUTPUT
+============================
 SAMPLE_EOF
 
 # MySQL 8.4：mysql -e "SHOW ENGINE INNODB STATUS"（不带 \G，整段在一行里，换行是字面的 \n）
@@ -512,6 +518,9 @@ LIST OF TRANSACTIONS FOR EACH SESSION:
 0 lock struct(s), heap size 1128, 0 row lock(s)
 ---TRANSACTION 562948175853192, not started
 0 lock struct(s), heap size 1128, 0 row lock(s)
+----------------------------
+END OF INNODB MONITOR OUTPUT
+============================
 SAMPLE_EOF
 
 # MySQL 8.4 错误日志：innodb_print_all_deadlocks = ON、log_error_verbosity = 3，两次死锁
@@ -843,7 +852,281 @@ locks --bogus "$TMP/my_clean.txt" >/dev/null; eq "未知参数 → 退出 2" 2 "
 
 echo "Test: 只读、不连库"
 eq "脚本里没有连库的客户端调用（mysql / psql 命令）" 0 "$(sed 's/^[[:space:]]*//' "$LK" | grep -v '^#' | grep -cE '(^|[;&|(]|\$\() *(mysql|mysqlsh|psql|mariadb) +-')"
-eq "脚本可执行" 0 "$([ -x "$LK" ]; echo $?)"
+exec_ok=0; [ -x "$LK" ] || exec_ok=1
+eq "脚本可执行" 0 "$exec_ok"
+
+echo "Test: pdlc-locks.sh · 对抗审查补的问题"
+
+# ---- PostgreSQL：lock_timeout / NOWAIT / statement_timeout / transaction_timeout 取消或断开（PG19 真实输出，精简）
+cat > "$TMP/pg_lt.log" <<'SAMPLE_EOF'
+2026-12-20 03:41:49.104 UTC [296] LOG:  duration: 0.088 ms  statement: set lock_timeout='100ms';
+2026-12-20 03:41:49.211 UTC [296] ERROR:  canceling statement due to lock timeout
+2026-12-20 03:41:49.211 UTC [296] CONTEXT:  waiting for ShareLock on transaction 695
+	while updating tuple (0,8) in relation "a"
+2026-12-20 03:41:49.211 UTC [296] STATEMENT:  update a set v=2 where id=1;
+2026-12-20 03:41:51.605 UTC [289] LOG:  duration: 0.762 ms  statement: commit;
+SAMPLE_EOF
+out="$(locks "$TMP/pg_lt.log")"; rc=$?
+eq "lock timeout 取消 → 退出 1，不是 ✅" 1 "$rc"
+has "lock timeout 计为 1 个锁等待" "锁等待 1 个" "$out"
+has "列出被取消的语句" '`update a set v=2 where id=1;`' "$out"
+has "列出 CONTEXT 里等的锁" "ShareLock | transaction 695（a）" "$out"
+hasnt "有发现时不出现 ✅" "✅" "$out"
+
+cat > "$TMP/pg_nowait.log" <<'SAMPLE_EOF'
+2026-12-20 03:50:11.000 UTC [51] ERROR:  could not obtain lock on row in relation "a"
+2026-12-20 03:50:11.000 UTC [51] STATEMENT:  select * from a for update nowait
+SAMPLE_EOF
+out="$(locks "$TMP/pg_nowait.log")"; rc=$?
+eq "NOWAIT 拿不到锁 → 退出 1" 1 "$rc"
+has "NOWAIT 计为锁等待并列出语句" '`select * from a for update nowait`' "$out"
+has "NOWAIT 标明是 NOWAIT" "NOWAIT" "$out"
+has "NOWAIT 汇总 1 个锁等待" "锁等待 1 个" "$out"
+
+cat > "$TMP/pg_txto.log" <<'SAMPLE_EOF'
+2026-12-20 03:50:12.000 UTC [52] FATAL:  terminating connection due to transaction timeout
+SAMPLE_EOF
+out="$(locks "$TMP/pg_txto.log")"; rc=$?
+eq "transaction timeout 断开 → 退出 1" 1 "$rc"
+has "transaction timeout 计为长事务" "长事务 1 个" "$out"
+has "说明是 transaction_timeout" "transaction_timeout" "$out"
+
+cat > "$TMP/pg_stmto.log" <<'SAMPLE_EOF'
+2026-12-20 03:50:10.000 UTC [50] ERROR:  canceling statement due to statement timeout
+2026-12-20 03:50:10.000 UTC [50] CONTEXT:  while updating tuple (0,1) in relation "a"
+2026-12-20 03:50:10.000 UTC [50] STATEMENT:  update a set v=1
+SAMPLE_EOF
+out="$(locks "$TMP/pg_stmto.log")"; rc=$?
+eq "statement timeout 看不出是不是锁 → 退出 3" 3 "$rc"
+has "单列语句超时次数" "语句超时 1 次，看不出是不是锁" "$out"
+hasnt "不打 ✅" "✅" "$out"
+
+cat > "$TMP/pg_stmto_lock.log" <<'SAMPLE_EOF'
+2026-12-20 03:50:10.000 UTC [50] ERROR:  canceling statement due to statement timeout
+2026-12-20 03:50:10.000 UTC [50] CONTEXT:  waiting for ShareLock on transaction 700
+	while updating tuple (0,1) in relation "a"
+2026-12-20 03:50:10.000 UTC [50] STATEMENT:  update a set v=1
+SAMPLE_EOF
+out="$(locks "$TMP/pg_stmto_lock.log")"; rc=$?
+eq "statement timeout 的 CONTEXT 里有等锁信息 → 计为锁等待，退出 1" 1 "$rc"
+has "列出等的锁" "ShareLock | transaction 700（a）" "$out"
+
+# ---- MySQL：错误日志只剩头 / STATUS 在 TRANSACTIONS 段中途截断
+cat > "$TMP/my_hdr_only.log" <<'SAMPLE_EOF'
+2026-12-20T03:39:29.111800Z 0 [Note] [MY-012468] [InnoDB] Transactions deadlock detected, dumping detailed information.
+SAMPLE_EOF
+out="$(locks "$TMP/my_hdr_only.log")"; rc=$?
+eq "只有死锁头、内容被截断 → 退出 1，不是没有死锁" 1 "$rc"
+has "计 1 处死锁" "死锁 1 处" "$out"
+has "标明内容被截断" "内容被截断，看不到双方" "$out"
+hasnt "不说没有死锁" "没有死锁记录" "$out"
+
+cat > "$TMP/my_tx_cut.txt" <<'SAMPLE_EOF'
+=====================================
+2026-12-20 03:41:22 281472700698368 INNODB MONITOR OUTPUT
+=====================================
+Per second averages calculated from the last 2 seconds
+------------------------
+TRANSACTIONS
+------------
+Trx id counter 1934
+Purge done for trx's n:o < 1933 undo n:o < 0 state: running but idle
+History list length 5
+LIST OF TRANSACTIONS FOR EACH SESSION:
+SAMPLE_EOF
+out="$(locks "$TMP/my_tx_cut.txt")"; rc=$?
+eq "STATUS 在 TRANSACTIONS 段中途截断（没有结尾标记）→ 退出 3" 3 "$rc"
+has "提示输出不完整" "输出不完整" "$out"
+hasnt "不打 ✅" "✅" "$out"
+
+# ---- PostgreSQL：本地化日志里混一行英文 LOG:
+cat > "$TMP/pg_zh_mixed.log" <<'SAMPLE_EOF'
+2026-12-20 03:38:24.874 CST [106] 错误:  检测到死锁
+2026-12-20 03:38:24.874 CST [106] 详细信息:  进程106等待在事务675上的ShareLock; 由进程99阻塞.
+	进程99等待在事务676上的ShareLock; 由进程106阻塞.
+2026-12-20 03:38:25.000 CST [1] LOG:  checkpoint complete
+SAMPLE_EOF
+out="$(locks "$TMP/pg_zh_mixed.log")"; rc=$?
+eq "中文日志混一行英文 LOG: → 退出 3，不是 ✅" 3 "$rc"
+has "提示把 lc_messages 设为 C" "lc_messages" "$out"
+hasnt "不打 ✅" "✅" "$out"
+cat > "$TMP/pg_fr_mixed.log" <<'SAMPLE_EOF'
+2026-12-20 03:38:24.874 CET [106] ERREUR:  deadlock detected
+2026-12-20 03:38:25.000 CET [1] LOG:  checkpoint complete
+SAMPLE_EOF
+locks "$TMP/pg_fr_mixed.log" >/dev/null; eq "法文严重级别 ERREUR 混英文 LOG: → 退出 3" 3 "$?"
+
+# ---- MySQL 死锁：「无索引」提示只在锁所在的表等于语句的表时才给
+cat > "$TMP/my_dl4.log" <<'SAMPLE_EOF'
+2026-12-20T03:39:55.707680Z 0 [Note] [MY-012468] [InnoDB] Transactions deadlock detected, dumping detailed information.
+2026-12-20T03:39:55.707735Z 0 [Note] [MY-012469] [InnoDB]  *** (1) TRANSACTION:
+TRANSACTION 1917, ACTIVE 1 sec starting index read
+mysql tables in use 1, locked 1
+LOCK WAIT 4 lock struct(s), heap size 1128, 6 row lock(s), undo log entries 1
+MySQL thread id 57, OS thread handle 1, query id 286 localhost root updating
+update t2 set v=5 where id=1
+2026-12-20T03:39:55.707773Z 0 [Note] [MY-012469] [InnoDB]  *** (1) HOLDS THE LOCK(S):
+RECORD LOCKS space id 6 page no 4 n bits 72 index PRIMARY of table `audit`.`t1` trx id 1917 lock_mode X
+Record lock, heap no 1 PHYSICAL RECORD: n_fields 1; compact format; info bits 0
+
+Record lock, heap no 2 PHYSICAL RECORD: n_fields 5; compact format; info bits 0
+
+Record lock, heap no 3 PHYSICAL RECORD: n_fields 5; compact format; info bits 0
+
+2026-12-20T03:39:55.708216Z 0 [Note] [MY-012469] [InnoDB]  *** (1) WAITING FOR THIS LOCK TO BE GRANTED:
+RECORD LOCKS space id 7 page no 4 n bits 72 index PRIMARY of table `audit`.`t2` trx id 1917 lock_mode X locks rec but not gap waiting
+Record lock, heap no 2 PHYSICAL RECORD: n_fields 4; compact format; info bits 0
+
+2026-12-20T03:39:55.708326Z 0 [Note] [MY-012469] [InnoDB]  *** (2) TRANSACTION:
+TRANSACTION 1920, ACTIVE 1 sec starting index read
+mysql tables in use 1, locked 1
+LOCK WAIT 4 lock struct(s), heap size 1128, 2 row lock(s), undo log entries 1
+MySQL thread id 58, OS thread handle 2, query id 287 localhost root updating
+update t1 set v=6 where v=0
+2026-12-20T03:39:55.708413Z 0 [Note] [MY-012469] [InnoDB]  *** (2) HOLDS THE LOCK(S):
+RECORD LOCKS space id 7 page no 4 n bits 72 index PRIMARY of table `audit`.`t2` trx id 1920 lock_mode X locks rec but not gap
+Record lock, heap no 2 PHYSICAL RECORD: n_fields 4; compact format; info bits 0
+
+2026-12-20T03:39:55.708515Z 0 [Note] [MY-012469] [InnoDB]  *** (2) WAITING FOR THIS LOCK TO BE GRANTED:
+RECORD LOCKS space id 6 page no 4 n bits 72 index PRIMARY of table `audit`.`t1` trx id 1920 lock_mode X waiting
+Record lock, heap no 2 PHYSICAL RECORD: n_fields 5; compact format; info bits 0
+
+2026-12-20T03:39:55.708639Z 0 [Note] [MY-012469] [InnoDB] *** WE ROLL BACK TRANSACTION (2)
+SAMPLE_EOF
+out="$(locks "$TMP/my_dl4.log")"; rc=$?
+eq "两方死锁样本 → 退出 1" 1 "$rc"
+hasnt "更早语句的锁不算到当前语句 t2 头上" '`update t2 set v=5 where id=1` 的条件是等值' "$out"
+has "写明这把锁来自该事务更早的语句" "来自该事务更早的语句" "$out"
+has "语句表与锁的表相同（t1 无索引）仍给建索引建议" "给 t1(v) 建索引" "$out"
+hasnt "不给 t1(id) 建索引的错误建议" "给 t1(id) 建索引" "$out"
+
+# ---- PostgreSQL：同一进程、同一锁对象先后两次等待各算一条
+cat > "$TMP/pg_rewait.log" <<'SAMPLE_EOF'
+2026-12-20 03:40:00.000 UTC [50] LOG:  process 50 still waiting for AccessExclusiveLock on relation 16384 of database 5 after 1000.100 ms
+2026-12-20 03:40:00.000 UTC [50] DETAIL:  Process holding the lock: 60. Wait queue: 50.
+2026-12-20 03:40:00.000 UTC [50] STATEMENT:  alter table a add column x int
+2026-12-20 03:40:03.000 UTC [50] LOG:  process 50 acquired AccessExclusiveLock on relation 16384 of database 5 after 3000.500 ms
+2026-12-20 03:40:03.000 UTC [50] STATEMENT:  alter table a add column x int
+2026-12-20 03:50:00.000 UTC [50] LOG:  process 50 still waiting for AccessExclusiveLock on relation 16384 of database 5 after 1000.100 ms
+2026-12-20 03:50:00.000 UTC [50] DETAIL:  Process holding the lock: 77. Wait queue: 50.
+2026-12-20 03:50:00.000 UTC [50] STATEMENT:  alter table a add column y int
+2026-12-20 03:50:10.000 UTC [50] ERROR:  canceling statement due to lock timeout
+2026-12-20 03:50:10.000 UTC [50] STATEMENT:  alter table a add column y int
+SAMPLE_EOF
+out="$(locks "$TMP/pg_rewait.log")"; rc=$?
+eq "同一进程两次等待 → 退出 1" 1 "$rc"
+has "两次等待各算一条，计数为 2" "锁等待 2 个" "$out"
+has "第一次等待的持锁进程与语句不被第二次覆盖" '| 60 | `alter table a add column x int` |' "$out"
+has "第二次等待的持锁进程与语句" '| 77 | `alter table a add column y int` |' "$out"
+
+# ---- MySQL 多行语句中间有空行
+cat > "$TMP/my_ml.log" <<'SAMPLE_EOF'
+2026-12-20T03:39:29.111800Z 0 [Note] [MY-012468] [InnoDB] Transactions deadlock detected, dumping detailed information.
+2026-12-20T03:39:29.112480Z 0 [Note] [MY-012469] [InnoDB]  *** (1) TRANSACTION:
+TRANSACTION 1899, ACTIVE 2 sec starting index read
+mysql tables in use 1, locked 1
+LOCK WAIT 3 lock struct(s), heap size 1128, 2 row lock(s), undo log entries 1
+MySQL thread id 47, OS thread handle 1, query id 223 localhost root updating
+update t1 set v=1
+
+ where id=2
+
+2026-12-20T03:39:29.112651Z 0 [Note] [MY-012469] [InnoDB]  *** (1) HOLDS THE LOCK(S):
+RECORD LOCKS space id 6 page no 4 n bits 72 index PRIMARY of table `audit`.`t1` trx id 1899 lock_mode X locks rec but not gap
+Record lock, heap no 2 PHYSICAL RECORD: n_fields 5; compact format; info bits 0
+
+2026-12-20T03:39:29.112928Z 0 [Note] [MY-012469] [InnoDB]  *** (1) WAITING FOR THIS LOCK TO BE GRANTED:
+RECORD LOCKS space id 6 page no 4 n bits 72 index PRIMARY of table `audit`.`t1` trx id 1899 lock_mode X locks rec but not gap waiting
+Record lock, heap no 3 PHYSICAL RECORD: n_fields 5; compact format; info bits 0
+
+2026-12-20T03:39:29.113009Z 0 [Note] [MY-012469] [InnoDB]  *** (2) TRANSACTION:
+TRANSACTION 1900, ACTIVE 1 sec starting index read
+mysql tables in use 1, locked 1
+LOCK WAIT 3 lock struct(s), heap size 1128, 2 row lock(s), undo log entries 1
+MySQL thread id 48, OS thread handle 2, query id 224 localhost root updating
+update t1 set v=2 where id=1
+2026-12-20T03:39:29.113035Z 0 [Note] [MY-012469] [InnoDB]  *** (2) HOLDS THE LOCK(S):
+RECORD LOCKS space id 6 page no 4 n bits 72 index PRIMARY of table `audit`.`t1` trx id 1900 lock_mode X locks rec but not gap
+Record lock, heap no 3 PHYSICAL RECORD: n_fields 5; compact format; info bits 0
+
+2026-12-20T03:39:29.113110Z 0 [Note] [MY-012469] [InnoDB]  *** (2) WAITING FOR THIS LOCK TO BE GRANTED:
+RECORD LOCKS space id 6 page no 4 n bits 72 index PRIMARY of table `audit`.`t1` trx id 1900 lock_mode X locks rec but not gap waiting
+Record lock, heap no 2 PHYSICAL RECORD: n_fields 5; compact format; info bits 0
+
+2026-12-20T03:39:29.113222Z 0 [Note] [MY-012469] [InnoDB] *** WE ROLL BACK TRANSACTION (2)
+SAMPLE_EOF
+out="$(locks "$TMP/my_ml.log")"; rc=$?
+eq "多行语句 → 退出 1" 1 "$rc"
+has "空行不截断语句" '`update t1 set v=1 where id=2`' "$out"
+
+# ---- MySQL 把中文表名按 latin1（实为 cp1252）打出（乱码）→ 还原
+sed 's/`t1`/`@@TBL@@`/g' "$TMP/my_ml.log" | sed "s/@@TBL@@/$(printf '\303\250\302\256\302\242\303\245\302\215\342\200\242')/g" > "$TMP/my_zhtbl.log"
+out="$(locks "$TMP/my_zhtbl.log")"; rc=$?
+eq "乱码表名的日志 → 退出 1" 1 "$rc"
+has "乱码表名还原成订单" "订单.PRIMARY" "$out"
+hasnt "不再出现乱码" "è®¢" "$out"
+# 本来就是合法 UTF-8 的名字（如 café）不能被误还原
+sed 's/`t1`/`café`/g' "$TMP/my_ml.log" > "$TMP/my_cafe.log"
+out="$(locks "$TMP/my_cafe.log")"
+has "不该还原的名字原样保留" "café.PRIMARY" "$out"
+
+# ---- 文件名含 = 不被 awk 当成变量赋值
+mkdir "$TMP/eqdir"; cp "$TMP/my_ml.log" "$TMP/eqdir/x=1"; cp "$TMP/pg_lt.log" "$TMP/eqdir/y=2"
+out="$(cd "$TMP/eqdir" && "$BASH_BIN" "$SCRIPT_DIR/$LK" x=1 2>&1)"; rc=$?
+eq "文件名 x=1 → 照常读，退出 1" 1 "$rc"
+has "文件名 x=1 读到了死锁" "### 死锁 1" "$out"
+out="$(cd "$TMP/eqdir" && "$BASH_BIN" "$SCRIPT_DIR/$LK" y=2 2>&1)"; rc=$?
+eq "PostgreSQL 日志文件名含 = → 退出 1" 1 "$rc"
+
+# ---- CRLF 的 STATUS 输出
+awk '{ printf "%s\r\n", $0 }' "$TMP/my_clean.txt" > "$TMP/my_clean_crlf.txt"
+out="$(locks "$TMP/my_clean_crlf.txt")"; rc=$?
+eq "CRLF 的 STATUS 输出 → 照常识别，退出 0" 0 "$rc"
+hasnt "CRLF 不被判成没有 TRANSACTIONS 段" "没有 TRANSACTIONS 段" "$out"
+awk '{ printf "%s\r\n", $0 }' "$TMP/my_order.txt" > "$TMP/my_order_crlf.txt"
+locks "$TMP/my_order_crlf.txt" >/dev/null; eq "CRLF 的死锁 STATUS → 退出 1" 1 "$?"
+
+# ---- 轮转截断、缺死锁开头的错误日志
+cat > "$TMP/my_rot_half.log" <<'SAMPLE_EOF'
+TRANSACTION 1899, ACTIVE 2 sec starting index read
+mysql tables in use 1, locked 1
+LOCK WAIT 3 lock struct(s), heap size 1128, 2 row lock(s), undo log entries 1
+MySQL thread id 47, OS thread handle 1, query id 223 localhost root updating
+update t1 set v=1 where id=2
+2026-12-20T03:39:29.112651Z 0 [Note] [MY-012469] [InnoDB]  *** (1) HOLDS THE LOCK(S):
+RECORD LOCKS space id 6 page no 4 n bits 72 index PRIMARY of table `audit`.`t1` trx id 1899 lock_mode X locks rec but not gap
+Record lock, heap no 2 PHYSICAL RECORD: n_fields 5; compact format; info bits 0
+
+2026-12-20T03:39:29.113222Z 0 [Note] [MY-012469] [InnoDB] *** WE ROLL BACK TRANSACTION (2)
+SAMPLE_EOF
+out="$(locks "$TMP/my_rot_half.log")"; rc=$?
+eq "缺死锁开头的日志 → 退出 3" 3 "$rc"
+has "说明死锁记录的开头不在这份日志里" "死锁记录的开头不在这份日志里" "$out"
+has "提到可能被轮转截断" "轮转截断" "$out"
+hasnt "不再把原因说成 log_error_verbosity 不到 3" "log_error_verbosity 不到 3" "$out"
+
+# ---- PostgreSQL 死锁记录截断在 DETAIL 第一行之后
+cat > "$TMP/pg_trunc2.log" <<'SAMPLE_EOF'
+2026-12-20 03:38:24.874 UTC [106] ERROR:  deadlock detected
+2026-12-20 03:38:24.874 UTC [106] DETAIL:  Process 106 waits for ShareLock on transaction 675; blocked by process 99.
+SAMPLE_EOF
+out="$(locks "$TMP/pg_trunc2.log")"; rc=$?
+eq "截断的 PostgreSQL 死锁 → 仍是死锁，退出 1" 1 "$rc"
+has "标出记录不完整" "记录不完整" "$out"
+hasnt "空语句不显示空反引号" '``' "$out"
+has "语句缺失写（未记录）" "（未记录）" "$out"
+
+# ---- csvlog / jsonlog 退出 3，并提示改用 stderr 文本格式
+cat > "$TMP/pg_csv.csv" <<'SAMPLE_EOF'
+2026-12-20 03:38:24.874 UTC,"postgres","postgres",106,"[local]",6a0b,3,"UPDATE",2026-12-20 03:38:20 UTC,5/12,676,ERROR,40P01,"deadlock detected","Process 106 waits for ShareLock on transaction 675; blocked by process 99.",,,,,,,"psql","client backend",,0
+SAMPLE_EOF
+out="$(locks "$TMP/pg_csv.csv")"; rc=$?
+eq "csvlog → 退出 3" 3 "$rc"
+has "csvlog 提示改用 stderr 文本格式" "log_destination = 'stderr'" "$out"
+printf '%s\n' '{"timestamp":"2026-12-20 03:38:24.874 UTC","pid":106,"error_severity":"ERROR","message":"deadlock detected"}' > "$TMP/pg_json.json"
+out="$(locks "$TMP/pg_json.json")"; rc=$?
+eq "jsonlog → 退出 3" 3 "$rc"
+has "jsonlog 提示改用 stderr 文本格式" "log_destination = 'stderr'" "$out"
 
 echo ""
 echo "Final: ${pass} passed, ${fail} failed"
