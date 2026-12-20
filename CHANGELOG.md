@@ -15,6 +15,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Windows 换行（CRLF）的配置文件被读错**：Windows 上 git 默认把检出的文件转成 CRLF。`test-commands.yml` 每一项都带着行尾的回车去执行，报 `command not found`，全判「无法判定」，提示还把人引去 `/pdlc-test-setup --refresh`（重跑也解决不了）；`pdlc-hooks.yml` 里的 `state_write_guard: on` 被读成 `on\r`，护栏悄悄没开，也没有提示。两个脚本读每一行时先去掉行尾的 `\r`——按 YAML 规范 CRLF 本来就只是换行。测试补了 CRLF 样例，两边的 YAML 对照也加了 CRLF 写法
 
+三个 SQL 诊断脚本做了一轮对抗审查：每个脚本交给一个只拿到代码的 agent，在 MySQL 8.4、PostgreSQL 17 / 19 上真跑出约 185 份样本去找错，共查出 35 处问题，全部按「先写失败的测试再改」修掉。共同的毛病是遇到没见过的写法就当成没问题；修好后，读不懂或读不全的输入都判「无法判定」。
+
+- **`pdlc-explain.sh`**
+  - MySQL v2 计划的根节点本身就是扫描或排序节点时，整个节点被跳过：5 万行的 `select * from a` 报 ✅
+  - PostgreSQL 分区表每个分区都低于阈值，被当成小表忽略：50 个分区合计 4.5 万行报 ✅。现在同一个 Append 下的分区扫描合计判断，写明「N 个分区合计 X 行」
+  - 文件里混着 SHOW WARNINGS 输出时报 ✅。现在只有整份都是 SHOW WARNINGS 才按 warnings 读，否则退出 3
+  - MySQL v2 的单表 UPDATE / DELETE 计划读不懂也报 ✅，现在退出 3，提示改用 v1 格式
+  - v1 窗口函数的排序没报
+  - 不带 ANALYZE 时，直接位于 LIMIT 下的扫描被报成全表扫描，现在判无法判定
+  - 另外修了三处：阈值传超长数字、表格里文件名带 `|`、不支持 `<(cmd)` / `/dev/stdin`
+- **`pdlc-slowlog.sh`**
+  - PostgreSQL 扩展协议的 parse / bind 耗时被丢掉，预编译语句（JDBC 等）排名错
+  - 只按第一个文件判格式：混给两种格式时另一种被静默丢弃，第一个文件为空时整个退出。现在逐个文件判，空文件跳过，格式不一致报错
+  - MySQL 多行 SQL 中间以 `# ` 开头的注释行把语句截断，`--sample` 取出的原句丢了 WHERE；`#` 行尾注释没剥离，`--sample` 折成一行后后半截被注释吞掉（现在保留原始换行）
+  - CRLF 日志把同一语句拆成两种指纹
+  - csvlog / jsonlog 被当成文本读，给出看似正常的排名；现在报不支持
+  - 字符串里有 `/*`、块注释里有 `--` 时吞掉大片 SQL（现在按引号与注释状态逐字扫描）
+  - 2 MB 单条语句从约 56 秒降到约 8 秒（原来是二次方复杂度）
+  - 十六进制、科学计数、MySQL 双引号字符串、PostgreSQL 的 `$$…$$` 没归一；PostgreSQL 标准字符串里的反斜杠被当成转义
+  - 亚毫秒级排名错
+  - 读不懂的记录（管理命令、只有头、空语句、末尾截断）现在在汇总里报数
+- **`pdlc-locks.sh`**
+  - PostgreSQL 的锁超时、NOWAIT 失败、事务超时没认出来，报 ✅
+  - 错误日志只剩死锁开头一行、`SHOW ENGINE INNODB STATUS` 截断在半截时，报 ✅
+  - 本地化（如中文）的 PostgreSQL 日志混一行英文时报 ✅，现在退出 3 并提示设 `lc_messages = 'C'`
+  - 死锁里「缺索引」的提示把事务里更早语句加的锁算到当前语句上
+  - 同一进程对同一对象的两次锁等待被并成一条，字段互相串
+  - 多行语句里有空行被截断
+  - 中文表名乱码没有还原
+  - 文件名含 `=` 时挂起
+  - CRLF 的状态输出被误判
+  - 几处提示把原因说错
+
 ### Changed
 
 - 使用手册写明 `test-commands.yml` 只认单行写法、读不准记 `null`；循环一节写明运行记录里有插件版本
