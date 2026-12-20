@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # pdlc-locks.sh —— 读死锁、长事务与锁等待的现场输出，出 Markdown 摘要与对症建议（只读，不连数据库）
 #
-# 用法：bash pdlc-locks.sh [--long-tx-sec N] [--format auto|mysql|pg] <文件>...
+# 用法：bash pdlc-locks.sh [--long-tx-sec N] [--format auto|mysql|pg] [--all] <文件>...
 #
 #   mysql  MySQL / MariaDB 的 SHOW ENGINE INNODB STATUS 输出（\G 或 mysql -e 的转义单行都认），读
 #          LATEST DETECTED DEADLOCK（两个事务的语句、持有与等待的锁、回滚了谁）和 TRANSACTIONS（长事务、LOCK WAIT）；
@@ -11,6 +11,7 @@
 #          idle-in-transaction 与 transaction_timeout 超时断开的连接。csvlog / jsonlog 不认（用 log_destination = 'stderr'）
 #   auto   按内容判断（默认）
 #   --long-tx-sec N  MySQL 里 ACTIVE 达到 N 秒算长事务（默认 10）；PostgreSQL 日志不记事务时长，不受它影响
+#   --all            PostgreSQL 锁等待超过 20 次时默认按「等待的锁 + 表 + 语句」归并成一行一类；加它逐条列出
 #
 # 建议只在输出里看得出依据时才给（加锁顺序相反、等值条件却在主键上加 next-key 锁、插入意向锁等间隙锁、
 # 事务空闲却开着、外键检查等锁、改表结构等表锁），看不出就说看不出，不猜。
@@ -22,6 +23,7 @@ set -u
 
 LONG=10
 FORMAT=auto
+MAXROWS=20
 FILES=()
 
 usage() { sed -n '3,22p' "$0" | sed 's/^# \{0,1\}//' >&2; }
@@ -31,6 +33,7 @@ while [ $# -gt 0 ]; do
     case "$1" in
         --long-tx-sec) [ $# -ge 2 ] || die "--long-tx-sec 需要一个正整数"; LONG="$2"; shift 2 ;;
         --format) [ $# -ge 2 ] || die "--format 需要 auto / mysql / pg"; FORMAT="$2"; shift 2 ;;
+        --all) MAXROWS=0; shift ;;
         -h|--help) usage; exit 0 ;;
         --) shift; while [ $# -gt 0 ]; do FILES+=("$1"); shift; done ;;
         -*) usage; die "未知参数：$1" ;;
@@ -413,7 +416,7 @@ mysql_awk() {
 
 # ---------------------------------------------------------------- PostgreSQL
 pg_awk() {
-    awk '
+    awk -v maxrows="$MAXROWS" '
     function trim(s) { sub(/^[ \t]+/, "", s); sub(/[ \t\r]+$/, "", s); return s }
     function code(s) {
         gsub(/[ \t\n]+/, " ", s); s = trim(s); gsub(/\|/, "\\|", s)
@@ -574,16 +577,45 @@ pg_awk() {
         if (nw > 0) {
             print "### 锁等待（log_lock_waits）"
             print ""
-            print "| 进程 | 等待的锁 | 对象 | 等了多久 | 持锁进程 | 语句 |"
-            print "|---|---|---|---|---|---|"
             hints = ""; for (k in seen) delete seen[k]
-            for (i = 1; i <= nw; i++) {
-                ob = W_ob[i]
-                if (match(W_ctx[i], /in relation "[^"]+"/)) ob = ob "（" substr(W_ctx[i], RSTART + 13, RLENGTH - 14) "）"
-                if (W_tot[i] != "") d = W_tot[i] " ms 后拿到"
-                else if (W_ms[i] != "") d = "≥ " W_ms[i] " ms，日志里没有拿到锁的记录（超时、被取消或仍在等）" (W_can[i] != "" ? "；" W_can[i] : "")
-                else d = W_can[i]
-                print "| " W_pid[i] " | " W_lk[i] " | " ob " | " d " | " (W_by[i] != "" ? W_by[i] : "—") " | " (W_st[i] != "" ? code(W_st[i]) : "—") " |"
+            if (maxrows > 0 && nw > maxrows) {
+                # 次数多时逐条列没法看：同一把锁、同一张表、同一条语句归成一行
+                ng = 0
+                for (i = 1; i <= nw; i++) {
+                    tb = W_ob[i]; gsub(/[0-9]+/, "N", tb)
+                    if (match(W_ctx[i], /in relation "[^"]+"/)) tb = substr(W_ctx[i], RSTART + 13, RLENGTH - 14)
+                    key = W_lk[i] SUBSEP tb SUBSEP W_st[i]
+                    if (!(key in G)) { ng++; G[key] = ng; G_lk[ng] = W_lk[i]; G_tb[ng] = tb; G_st[ng] = W_st[i] }
+                    g = G[key]; G_n[g]++
+                    if (W_tot[i] != "") { G_ok[g]++; if (W_tot[i] + 0 > G_max[g] + 0) G_max[g] = W_tot[i] }
+                    else {
+                        G_no[g]++
+                        if (W_ms[i] != "" && W_ms[i] + 0 > G_nomax[g] + 0) G_nomax[g] = W_ms[i]
+                    }
+                }
+                print "共 " nw " 次，按等待的锁、表和语句归成 " ng " 类，次数多的在前（逐条列出加 --all）："
+                print ""
+                print "| 次数 | 等待的锁 | 表 / 对象 | 拿到锁的最长等了 | 没拿到（超时、被取消或仍在等） | 语句 |"
+                print "|---:|---|---|---|---|---|"
+                for (r = 1; r <= ng; r++) {
+                    b = 0
+                    for (g = 1; g <= ng; g++) if (!(g in G_done) && (b == 0 || G_n[g] > G_n[b])) b = g
+                    G_done[b] = 1
+                    no = G_no[b] + 0
+                    nod = (no == 0 ? "0" : no " 次" (G_nomax[b] != "" ? "，记到的最长 ≥ " G_nomax[b] " ms" : ""))
+                    print "| " G_n[b] " | " G_lk[b] " | " G_tb[b] " | " (G_max[b] != "" ? G_max[b] " ms" : "—") " | " nod " | " (G_st[b] != "" ? code(G_st[b]) : "—") " |"
+                }
+            } else {
+                print "| 进程 | 等待的锁 | 对象 | 等了多久 | 持锁进程 | 语句 |"
+                print "|---|---|---|---|---|---|"
+                for (i = 1; i <= nw; i++) {
+                    ob = W_ob[i]
+                    if (match(W_ctx[i], /in relation "[^"]+"/)) ob = ob "（" substr(W_ctx[i], RSTART + 13, RLENGTH - 14) "）"
+                    if (W_tot[i] != "") d = W_tot[i] " ms 后拿到"
+                    else if (W_ms[i] != "") d = "≥ " W_ms[i] " ms，日志里没有拿到锁的记录（超时、被取消或仍在等）" (W_can[i] != "" ? "；" W_can[i] : "")
+                    else d = W_can[i]
+                    print "| " W_pid[i] " | " W_lk[i] " | " ob " | " d " | " (W_by[i] != "" ? W_by[i] : "—") " | " (W_st[i] != "" ? code(W_st[i]) : "—") " |"
+                }
             }
             print ""
             row = 0
