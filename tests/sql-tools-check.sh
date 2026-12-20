@@ -238,12 +238,27 @@ DELETE FROM ledger_entries WHERE id = 7;
 SAMPLE_EOF
 out="$(slow "$TMP/my-lockwait.log")"; rc=$?
 eq "能解析 → 退出 0" 0 "$rc"
-has "等锁超时的 UPDATE 点明主要在等锁、带 1205 次数" "排名 1（等锁占 100%，2 次等锁超时 1205）" "$out"
+has "等锁超时的 UPDATE 点明主要在等锁、带 1205 次数" "排名 1（等锁占 100%，其中 2 次等锁超时 1205）" "$out"
 has "没有 1205、但 Lock_time 占大半的也算" "排名 2（等锁占 75%）" "$out"
 hasnt "扫全表的报表不算等锁" "排名 3（等锁" "$out"
 has "给出查谁挡住的办法" "SHOW ENGINE INNODB STATUS" "$out"
 hasnt "没有等锁的 MySQL 日志不出这条提示" "主要在等锁" "$(slow "$TMP/mysql.log" 2>/dev/null)"
 hasnt "PostgreSQL 日志不出这条提示" "主要在等锁" "$(slow "$TMP/pg17.log" 2>/dev/null)"
+# 对抗审查补的：999 次快执行 + 1 次超时，等锁不占大头，不能说成「主要在等锁」；Lock_time 比 Query_time 大时占比封顶
+{
+    i=0
+    while [ "$i" -lt 9 ]; do
+        printf '# Query_time: 0.050000  Lock_time: 0.000100 Rows_sent: 0  Rows_examined: 1 Thread_id: 9 Errno: 0\nUPDATE t SET n = n + 1 WHERE id = %d;\n' "$i"
+        i=$((i + 1))
+    done
+    printf '# Query_time: 0.300000  Lock_time: 0.000100 Rows_sent: 0  Rows_examined: 0 Thread_id: 9 Errno: 1205\nUPDATE t SET n = n + 1 WHERE id = 99;\n'
+    printf '# Query_time: 1.000000  Lock_time: 3.000000 Rows_sent: 0  Rows_examined: 0 Thread_id: 9 Errno: 0\nDELETE FROM u WHERE id = 1;\n'
+} > "$TMP/my-lockrare.log"
+out="$(slow "$TMP/my-lockrare.log")"
+has "Lock_time 大于 Query_time：占比封顶 100%" "排名 1（等锁占 100%）" "$out"
+hasnt "占比不会超过 100%" "等锁占 300%" "$out"
+hasnt "偶发一次超时不算主要在等锁" "排名 2（等锁" "$out"
+has "偶发超时单独提" "有过等锁超时（1205）：排名 2（1 次）" "$out"
 
 echo "Test: pdlc-slowlog.sh · 认不出与用错"
 printf 'hello\n' > "$TMP/junk.log"

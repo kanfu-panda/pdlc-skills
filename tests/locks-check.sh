@@ -822,7 +822,16 @@ has "只读错误日志：汇总不写长事务 0 个、锁等待 0 个" "❌ �
 hasnt "不写长事务 0 个" "长事务 0 个" "$out"
 has "说明长事务与锁等待去哪查" "错误日志只记死锁，不记长事务和锁等待" "$out"
 out="$(locks "$TMP/my_err_v3.log" "$TMP/my_clean.txt")"
-has "同时给了 InnoDB 状态：长事务与锁等待照常计数" "❌ 死锁 2 处、长事务 0 个、锁等待 0 个" "$out"
+has "同时给了 InnoDB 状态：长事务与锁等待照常计数，并写明错误日志那份没查" "❌ 死锁 2 处、长事务 0 个、锁等待 0 个（1 份 MySQL 错误日志不记录这两项，没有检查）" "$out"
+out="$(locks "$TMP/my_clean.txt")"
+has "只有 InnoDB 状态：不带没检查的说明" "✅ 没有死锁、长事务或锁等待" "$out"
+hasnt "只有 InnoDB 状态：不提错误日志" "份 MySQL 错误日志" "$out"
+# 对抗审查补的：最后一次死锁没写完（日志截断，没有 WE ROLL BACK）就接上读不全的明细，明细不能顶替那个事务的头
+grep -v 'WE ROLL BACK' "$TMP/my_err_v3.log" > "$TMP/my_err_cut.log"
+cat "$TMP/my_err_v2.log" >> "$TMP/my_err_cut.log"
+out="$(locks "$TMP/my_err_cut.log")"; rc=$?
+eq "截断的死锁后接读不全的明细 → 退出 1" 1 "$rc"
+has "读不全的明细照样单列" "另有 2 个事务的死锁明细" "$out"
 
 echo "Test: PostgreSQL · 服务器日志"
 before="$(cksum < "$TMP/pg.log")"

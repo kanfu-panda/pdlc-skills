@@ -10,13 +10,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **MySQL 错误日志里混着读不全的死锁时，锁检查不再少算**：MySQL 8.x 默认 `log_error_verbosity = 2`，死锁明细里的标题行和事务分隔被过滤掉；照提示调到 3 之后，同一份日志前面是没有分隔的旧记录、后面是完整的新记录。以前 `pdlc-locks.sh` 静默跳过前面那几次（或把它们并进最后一次死锁），汇总少报；现在单列「读不全的死锁明细」，汇总写「死锁不止 N 处」。只有读不全的记录时仍退出 3
-- **只给错误日志时，锁检查不再报「长事务 0 个、锁等待 0 个」**：MySQL 错误日志本来就不记这两项，写 0 等于说查过了没有。现在写「没有检查」，并说明去哪查（`SHOW ENGINE INNODB STATUS\G`、慢日志里等锁超时的语句）
+- **只给错误日志时，锁检查不再报「长事务 0 个、锁等待 0 个」**：MySQL 错误日志本来就不记这两项，写 0 等于说查过了没有。现在写「没有检查」，并说明去哪查（`SHOW ENGINE INNODB STATUS\G`、慢日志里等锁超时的语句）；和 InnoDB 状态、PostgreSQL 日志一起给时，汇总写明几份错误日志没查
 - **`/pdlc-test-setup` 不再把当前就红着的检查接进 git 钩子**：老项目覆盖率不到达标线时，coverage 接进 pre-push 后谁都推不上去。红着的项照样写进 `test-commands.yml`、各阶段照常按它判定，只是先不进钩子，报告里写明转绿后怎么加
 - **`/pdlc-test-setup` 要求连库测试的连接写进命令**：靠调用者 shell 里 `export` 的连接串时，推进脚本、git 钩子、外层循环各自的环境不同，同一条覆盖率命令在一处是 89%、另一处只有 35%（连库测试跳过、照样显示 passed）。现在把本地测试库的连接写进命令或它调用的脚本，找不到就在报告里写明「连库的测试没跑到」，不编
 
 ### Added
 
-- **慢查询汇总点名「主要在等锁」的语句**：MySQL 慢日志里 `Lock_time` 占总耗时一半以上，或开了 `log_slow_extra` 后 `Errno` 为 1205（等锁超时）的，`pdlc-slowlog.sh` 在表后单列，提示这类语句 EXPLAIN 看不出问题，要查的是谁挡住了它
+- **慢查询汇总点名「主要在等锁」的语句**：MySQL 慢日志里 `Lock_time` 占总耗时一半以上，或开了 `log_slow_extra` 后 `Errno` 为 1205（等锁超时）的，`pdlc-slowlog.sh` 在表后单列，提示这类语句 EXPLAIN 看不出问题，要查的是谁挡住了它。等锁不占大头、只是偶尔超时的另起一行，不说成「主要在等锁」；Lock_time 比 Query_time 还大时（8.0.28 起会出现）占比按 100% 算
 
 ### Changed
 

@@ -316,7 +316,7 @@ mysql_awk() {
         R_id[nt] = T_id
         R_q[nt] = T_q
     }
-    BEGIN { sec = ""; ndl = 0; nt = 0; nlong = 0; nwait = 0; nl = 0; dl_open = 0; T_open = 0; status_form = 0; norph = 0 }
+    BEGIN { sec = ""; ndl = 0; nt = 0; nlong = 0; nwait = 0; nl = 0; dl_open = 0; T_open = 0; status_form = 0; norph = 0; hdr_wait = 0 }
     {
         line = $0; sub(/\r$/, "", line)
         # 错误日志（log_error_verbosity = 3）：头部行带「时间 线程 [Note] [MY-…] [InnoDB] 」前缀，尾部有空格
@@ -330,7 +330,9 @@ mysql_awk() {
         # 死锁记录之外出现的「TRANSACTION N, ACTIVE」：log_error_verbosity 低于 3 时写进错误日志的死锁明细——
         # [Note] 级别的「Transactions deadlock detected」和「*** (1) TRANSACTION:」等分隔行被过滤掉了，只剩事务与锁的原始行。
         # 同一份日志里先低后高（照提示调高了 log_error_verbosity）时，前面这些不能悄悄跳过
-        if (line ~ /^TRANSACTION [0-9]+, ACTIVE/ && !(sec == "dl" && cur)) { norph++; next }
+        # 死锁里真正的事务头紧跟在「*** (N) TRANSACTION:」之后（hdr_wait）；上一次死锁没写完（日志截断、没有 WE ROLL BACK）时，
+        # 后面的孤立明细不能顶替那个事务的头
+        if (line ~ /^TRANSACTION [0-9]+, ACTIVE/ && !(sec == "dl" && hdr_wait)) { norph++; next }
         if (line == "LATEST DETECTED DEADLOCK") { dl_flush(); dl_reset(); dl_time = ""; sec = "dl"; want_time = 1; seen_dl = 1; next }
         if (line == "TRANSACTIONS") { dl_flush(); sec = "tx"; seen_tx = 1; next }
         if (line ~ /^(FILE I\/O|INSERT BUFFER AND ADAPTIVE HASH INDEX|LOG|BUFFER POOL AND MEMORY|ROW OPERATIONS|SEMAPHORES|LATEST FOREIGN KEY ERROR|END OF INNODB MONITOR OUTPUT)$/) {
@@ -340,7 +342,7 @@ mysql_awk() {
             if (line ~ /^-+$/) next
             if (want_time && line ~ /^[0-9][0-9][0-9][0-9]-/) { split(line, pp, " "); dl_time = pp[1] " " pp[2]; want_time = 0; next }
             if (match(line, /^\*\*\* \([0-9]+\) TRANSACTION:/)) {
-                cur = substr(line, 6, RLENGTH - 19) + 0; if (cur > ntx) ntx = cur; part = ""; inq = 0; next
+                cur = substr(line, 6, RLENGTH - 19) + 0; if (cur > ntx) ntx = cur; part = ""; inq = 0; hdr_wait = 1; next
             }
             if (match(line, /^\*\*\* \([0-9]+\) HOLDS THE LOCK/)) { part = "hold"; inq = 0; next }
             if (match(line, /^\*\*\* \([0-9]+\) WAITING FOR THIS LOCK/)) { part = "wait"; inq = 0; next }
@@ -350,7 +352,7 @@ mysql_awk() {
             if (!cur) next
             if (line ~ /^TRANSACTION [0-9]+, ACTIVE/) {
                 split(line, pp, /[ ,]+/); a = line; sub(/^.*ACTIVE( \(PREPARED\))? /, "", a); sub(/ sec.*$/, "", a)
-                D_hdr[cur] = pp[2] " · ACTIVE " a " 秒"; next
+                D_hdr[cur] = pp[2] " · ACTIVE " a " 秒"; hdr_wait = 0; next
             }
             if (match(line, /[0-9]+ row lock\(s\)/)) { D_hdr[cur] = D_hdr[cur] " · " substr(line, RSTART, RLENGTH - 12) " 个行锁"; next }
             if (line ~ /^MySQL thread id /) { inq = 1; next }
@@ -693,7 +695,7 @@ pg_awk() {
     }' < "$1"
 }
 
-unknown=0; total_dl=0; total_long=0; total_wait=0; total_stmt=0; total_orph=0; tx_checked=0
+unknown=0; total_dl=0; total_long=0; total_wait=0; total_stmt=0; total_orph=0; tx_checked=0; notx_files=0
 # 非英文的严重级别标签（lc_messages 不是 C 时 PostgreSQL 会按本地语言写，如「错误:」「日志:」「ERREUR:」）
 NONEN='(^|[] ])(错误|日志|致命错误|警告|详细信息|详情|语句|上下文|提示|錯誤|日誌|詳細資訊|エラー|ログ|ERREUR|FEHLER|ERRORE|ERRO|AVERTISSEMENT|WARNUNG|AVVISO|JOURNAL|REGISTRO|DÉTAIL|DETALLE|DETALHE|FATALE|致命的エラー):  '
 echo "锁与长事务诊断：${#FILES[@]} 个文件，MySQL 长事务阈值 ${LONG} 秒"
@@ -746,15 +748,18 @@ for f in "${FILES[@]}"; do
     fi
     grep -v '^@@COUNTS ' "$TMP/out" | cat -s
     total_dl=$((total_dl + c_dl)); total_long=$((total_long + c_long)); total_wait=$((total_wait + c_wait)); total_stmt=$((total_stmt + ${c_stmt:-0}))
-    total_orph=$((total_orph + ${c_orph:-0})); [ "${c_tx:-1}" = 1 ] && tx_checked=1
+    total_orph=$((total_orph + ${c_orph:-0}))
+    if [ "${c_tx:-1}" = 1 ]; then tx_checked=1; else notx_files=$((notx_files + 1)); fi
 done
 
 echo ""
 # 只读了 MySQL 错误日志（没有 InnoDB 状态、没有 PostgreSQL 日志）时，长事务与锁等待根本没被检查，不能写成 0
 NOTX="长事务、锁等待：MySQL 错误日志不记录，没有检查"
+# 同时给了能查长事务的文件（InnoDB 状态、PostgreSQL 日志）和 MySQL 错误日志时，0 个只代表前者，错误日志那几份照样没查
+PART=""; [ "$notx_files" -gt 0 ] && PART="（${notx_files} 份 MySQL 错误日志不记录这两项，没有检查）"
 if [ $((total_dl + total_long + total_wait)) -gt 0 ]; then
     if [ "$tx_checked" = 1 ]; then
-        echo "❌ 死锁 ${total_dl} 处、长事务 ${total_long} 个、锁等待 ${total_wait} 个"
+        echo "❌ 死锁 ${total_dl} 处、长事务 ${total_long} 个、锁等待 ${total_wait} 个${PART}"
     else
         echo "❌ 死锁 ${total_dl} 处（${NOTX}）"
     fi
@@ -770,7 +775,7 @@ if [ "$unknown" -gt 0 ] || [ "$total_stmt" -gt 0 ] || [ "$total_orph" -gt 0 ]; t
     exit 3
 fi
 if [ "$tx_checked" = 1 ]; then
-    echo "✅ 没有死锁、长事务或锁等待"
+    echo "✅ 没有死锁、长事务或锁等待${PART}"
 else
     echo "✅ 没有死锁（${NOTX}）"
 fi
