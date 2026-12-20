@@ -266,9 +266,9 @@ PostgreSQL 开 `log_lock_waits`，把服务器日志里 `deadlock detected` 前�
    ├── 03_development/
    ├── 04_testing/
    ├── 05_deployment/
-   └── 07_reviews/
+   └── 07_reviews/code/
    ```
-4. 逆向生成基线文档（详见下方）
+4. 逆向生成基线文档，并把扫描报告落盘（详见下方）
 5. 生成接入状态文件
 6. 输出生成结果摘要
 7. 问一句：「要不要往 `CLAUDE.md` / `AGENTS.md` 写一段本项目的 PDLC 用法说明，让之后的 AI 会话都按 PDLC 走？」
@@ -318,6 +318,13 @@ PostgreSQL 开 `log_lock_waits`，把服务器日志里 `deadlock detected` 前�
 - 包含：系统架构图（文本格式）、服务清单和职责、技术栈说明、服务间通信方式
 - **明确标注**：`> ⚠️ 架构描述基于代码结构推断，请核对补充`
 
+#### 扫描报告
+
+- 路径：`docs/07_reviews/code/ADOPTED-<项目名>-scan-report.md`（已存在就覆盖：它是这次扫描的结果，不是累积的记录）
+- 内容：与 `scan` 在终端输出的报告相同——项目概况、健康检查、给了 `--slow-log` / `--locks` 时的「四、慢查询 Top N」「五、死锁与长事务」
+- 慢查询只写排名和指纹，不贴带真实参数值的原句（与 scan 同一条规则）
+- 下面接入状态文件的「健康检查问题跟踪」表只列问题，细节与依据在这份报告里，表前写一行指向它
+
 #### 接入状态文件
 
 - 路径：`docs/00_standards/adopt-status.md`
@@ -336,6 +343,8 @@ PostgreSQL 开 `log_lock_waits`，把服务器日志里 `deadlock detected` 前�
 | order-service | ✅ | ✅ | ✅ | ✅ | ⚠️ 待补充 | 基线完成 |
 
 ## 健康检查问题跟踪
+
+详细依据见 `docs/07_reviews/code/ADOPTED-<项目名>-scan-report.md`。
 
 | # | 级别 | 位置 | 问题 | 状态 |
 |---|------|------|------|------|

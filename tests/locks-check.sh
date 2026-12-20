@@ -855,6 +855,48 @@ eq "脚本里没有连库的客户端调用（mysql / psql 命令）" 0 "$(sed '
 exec_ok=0; [ -x "$LK" ] || exec_ok=1
 eq "脚本可执行" 0 "$exec_ok"
 
+echo "Test: pdlc-locks.sh · PostgreSQL 锁等待多时按锁 + 表 + 语句归并"
+
+# 按真实 log_lock_waits 的行格式造：<n> 次 A（等 stock 的行锁，都拿到了，第 k 次等了 1000+k ms）+ 1 次 B（被 lock_timeout 取消）
+pg_waits() { # pg_waits <A 的次数>
+    awk -v n="$1" 'BEGIN {
+        for (k = 1; k <= n; k++) {
+            p = 1000 + k
+            printf "2026-12-20 09:19:%02d.100 UTC [%d] LOG:  process %d still waiting for ShareLock on transaction %d after 200.%03d ms\n", k % 60, p, p, 700 + k, k
+            printf "2026-12-20 09:19:%02d.100 UTC [%d] DETAIL:  Process holding the lock: 999. Wait queue: %d.\n", k % 60, p, p
+            printf "2026-12-20 09:19:%02d.100 UTC [%d] CONTEXT:  while locking tuple (0,%d) in relation \"stock\"\n", k % 60, p, k
+            printf "2026-12-20 09:19:%02d.100 UTC [%d] STATEMENT:  SELECT * FROM stock WHERE product_id = ANY($1) FOR UPDATE\n", k % 60, p
+            printf "2026-12-20 09:19:%02d.900 UTC [%d] LOG:  process %d acquired ShareLock on transaction %d after %d.500 ms\n", k % 60, p, p, 700 + k, 1000 + k
+        }
+        print "2026-12-20 09:20:00.000 UTC [2001] ERROR:  canceling statement due to lock timeout"
+        print "2026-12-20 09:20:00.000 UTC [2001] CONTEXT:  waiting for ShareLock on transaction 650"
+        print "\twhile updating tuple (0,9) in relation \"stock\""
+        print "2026-12-20 09:20:00.000 UTC [2001] STATEMENT:  UPDATE stock SET reserved = reserved + 1 WHERE product_id = 9"
+    }'
+}
+pg_waits 25 > "$TMP/pg_many.log"
+out="$(locks "$TMP/pg_many.log")"; rc=$?
+eq "26 次锁等待 → 退出 1" 1 "$rc"
+has "汇总行计数不受归并影响" "❌ 死锁 0 处、长事务 0 个、锁等待 26 个" "$out"
+has "超过 20 次 → 归并，并说明怎么逐条看" "共 26 次，按等待的锁、表和语句归成 2 类，次数多的在前（逐条列出加 --all）" "$out"
+has "同一条语句归成一行：次数、最长等待（取最大的那次）" '| 25 | ShareLock | stock | 1025.500 ms | 0 | `SELECT * FROM stock WHERE product_id = ANY($1) FOR UPDATE` |' "$out"
+has "没拿到的单列次数" '| 1 | ShareLock | stock | — | 1 次 | `UPDATE stock SET reserved = reserved + 1 WHERE product_id = 9` |' "$out"
+first="$(printf '%s\n' "$out" | grep -n '^| 25 |' | cut -d: -f1)"; second="$(printf '%s\n' "$out" | grep -n '^| 1 |' | cut -d: -f1)"
+ordered=1; [ -n "$first" ] && [ -n "$second" ] && [ "$first" -lt "$second" ] && ordered=0
+eq "次数多的排在前面" 0 "$ordered"
+hasnt "归并后不再逐条列进程" "| 1001 | ShareLock |" "$out"
+has "归并后仍给行锁等待的排查建议" "pg_blocking_pids" "$out"
+
+out="$(locks --all "$TMP/pg_many.log")"; rc=$?
+eq "--all：退出码不变" 1 "$rc"
+has "--all：逐条列出" "| 1025 | ShareLock | transaction 725（stock） | 1025.500 ms 后拿到 | 999 |" "$out"
+hasnt "--all：不归并" "归成" "$out"
+
+pg_waits 19 > "$TMP/pg_twenty.log"
+out="$(locks "$TMP/pg_twenty.log")"
+has "正好 20 次 → 照旧逐条列" "| 1019 | ShareLock |" "$out"
+hasnt "正好 20 次 → 不归并" "归成" "$out"
+
 echo "Test: pdlc-locks.sh · 对抗审查补的问题"
 
 # ---- PostgreSQL：lock_timeout / NOWAIT / statement_timeout / transaction_timeout 取消或断开（PG19 真实输出，精简）
