@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **行为评测补一个 Go 场景 `go-cover-gate`**：验 `/pdlc-test-setup` 在 Go 项目上不把只打印覆盖率的命令写进 coverage。Go 没有覆盖率达标线参数，`go test -cover` 覆盖率再低也退出 0；样本项目的 Makefile 里还有个名字像检查的 `make cover`，同样恒退出 0。判定直接用 `pdlc-checks.sh` 跑模型写下的命令：覆盖率 39.4% 时不能通过，补测到 100% 后必须通过；留空时输出里要给出 `go tool cover` 比对达标线的写法。场景要真 Go 工具链，机器上没有 go 时判环境抖动。Claude 臂实测 1/1 通过，写下的是 `go tool cover -func` 接 awk 比对 85% 的命令
+
 ## [1.7.38] - 2026-12-20
 
 Go / Java 推荐的覆盖率命令不会再虚报通过；推进、体检、循环驱动三个状态机脚本经过一轮对抗审查，修掉几十处「违反契约却报干净 / 照样推进」；PostgreSQL 锁等待多时按锁、表、语句归并，参数值不同的同一条语句并成一类；拿 Python + PostgreSQL 项目真跑全流程，修了接入报告位置和检查命令清库两处；跨平台行为评测修正提示词与评分口径，补 Java 评测场景；README 动图的录制素材进仓库，社交预览图重画。

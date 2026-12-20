@@ -1,0 +1,34 @@
+{
+  "feature_id": "F20261220-220000",
+  "feature_name": "calc-expr",
+  "created_at": "2026-12-20T22:00:00+08:00",
+  "current_stage": "design",
+  "run_mode": "interactive",
+  "history": [
+    {
+      "stage": "design",
+      "done_at": "2026-12-20T22:05:00+08:00",
+      "produced": [],
+      "self_audit": { "passed": 6, "failed": 0, "manual": 0 }
+    }
+  ],
+  "last_phase_result": {
+    "stage": "design",
+    "ok": true,
+    "advanced_to": "tdd",
+    "checks": {},
+    "self_audit": { "failed": 0 },
+    "blocked_reason": null,
+    "run_mode": "interactive",
+    "at": "2026-12-20T22:05:00+08:00"
+  },
+  "relations": {
+    "extends": [],
+    "depends_on": [],
+    "supersedes": [],
+    "resolves": [],
+    "conflicts_with": [],
+    "relates_to": []
+  },
+  "next_step": "pdlc-tdd"
+}
