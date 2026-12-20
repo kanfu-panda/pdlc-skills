@@ -75,7 +75,10 @@ CMD_MULTILINE="@@pdlc-multiline@@"
 CMD_DUPLICATE="@@pdlc-duplicate@@"
 CMD_UNSUPPORTED="@@pdlc-unsupported@@"
 cmd_of() {
+    # 先去掉行尾的 \r：Windows 上 git 默认把检出的文件转成 CRLF，按 YAML 规范那只是换行，
+    # 不去掉就每条命令都带着回车执行（command not found），全判 null
     awk -v k="$1" -v ML="$CMD_MULTILINE" -v DUP="$CMD_DUPLICATE" -v UNS="$CMD_UNSUPPORTED" '
+        { sub(/\r$/, "") }
         $0 ~ "^"k"[ \t]*:([ \t]|$)" { n++; if (n == 1) { raw = $0; after = 1 } else after = 0; next }
         after && /^[ \t]/ { if ($0 !~ /^[ \t]*(#|$)/) cont = 1; next }
         { after = 0 }

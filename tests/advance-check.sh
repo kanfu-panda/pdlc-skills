@@ -289,6 +289,8 @@ eq "先 on 后 off（YAML 取后一个）→ 不开" off "$(guard_on $'state_wri
 eq "缩进在别的键下面（不是顶层开关）→ 不开" off "$(guard_on $'hooks:\n  state_write_guard: on')"
 eq "on 后面还有续行（YAML 读成字符串 \"on x\"）→ 不开" off "$(guard_on $'state_write_guard: on\n  x')"
 eq "块写法 >- → 不开" off "$(guard_on $'state_write_guard: >-\n  on')"
+eq "Windows 换行（CRLF）：on / \"on\" / 行尾注释 → 开（CRLF 只是换行）" "on on on" \
+    "$(guard_on $'state_write_guard: on\r') $(guard_on $'state_write_guard: "on"\r') $(guard_on $'lint_on_stop: off\r\nstate_write_guard: on # 拦\r')"
 
 # 与标准 YAML 解析器对照：脚本开了的，ruby 的 YAML 读出来也必须是开（真值，或字符串 on/true/yes）；
 # 反过来，读不准时不开是允许的——护栏读错的安全方向是「不打扰」
@@ -316,7 +318,8 @@ if command -v ruby >/dev/null 2>&1 && ruby -ryaml -e '' >/dev/null 2>&1; then
         'state_write_guard: on#x' 'state_write_guard:on' '  state_write_guard: on' $'hooks:\n  state_write_guard: on' \
         $'state_write_guard: on\nstate_write_guard: off' $'state_write_guard: off\nstate_write_guard: on' $'state_write_guard: on\n  x' \
         $'state_write_guard: >-\n  on' $'state_write_guard: |\n  on' 'state_write_guard: &a on' 'state_write_guard: [on]' \
-        '"state_write_guard": on' '# state_write_guard: on' 'state_write_guard: on x' 'state_write_guard: "on" x')
+        '"state_write_guard": on' '# state_write_guard: on' 'state_write_guard: on x' 'state_write_guard: "on" x' \
+        $'state_write_guard: on\r' $'state_write_guard: off\r' $'state_write_guard: on\r\nstate_write_guard: off\r')
     [ "$g_bad" = 0 ] && ok "护栏与 YAML 对照：脚本开着的样例（${g_on} 个），YAML 读出来也都是开"
     [ "$g_on" -ge 8 ] && ok "对照不是靠全都不开混过去的（${g_on} 个样例开着）" || bad "开着的样例只有 ${g_on} 个"
 else

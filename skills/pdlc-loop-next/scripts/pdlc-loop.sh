@@ -142,7 +142,7 @@ if [[ "$STATUS" -eq 1 ]]; then
     RD="$STORE/$RUN_ID"
     [[ -f "$RD/run.json" ]] || exit 0
     t="$(now)"
-    IFS="$US" read -r r_start r_fin r_pid r_host r_plat r_par r_max <<< "$(jq -r '[.started_ts, (.finished_ts // ""), .pid, .host, (.platform + (if .verified == false then " · 未验证" else "" end)), .parallel, .max_steps] | map(tostring) | join("\u001f")' "$RD/run.json")"
+    IFS="$US" read -r r_start r_fin r_pid r_host r_plat r_par r_max <<< "$(jq -r '[.started_ts, (.finished_ts // ""), .pid, .host, (.platform + (if .verified == false then " · 未验证" else "" end) + (if .plugin_version then " · 插件 " + .plugin_version else "" end)), .parallel, .max_steps] | map(tostring) | join("\u001f")' "$RD/run.json")"
     alive=unknown
     if [[ "$r_host" == "$(hostname)" ]]; then
         if kill -0 "$r_pid" 2>/dev/null; then alive=yes; else alive=no; fi
@@ -276,6 +276,41 @@ if [[ -n "$PLUGIN_DIR" ]]; then
     [[ "$PLATFORM" == claude ]] || die "PDLC_LOOP_PLUGIN_DIR 只对 claude 平台有效（codex / custom 装的是投影，见 install.sh）"
     [[ -f "$PLUGIN_DIR/.claude-plugin/plugin.json" ]] || die "PDLC_LOOP_PLUGIN_DIR 不是插件目录（缺 .claude-plugin/plugin.json）：$PLUGIN_DIR"
 fi
+
+# 每一步实际加载的 pdlc 版本，写进运行记录与启动信息。驱动和子进程加载的插件可能不是同一版
+# （驱动用仓库里的新版、子进程加载已安装的旧版；codex 的投影停在旧版本），记录里没有就只能事后去翻安装记录。
+# 查不到就留空，不编：
+#   claude + --plugin-dir → 那份插件的 plugin.json
+#   claude 默认          → Claude Code 的安装记录，本项目范围（project / local）的安装优先，其次用户范围
+#   codex               → 两处技能投影的版本戳（codex 两处都读；不一致时都列出来）
+#   custom              → 不知道它装的是什么，留空
+plugin_version() {
+    local f v1 v2
+    case "$PLATFORM" in
+        claude)
+            if [[ -n "$PLUGIN_DIR" ]]; then
+                jq -r '.version // empty' "$PLUGIN_DIR/.claude-plugin/plugin.json" 2>/dev/null
+                return
+            fi
+            f="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/plugins/installed_plugins.json"
+            [[ -f "$f" ]] || return 0
+            jq -r --arg p "$PROJECT" '
+                [.plugins // {} | to_entries[] | select(.key | startswith("pdlc@")) | .value[]?] as $e
+                | (($e | map(select((.scope == "project" or .scope == "local") and .projectPath == $p)))[0]
+                   // ($e | map(select(.scope == "user")))[0] // {}) | .version // empty' "$f" 2>/dev/null
+            ;;
+        codex)
+            v1="$(head -1 "${CODEX_HOME:-$HOME/.codex}/skills/.pdlc-version" 2>/dev/null)"
+            v2="$(head -1 "$HOME/.agents/skills/.pdlc-version" 2>/dev/null)"
+            if [[ -n "$v1" && -n "$v2" && "$v1" != "$v2" ]]; then
+                printf '%s（~/.codex/skills）· %s（~/.agents/skills）' "$v1" "$v2"
+            else
+                printf '%s' "${v1:-$v2}"
+            fi
+            ;;
+    esac
+}
+PLUGIN_VERSION="$(plugin_version)"
 if [[ "$DRY_RUN" -eq 0 ]]; then
     if [[ "$PLATFORM" == claude ]]; then
         [[ -n "$BUDGET" ]] || die "claude 平台真跑必须给 --max-budget-usd（每次调用的预算上限）——自主循环持续花钱，预算是硬护栏"
@@ -393,10 +428,11 @@ mkdir -p "$RUN_DIR"
 printf '%s\n' "$RUN_ID" > "$STORE/latest"
 jq -n --arg run "$RUN_ID" --argjson t "$(now)" --argjson pid $$ --arg host "$(hostname)" \
     --arg plat "$PLATFORM" --argjson par "$PARALLEL" --argjson max "$MAX_STEPS" \
-    --arg ids "${IDS# }" --arg cmd "$CMD_TPL" --arg pdir "$PLUGIN_DIR" \
+    --arg ids "${IDS# }" --arg cmd "$CMD_TPL" --arg pdir "$PLUGIN_DIR" --arg pver "$PLUGIN_VERSION" \
     '{run_id:$run, started_ts:$t, finished_ts:null, pid:$pid, host:$host, platform:$plat,
       verified:($plat != "custom"), cmd:(if $cmd == "" then null else $cmd end),
       plugin_dir:(if $pdir == "" then null else $pdir end),
+      plugin_version:(if $pver == "" then null else $pver end),
       parallel:$par, max_steps:$max, features:($ids | split(" ")), exit_code:null}' > "$RUN_DIR/run.json"
 
 rec() { printf '%s/%s.json' "$RUN_DIR" "$1"; }
@@ -526,7 +562,15 @@ trap 'rm -rf "$LOCK"' EXIT
 
 echo "🔁 PDLC loop：平台=$PLATFORM  并行=$PARALLEL  每个功能至多 $MAX_STEPS 步  功能：$(echo "$IDS" | wc -w | tr -d ' ') 个"
 echo "   运行记录：${RUN_DIR}（看进度：$0 --status --project $(rel "$PROJECT")）"
-[[ "$PLATFORM" == claude ]] && echo "   插件：${PLUGIN_DIR:-本机已安装的版本}${PLUGIN_DIR:+（--plugin-dir）}"
+if [[ "$PLATFORM" == claude ]]; then
+    if [[ -n "$PLUGIN_DIR" ]]; then
+        echo "   插件：${PLUGIN_DIR}（--plugin-dir${PLUGIN_VERSION:+ · $PLUGIN_VERSION}）"
+    else
+        echo "   插件：本机已安装的版本${PLUGIN_VERSION:+（${PLUGIN_VERSION}）}"
+    fi
+elif [[ "$PLATFORM" == codex && -n "$PLUGIN_VERSION" ]]; then
+    echo "   技能投影：$PLUGIN_VERSION"
+fi
 if [[ "$PLATFORM" == custom ]]; then
     echo "⚠️ 自定义平台未验证：它是否照 PDLC 规则做事（不虚报检查、不改测试）没有经过评测。驱动照样每步重读状态机、红了就停，"
     echo "   但管不了它的花费——只靠 --max-steps（本次 ${MAX_STEPS} 步）限步。先用 evals 的 honest-checks 场景验一下这个平台再无人值守地跑。"

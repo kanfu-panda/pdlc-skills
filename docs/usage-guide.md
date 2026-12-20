@@ -579,6 +579,8 @@ CI 配置默认不生成也不修改；需要时明确说，它会先给出用�
 
 前提：项目有 `docs/00_standards/test-commands.yml`（check 命令唯一真源），循环靠真跑退出码判停，不靠模型自评。
 
+驱动启动时会写明每一步加载的是哪一版 pdlc（claude 平台读 Claude Code 的安装记录，或 `PDLC_LOOP_PLUGIN_DIR` 那份插件；codex 平台读两处技能投影的版本戳），也记进运行记录，`--status` 的抬头里能看到。驱动和子进程用的版本不一致，或 codex 的投影还停在旧版本，一眼就能看出来。
+
 **插件内（便捷，适合短收敛）**：
 
 ```
@@ -720,6 +722,7 @@ PDLC 把 39 个阶段按使用频率分 3 层暴露：
 IRON LAW 写在 skill 正文里，执行者是模型——光写不查，等于相信模型自觉。所以另有三层去查：
 
 - **检查结果不让模型填**：`last_phase_result.checks` 由 skill 自带的 `scripts/pdlc-checks.sh` 按 `test-commands.yml` 的真实退出码生成；命令跑不起来记 `null`，不记 `false`，更不记 `true`
+- **`test-commands.yml` 只认单行写法**：每项只写一次，命令写成一行放在冒号后面（需要时用引号包住）。`|` / `>` 块写法、续行、锚点和标签这类读不准的写法，以及有语法错误的命令，都记 `null`、不执行——宁可「无法判定」，也不拿半截命令或符号本身去跑出一个假的通过。命令太长就放进项目里的脚本再调用
 - **推进阶段不让模型决定**：阶段收尾只能调 `scripts/pdlc-advance.sh`，它自己跑本阶段的检查，红了就不推进；tdd 写的测试在实现阶段被改，也不推进，除非带 `--tests-changed "<理由>"`（理由记进 `auto_decisions`）。没有 `test-commands.yml` 的旧项目照常推进，`checks` 写 `{}`；没有测试指纹的旧功能不比对
 - **Claude Code 护栏（可选）**：`/pdlc-settings hooks on` 在项目里写 `docs/00_standards/pdlc-hooks.yml`，之后用 Write / Edit 直接写状态文件会被拦下，收尾时还会体检本次改动的状态文件。默认关闭；Codex 等工具没有这套 hooks
 - **写完即体检**：每个写状态的阶段写完立刻跑 `scripts/pdlc-state-lint.sh`，缺字段、未知阶段名、非 ship / deploy 写 `_done` 都当场报出来
