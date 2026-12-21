@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Windows（Git Bash）兼容一批**：团队里有人用 Windows，在 macOS 上按 Windows 行为模拟审查后，修了几处真机上会直接坏的地方。①仓库补 `.gitattributes`，把 `.sh` / `.json` / `.yml` / `.md` / `.py` 固定为 LF——以前 `core.autocrlf=true` 的机器 clone 后所有脚本带 `\r`，bash 全部报语法错；②Windows 的 `jq.exe` 默认输出 CRLF，`$(jq -r …)` 拿到 `true\r`、比较全部失效（拿 CRLF 垫片跑推进脚本测试，61 过 90 挂），六个用 jq 的脚本现在统一改成带 `-b` 调用（其它平台是空操作）；③脚本路径是反斜杠形式时 `dirname` 返回 `.`，护栏 Stop 钩子找不到同目录的体检脚本、错误被吞，等于永远不拦——现在先把反斜杠换成正斜杠，并且找不到体检脚本时拦一次收尾并点名，不再静默放行；④护栏 PreToolUse 的路径匹配同样先换成正斜杠，`C:\proj\docs\.pdlc-state\F….json` 不再漏拦；⑤状态栏安装在 `ln -s` 退化成复制的 Git Bash 里改写成一个带标记行的包装脚本，卸载只删带标记的，用户自己的同名文件不动；⑥`pdlc-loop.sh` 没有 `pgrep` 时退回 `ps`，并在 stderr 提示 Ctrl-C 可能留下子进程；⑦`install.sh` 实测 `python3`（商店占位符不算）再试 `python`，都不行明确报错，缺 `jq` 时警告并写明 `winget install jqlang.jq` 与受影响的功能。README、README.zh-CN、使用手册各补一节「Windows」。这些修复只在 macOS / Linux 上用垫片模拟验证过，**尚未在真 Windows 上跑过**
 - **真跑三个项目走到发布后，补了路上卡住的几处**：拿 Rust + PostgreSQL、Node/TS + Playwright 两个临时项目从接入一路跑到 `ship_done`，再加一个 Java 多模块项目跑全流程，修了这些：
   - **红灯不全是好红灯**（`/pdlc-tdd`、`/pdlc-feature`）：失败来自测试代码自己（把中文拼进 HTTP 请求头、读不存在的夹具）时不算红灯，当场改好测试再验一次。以前这种红灯照样放行，到实现阶段才发现测试本身跑不起来，而那时改测试要人批准
   - **`core_flows` 可以显式豁免**（`/pdlc-quality`、`quality-targets.yml` 模板）：新增 `exempt:`，整份 PRD 或某条流程都能豁免，必须写 `reason`；没写理由、或指向的 PRD 不存在的不生效。生效的豁免逐条列进报告，对账写「无漂移，另有 N 条豁免」。以前只能给老 PRD 补优先级标记，接入基线文档永远「不可判」

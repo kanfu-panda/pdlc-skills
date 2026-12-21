@@ -178,6 +178,19 @@ claude plugin marketplace add kanfu-panda/pdlc-skills
 claude plugin install pdlc@pdlc-skills
 ```
 
+### Windows
+
+Claude Code 在 Windows 上通过 [Git for Windows](https://git-scm.com/download/win) 自带的 Git Bash 执行命令，所以 pdlc 需要它，另外还要装 `jq`：
+
+```bash
+winget install jqlang.jq     # 装完重开 Git Bash；没有 jq 时 pdlc-advance.sh / pdlc-loop.sh 会报错退出，护栏钩子与状态栏不生效
+```
+
+- 仓库带了 `.gitattributes`，把 `.sh` / `.json` / `.yml` / `.md` / `.py` 固定为 LF，不会因为 `core.autocrlf=true` 把脚本检出成 CRLF（那样 bash 读到每个 `\r` 都报语法错）。
+- 脚本也兼容：输出 CRLF 的 `jq.exe`（调用时带 `-b`）、反斜杠形式的脚本路径、`ln -s` 退化成复制的 Git Bash（状态栏安装改写成一个小包装脚本）。
+- `install.sh --target agents|codex` 会挑一个真能跑的 Python（先 `python3`、再 `python`），缺 `jq` 时给出警告。
+- **验证情况：** 以上修复只在 macOS / Linux 上用垫片模拟 Windows 行为（CRLF 的 `jq`、反斜杠路径、复制式的 `ln`）验证过，**还没有在真 Windows 上跑过**，遇到问题请反馈。
+
 ### 贡献者 / 自定义模板
 
 ```bash

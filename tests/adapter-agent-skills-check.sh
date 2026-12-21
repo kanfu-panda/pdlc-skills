@@ -228,6 +228,40 @@ pipe_inst "file://$T/bad.tar.gz" --target agents; rc=$?
 [[ -d "$H2/.agents/skills" ]] && bad "源码包坏了却建了目标目录" || ok "源码包坏了不碰目标目录"
 assert_eq "失败时也不留临时源码目录" "0" "$(find "$ROOT/tmp" -mindepth 1 -maxdepth 1 -name 'pdlc-src.*' | wc -l | tr -d ' ')"
 
+# ─── Windows：python3 占位符 / 只有 python / 缺 jq ───
+echo "Test: install.sh 的 Python 选择与 jq 提示（Windows 场景）"
+REALPY="$(command -v python3)"
+mkpath() {  # mkpath <目录>：只放 bash 与基础工具的最小 PATH，其余命令由各用例自己补
+    mkdir -p "$1"
+    local t
+    for t in bash sh env sed awk grep cat mkdir rm mv cp ls find head tr dirname basename rmdir mktemp wc sort tail date uname chmod git curl tar cut sleep readlink; do
+        command -v "$t" >/dev/null 2>&1 && ln -sf "$(command -v "$t")" "$1/$t"
+    done
+}
+# 1) python3 是商店占位符（找得到、跑不了），只有 python 能用 → 必须退到 python
+B1="$ROOT/bin-py"; mkpath "$B1"
+printf '#!/bin/sh\necho "Python was not found; run without arguments to install from the Microsoft Store" >&2\nexit 9\n' > "$B1/python3"
+printf '#!/bin/sh\nexec "%s" "$@"\n' "$REALPY" > "$B1/python"
+chmod +x "$B1/python3" "$B1/python"
+H3="$ROOT/home3"; mkdir -p "$H3"
+PATH="$B1" HOME="$H3" "$(command -v bash)" install.sh --target agents > "$ROOT/py1.out" 2>&1; rc=$?
+assert_eq "python3 是占位符、python 可用：安装成功" "0" "$rc"
+[[ -f "$H3/.agents/skills/pdlc-fix/SKILL.md" ]] && ok "退到 python 后产物已装" || bad "退到 python 后产物没装上" "$(tail -3 "$ROOT/py1.out")"
+# 2) 两个都不能用 → 明确报错而不是装一半
+B2="$ROOT/bin-nopy"; mkpath "$B2"
+cp "$B1/python3" "$B2/python3"
+H4="$ROOT/home4"; mkdir -p "$H4"
+PATH="$B2" HOME="$H4" "$(command -v bash)" install.sh --target agents > "$ROOT/py2.out" 2>&1; rc=$?
+[[ "$rc" -ne 0 ]] && grep -q "no working python3 / python" "$ROOT/py2.out" \
+    && ok "没有可用的 Python → 明确报错并退出" || bad "没有可用 Python 时没有明确报错" "rc=${rc} $(tail -2 "$ROOT/py2.out")"
+# 3) 缺 jq：警告（点名 winget 安装与受影响功能）但不退出
+B3="$ROOT/bin-nojq"; mkpath "$B3"; ln -sf "$REALPY" "$B3/python3"
+H5="$ROOT/home5"; mkdir -p "$H5"
+PATH="$B3" HOME="$H5" "$(command -v bash)" install.sh --target agents > "$ROOT/jq.out" 2>&1; rc=$?
+assert_eq "缺 jq 只警告不退出" "0" "$rc"
+grep -q "winget install jqlang.jq" "$ROOT/jq.out" && ok "缺 jq 的警告写明 winget 安装命令" || bad "缺 jq 没有 winget 提示" "$(head -3 "$ROOT/jq.out")"
+grep -q "pdlc-advance.sh" "$ROOT/jq.out" && ok "缺 jq 的警告写明受影响的功能" || bad "缺 jq 的警告没说影响" ""
+
 echo ""
 echo "Final: $pass passed, $fail failed"
 [[ "$fail" -eq 0 ]]

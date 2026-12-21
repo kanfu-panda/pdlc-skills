@@ -169,6 +169,20 @@ ls /path/to/my-project/.claude/plugins/pdlc/     # 项目级
 
 在 Claude Code 里输入 `/pdlc-`，下拉框出现 39 个阶段就说明 plugin 已生效。
 
+### Windows
+
+Claude Code 在 Windows 上通过 [Git for Windows](https://git-scm.com/download/win) 自带的 Git Bash 执行命令，所以 pdlc 需要它，另外要装 `jq`：
+
+```bash
+winget install jqlang.jq     # 装完重开 Git Bash
+```
+
+- **缺 jq 的后果：** `pdlc-advance.sh` / `pdlc-loop.sh` 报错退出，护栏钩子与状态栏不生效（`install.sh` 会给出警告）。
+- **行尾：** 仓库用 `.gitattributes` 把 `.sh` / `.json` / `.yml` / `.md` / `.py` 固定为 LF。`claude plugin install` 是 git clone，用户机器上的 `core.autocrlf=true` 会把没有声明的文件检出成 CRLF；脚本一旦带 `\r`，bash 每一行都报语法错。
+- **已做的兼容：** `jq.exe` 默认输出 CRLF（`$(jq -r …)` 会拿到 `true\r`），脚本调用时带 `-b`，其它平台上它是空操作；脚本路径是反斜杠形式（`C:\Users\x\…`）时先换成正斜杠再取目录，护栏的路径匹配同理；Git Bash 的 `ln -s` 默认复制文件（没开 `winsymlinks`），状态栏安装检测到不是符号链接就改写成包装脚本（带一行标记，卸载只删带标记的）；没有 `pgrep` 时 `pdlc-loop.sh` 退回 `ps` 找子进程；`install.sh` 实测 `python3`、再试 `python`（应用商店占位符不算）。
+- **找不到同目录脚本时：** 护栏的 Stop 钩子找不到 `pdlc-state-lint.sh` 会拦一次收尾并点名，不再静默放行。
+- **验证情况：** 以上都只在 macOS / Linux 上用垫片模拟 Windows 行为验证过（输出 CRLF 的 `jq`、带反斜杠的脚本路径、把 `ln` 当 `cp` 的垫片）；**还没有在真 Windows 上跑过**，MSYS 的 `ps` 列格式、开启 `winsymlinks` 时的行为都待真机确认。
+
 ### 想自定义模板的高级用户
 
 ```bash

@@ -34,7 +34,9 @@
 # shellcheck disable=SC2016  # 单引号里的 $x 是 jq 变量，不是 shell 变量
 set -uo pipefail
 
-SELF_DIR="$(cd "$(dirname "$0")" && pwd)"
+# Windows 的脚本路径可能是反斜杠形式（C:\Users\x\bin\…），dirname 对它返回 "."，先换成正斜杠
+_SELF_PATH="${0//\\//}"
+SELF_DIR="$(cd "$(dirname "$_SELF_PATH")" && pwd)"
 PLATFORM=""
 PARALLEL=1
 MAX_STEPS=4
@@ -86,6 +88,11 @@ done
 PROJECT="$(cd "$PROJECT" && pwd)"
 STATE_DIR="$PROJECT/docs/.pdlc-state"
 command -v jq >/dev/null 2>&1 || die "需要 jq"
+# Windows 上 jq.exe 默认输出 CRLF，$(jq -r …) 会拿到 "true\r"、比较全部失效；-b 让它输出 LF
+# （其它平台是空操作；不认 -b 的老版本就保持原样）。函数不改退出码，jq -e 照常。
+# 不写成 `command jq`：macOS 自带的 bash 3.2 里，后台运行的函数调用它会让整个子 shell 悄悄退出
+_JQ_BIN="$(command -v jq)"
+if "$_JQ_BIN" -b -n 1 >/dev/null 2>&1; then jq() { "$_JQ_BIN" -b "$@"; }; fi
 
 # 下一步映射的唯一实现（--next 直接打印它；/pdlc-loop-next 与 /pdlc-loop-run 都调 --next）：以 next_step 为主键，blocked_reason / 终态优先。
 # next_step 缺失或为 null → blocked：收敛段里没有阶段会合法写出 null，那只可能是状态残缺。
@@ -610,15 +617,26 @@ skip() {  # skip <ID> <说明>（主进程里调用）
 pidfile() { printf '%s/.%s.pid' "$RUN_DIR" "$1"; }
 alive_worker() { local p; p="$(cat "$(pidfile "$1")" 2>/dev/null)"; [[ -n "$p" ]] && kill -0 "$p" 2>/dev/null; }
 
+# 直接子进程的 pid 列表。Git for Windows（MSYS）没有 pgrep：退回 ps，先试 procps 写法，
+# 再试 MSYS ps 的默认列（第 1、2 列是 PID、PPID）；都不行就输出空（调用方已在 stderr 提示过）
+# shellcheck disable=SC2329  # 由 proc_tree 调用
+child_pids() {  # child_pids <pid>
+    if command -v pgrep >/dev/null 2>&1; then
+        pgrep -P "$1" 2>/dev/null
+        return 0
+    fi
+    { ps -eo pid=,ppid= 2>/dev/null || ps 2>/dev/null; } | awk -v p="$1" '$2 == p && $1 ~ /^[0-9]+$/ { print $1 }'
+}
 # shellcheck disable=SC2329  # 由 on_interrupt 调用
 proc_tree() {  # proc_tree <pid> → 它和它的全部子孙进程（先父后子）
     local c
     echo "$1"
-    for c in $(pgrep -P "$1" 2>/dev/null); do proc_tree "$c"; done
+    for c in $(child_pids "$1"); do proc_tree "$c"; done
 }
 # shellcheck disable=SC2329  # 由下面的 trap 调用
 on_interrupt() {
     local id p tree="" q n
+    command -v pgrep >/dev/null 2>&1 || echo "⚠️ 找不到 pgrep，改用 ps 找子进程；Ctrl-C 时可能留下子进程，请自行检查" >&2
     for id in $IDS; do
         if alive_worker "$id"; then
             p="$(cat "$(pidfile "$id")")"

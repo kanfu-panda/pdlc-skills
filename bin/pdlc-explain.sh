@@ -58,6 +58,11 @@ case "$SORT_MIN" in ''|*[!0-9]*) echo "--min-sort-rows 要是非负整数：$SOR
 [ "${#SORT_MIN}" -le 15 ] || { echo "--min-sort-rows 数字过长（最多 15 位）：$SORT_MIN" >&2; exit 2; }
 [ "${#FILES[@]}" -gt 0 ] || usage
 command -v jq >/dev/null 2>&1 || { echo "缺 jq，无法解析 EXPLAIN JSON（判定：无法判定）" >&2; exit 3; }
+# Windows 上 jq.exe 默认输出 CRLF，$(jq -r …) 会拿到 "true\r"、比较全部失效；-b 让它输出 LF
+# （其它平台是空操作；不认 -b 的老版本就保持原样）。函数不改退出码，jq -e 照常。
+# 不写成 `command jq`：macOS 自带的 bash 3.2 里，后台运行的函数调用它会让整个子 shell 悄悄退出
+_JQ_BIN="$(command -v jq)"
+if "$_JQ_BIN" -b -n 1 >/dev/null 2>&1; then jq() { "$_JQ_BIN" -b "$@"; }; fi
 for f in "${FILES[@]}"; do
     # 可读且不是目录即可：<(cmd)、/dev/stdin 这类管道读完就没了，下面会先落到临时文件再反复读
     [ -r "$f" ] && [ ! -d "$f" ] || { echo "读不了文件：$f" >&2; exit 2; }

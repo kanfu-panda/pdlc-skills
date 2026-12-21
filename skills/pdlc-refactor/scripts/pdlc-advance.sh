@@ -31,7 +31,9 @@
 # 兼容 macOS 自带的 bash 3.2。
 set -u
 
-SELF_DIR="$(cd "$(dirname "$0")" && pwd)"
+# Windows 的脚本路径可能是反斜杠形式（C:\Users\x\bin\…），dirname 对它返回 "."，先换成正斜杠
+_SELF_PATH="${0//\\//}"
+SELF_DIR="$(cd "$(dirname "$_SELF_PATH")" && pwd)"
 LEGAL_STAGES="requirements design tdd impl review e2e ship deploy fix refactor feature"
 # 阶段:允许的下一跳（逗号分隔，null = 流程结束）。feature 是旧版短名，只读不写，所以不在这里
 NEXT_ALLOWED="requirements:pdlc-design,pdlc-tdd design:pdlc-tdd tdd:pdlc-implement impl:pdlc-review fix:pdlc-review refactor:pdlc-review e2e:pdlc-review review:pdlc-ship ship:pdlc-deploy,null deploy:null"
@@ -71,6 +73,11 @@ while [ $# -gt 0 ]; do
 done
 
 command -v jq >/dev/null 2>&1 || die "缺 jq，无法推进状态机（按 state-update 规则手写，并在报告里写明「未经脚本」）"
+# Windows 上 jq.exe 默认输出 CRLF，$(jq -r …) 会拿到 "true\r"、比较全部失效；-b 让它输出 LF
+# （其它平台是空操作；不认 -b 的老版本就保持原样）。函数不改退出码，jq -e 照常。
+# 不写成 `command jq`：macOS 自带的 bash 3.2 里，后台运行的函数调用它会让整个子 shell 悄悄退出
+_JQ_BIN="$(command -v jq)"
+if "$_JQ_BIN" -b -n 1 >/dev/null 2>&1; then jq() { "$_JQ_BIN" -b "$@"; }; fi
 # grep 逐行匹配，值里带换行会只看到合法的那一行；先整串拒掉换行
 NL=$'\n'
 case "$FID$NEXT$SELF_AUDIT$STAGE" in *"$NL"*) die "功能ID / --stage / --next / --self-audit 的值里不能有换行" ;; esac
@@ -345,6 +352,8 @@ mv "$TMP" "$STATE" || { rm -f "$TMP"; die "写回 ${STATE} 失败"; }
 if [ -f "$SELF_DIR/pdlc-state-lint.sh" ]; then
     lint="$(bash "$SELF_DIR/pdlc-state-lint.sh" "$ROOT" 2>/dev/null | awk -F'\t' -v f="$FID.json" '$1 == f')"
     [ -z "$lint" ] || printf 'pdlc-advance: 体检发现本功能状态文件的偏差：\n%s\n' "$lint" >&2
+else
+    echo "pdlc-advance: 找不到同目录的 pdlc-state-lint.sh，状态已写入但没做体检（请手动跑 pdlc-state-lint.sh）" >&2
 fi
 
 jq -c '{ok: .last_phase_result.ok, current_stage, next_step, checks: .last_phase_result.checks,

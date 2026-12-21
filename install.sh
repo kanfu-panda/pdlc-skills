@@ -183,11 +183,27 @@ install_projection() {
   if [[ -f "$SRC_DIR/VERSION" ]]; then head -1 "$SRC_DIR/VERSION" > "$dest/.pdlc-version"; fi
 }
 
+# 选出真能跑的 Python：Windows 上常见只有 python，或 python3 是应用商店占位符
+# （command -v 找得到、一运行就失败），所以必须实测而不是只看有没有
+PYTHON=""
 require_python3() {
-  if ! command -v python3 >/dev/null 2>&1; then
-    echo "Error: python3 not found — required to build the pdlc skills for this tool." >&2
-    exit 1
-  fi
+  local cand
+  for cand in python3 python; do
+    if command -v "$cand" >/dev/null 2>&1 && "$cand" -c 'pass' >/dev/null 2>&1; then
+      PYTHON="$cand"
+      return 0
+    fi
+  done
+  echo "Error: no working python3 / python found — required to build the pdlc skills for this tool." >&2
+  echo "       (On Windows, install Python from python.org or 'winget install Python.Python.3.12'; the Microsoft Store placeholder does not count.)" >&2
+  exit 1
+}
+
+# jq 是状态推进脚本与护栏钩子的依赖；缺了只警告不退出（装插件本身不需要它）
+warn_missing_jq() {
+  command -v jq >/dev/null 2>&1 && return 0
+  echo "Warning: jq not found. Without it, pdlc-advance.sh / pdlc-loop.sh exit with an error, and the guard hooks and statusline do nothing." >&2
+  echo "         Install it: macOS 'brew install jq' · Linux 'apt install jq' · Windows 'winget install jqlang.jq' (then reopen Git Bash)." >&2
 }
 
 # 构建投影用的源码目录：在克隆里跑就用克隆；curl 管道跑（没有克隆）就下载 main 的源码包到临时目录。
@@ -246,7 +262,7 @@ do_codex_install() {
   local build_dir
   build_dir="$(projection_dir codex)"
   echo "Building Codex adapter from skills/ ..."
-  python3 "$SRC_DIR/adapters/build_codex.py" "$build_dir"
+  "$PYTHON" "$SRC_DIR/adapters/build_codex.py" "$build_dir"
 
   clean_legacy_codex_prompts
 
@@ -309,7 +325,7 @@ do_agents_install() {
   dest="$(agents_dest)"
   build_dir="$(projection_dir agent-skills)"
   echo "Building the Agent Skills projection from skills/ ..."
-  python3 "$SRC_DIR/adapters/build_agent_skills.py" "$build_dir"
+  "$PYTHON" "$SRC_DIR/adapters/build_agent_skills.py" "$build_dir"
   echo ""
   echo "Installing Agent Skills → ${dest}"
   mkdir -p "$dest"
@@ -364,6 +380,8 @@ done
 case "$ACTION" in
   version) do_version; exit 0 ;;
 esac
+
+[[ "$ACTION" == "uninstall" ]] || warn_missing_jq
 
 # Codex target bypasses the claude CLI (it copies files, not a plugin install).
 if [[ "$TARGET" == "codex" ]]; then

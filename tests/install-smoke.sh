@@ -886,6 +886,20 @@ assert_contains "轻量模式评审跳过设计一致性" '轻量模式没有设
 assert_contains "轻量模式遇到接口 / 表结构改动建议补设计" '建议补一份 `/pdlc-design <功能ID>`' "$fea_src"
 }
 
+# Windows：.gitattributes 把 .sh 等文本文件固定为 LF。
+# 没有它，用户机器上 core.autocrlf=true 会把 claude plugin install（git clone）检出的脚本变成 CRLF，
+# bash 读到 \r 整体报语法错——被 macOS 上的开发者完全看不到。
+echo "Test: Windows 行尾（.gitattributes）"
+assert_exists ".gitattributes 存在" ".gitattributes"
+if [[ -d .git || -f .git ]] && command -v git >/dev/null 2>&1; then
+    for f in bin/pdlc-advance.sh bin/pdlc-guard.sh install.sh tests/install-smoke.sh hooks/hooks.json; do
+        assert_contains "${f} 的 eol 属性固定为 lf" "eol: lf" "$(git check-attr eol -- "$f" 2>/dev/null)"
+    done
+    assert_contains "png 标为 binary（不做行尾转换）" "binary: set" "$(git check-attr binary -- docs/assets/social-preview.png 2>/dev/null)"
+fi
+crlf_sh="$(grep -l $'\r' bin/*.sh install.sh 2>/dev/null || true)"
+assert_eq "bin/*.sh 与 install.sh 工作区里没有 CRLF" "" "$crlf_sh"
+
 echo ""
 echo "Final: $pass passed, $fail failed"
 [[ "$fail" -eq 0 ]]
