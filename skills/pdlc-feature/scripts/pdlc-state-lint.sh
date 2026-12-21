@@ -38,6 +38,11 @@ if ! command -v jq >/dev/null 2>&1; then
     echo "pdlc-state-lint: 缺 jq，无法体检" >&2
     exit 2
 fi
+# Windows 上 jq.exe 默认输出 CRLF，$(jq -r …) 会拿到 "true\r"、比较全部失效；-b 让它输出 LF
+# （其它平台是空操作；不认 -b 的老版本就保持原样）。函数不改退出码，jq -e 照常。
+# 不写成 `command jq`：macOS 自带的 bash 3.2 里，后台运行的函数调用它会让整个子 shell 悄悄退出
+_JQ_BIN="$(command -v jq)"
+if "$_JQ_BIN" -b -n 1 >/dev/null 2>&1; then jq() { "$_JQ_BIN" -b "$@"; }; fi
 if [ ! -d "$STATE_DIR" ]; then
     echo "pdlc-state-lint: 没有 ${STATE_DIR}，无法体检" >&2
     exit 2

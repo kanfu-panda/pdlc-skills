@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Windows（Git Bash）兼容一批**：团队里有人用 Windows，在 macOS 上按 Windows 行为模拟审查后，修了几处真机上会直接坏的地方。①仓库补 `.gitattributes`，把 `.sh` / `.json` / `.yml` / `.md` / `.py` 固定为 LF——以前 `core.autocrlf=true` 的机器 clone 后所有脚本带 `\r`，bash 全部报语法错；②Windows 的 `jq.exe` 默认输出 CRLF，`$(jq -r …)` 拿到 `true\r`、比较全部失效（拿 CRLF 垫片跑推进脚本测试，61 过 90 挂），六个用 jq 的脚本现在统一改成带 `-b` 调用（其它平台是空操作）；③脚本路径是反斜杠形式时 `dirname` 返回 `.`，护栏 Stop 钩子找不到同目录的体检脚本、错误被吞，等于永远不拦——现在先把反斜杠换成正斜杠，并且找不到体检脚本时拦一次收尾并点名，不再静默放行；④护栏 PreToolUse 的路径匹配同样先换成正斜杠，`C:\proj\docs\.pdlc-state\F….json` 不再漏拦；⑤状态栏安装在 `ln -s` 退化成复制的 Git Bash 里改写成一个带标记行的包装脚本，卸载只删带标记的，用户自己的同名文件不动；⑥`pdlc-loop.sh` 没有 `pgrep` 时退回 `ps`，并在 stderr 提示 Ctrl-C 可能留下子进程；⑦`install.sh` 实测 `python3`（商店占位符不算）再试 `python`，都不行明确报错，缺 `jq` 时警告并写明 `winget install jqlang.jq` 与受影响的功能。README、README.zh-CN、使用手册各补一节「Windows」。这些修复只在 macOS / Linux 上用垫片模拟验证过，**尚未在真 Windows 上跑过**
+
 ## [1.7.39] - 2026-12-21
 
 MySQL 错误日志里混着读不全的死锁时，锁检查不再少算，只给错误日志时也不再把没查的长事务、锁等待报成 0 个；慢查询汇总会点名「主要在等锁」的语句；立测试地基时，红着的检查不再接进 git 钩子，连库测试的连接要写进命令，避免同一条覆盖率命令一处绿一处红——这几处都是拿 Go + MySQL、Rust + PostgreSQL 项目真跑全流程时发现的。另补一个 Go 覆盖率行为评测场景。

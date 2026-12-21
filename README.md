@@ -178,6 +178,19 @@ claude plugin marketplace add kanfu-panda/pdlc-skills
 claude plugin install pdlc@pdlc-skills
 ```
 
+### Windows
+
+Claude Code on Windows runs commands through the Git Bash that ships with [Git for Windows](https://git-scm.com/download/win), so that is what pdlc needs — plus `jq`:
+
+```bash
+winget install jqlang.jq     # then reopen Git Bash; without jq, pdlc-advance.sh / pdlc-loop.sh exit with an error and the guard hooks / statusline do nothing
+```
+
+- The repo ships a `.gitattributes` that pins `.sh` / `.json` / `.yml` / `.md` / `.py` to LF, so `core.autocrlf=true` cannot turn the scripts into CRLF (bash would fail on every `\r`).
+- The scripts also cope with a `jq.exe` that prints CRLF (they call it with `-b`), with backslash script paths, and with a Git Bash whose `ln -s` copies instead of linking (the statusline install then writes a small wrapper script).
+- `install.sh --target agents|codex` picks a Python that actually runs (`python3`, then `python`) and warns when `jq` is missing.
+- **Verification status:** these fixes were checked on macOS/Linux by simulating the Windows behaviour (CRLF `jq` shim, backslash paths, a copying `ln`). **Not yet run on a real Windows machine** — please report anything that still breaks.
+
 ### For contributors / template customization
 
 ```bash

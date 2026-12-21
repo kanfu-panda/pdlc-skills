@@ -217,6 +217,42 @@ out="$(render)"
 assert_contains "仍显示功能名 orders" "orders" "$out"
 assert_not_contains "不出现空名行" "● PDLC  ·" "$out"
 
+# ─── Windows：Git Bash 的 ln -s 默认退化成复制（在 macOS 上用 ln 垫片模拟，没有真机验证）───
+echo "Test: --install / --uninstall（ln -s 退化成复制时改用包装脚本）"
+LNHOME="$(mktemp -d)"; mkdir -p "$LNHOME/.claude"
+LNSHIM="$(mktemp -d)"
+# 垫片：ln [-sf] <源> <目标> 一律当成 cp（不建符号链接）
+cat > "$LNSHIM/ln" <<'SHIMEOF'
+#!/bin/sh
+src=""; dst=""
+for a in "$@"; do case "$a" in -*) ;; *) if [ -z "$src" ]; then src="$a"; else dst="$a"; fi ;; esac; done
+cp -f "$src" "$dst"
+SHIMEOF
+chmod +x "$LNSHIM/ln"
+LINK="$LNHOME/.claude/pdlc-statusline"
+out="$(HOME="$LNHOME" PATH="$LNSHIM:$PATH" bash "$SL" --install 2>&1)"
+if [[ -f "$LINK" && ! -L "$LINK" ]]; then echo "  ✓ ln 退化成复制：稳定入口是普通文件"; pass=$((pass + 1)); else echo "  ✗ 稳定入口不是普通文件"; fail=$((fail + 1)); fi
+assert_contains "写的是包装脚本（带标记行）" "pdlc-statusline-wrapper" "$(cat "$LINK" 2>/dev/null)"
+assert_contains "包装脚本 exec 真实脚本" "exec bash" "$(cat "$LINK" 2>/dev/null)"
+printf '{"workspace":{"current_dir":"%s"}}' "$TMP" > "$LNHOME/in.json"
+write_state "F20261012-090000.json" '{"feature_id":"F20261012-090000","feature_name":"wrapped","current_stage":"impl","next_step":"pdlc-review","history":[]}'
+assert_contains "经包装脚本能渲染出状态栏" "wrapped" "$(bash "$LINK" < "$LNHOME/in.json" 2>&1)"
+clear_state
+HOME="$LNHOME" PATH="$LNSHIM:$PATH" bash "$SL" --uninstall >/dev/null 2>&1
+if [[ ! -e "$LINK" ]]; then echo "  ✓ 卸载删掉了自己写的包装脚本"; pass=$((pass + 1)); else echo "  ✗ 卸载没删包装脚本"; fail=$((fail + 1)); fi
+# 用户自己的同名普通文件不能删
+printf '#!/bin/sh\necho mine\n' > "$LINK"
+out="$(HOME="$LNHOME" PATH="$LNSHIM:$PATH" bash "$SL" --uninstall 2>&1)"
+if [[ -f "$LINK" ]]; then echo "  ✓ 卸载不删用户自己的同名文件"; pass=$((pass + 1)); else echo "  ✗ 误删了用户的文件"; fail=$((fail + 1)); fi
+assert_contains "并说明没有删" "未删除" "$out"
+rm -f "$LINK"
+# 真有符号链接的环境：行为不变
+HOME="$LNHOME" bash "$SL" --install >/dev/null 2>&1
+if [[ -L "$LINK" ]]; then echo "  ✓ 正常 ln：仍建符号链接"; pass=$((pass + 1)); else echo "  ✗ 正常环境没建符号链接"; fail=$((fail + 1)); fi
+HOME="$LNHOME" bash "$SL" --uninstall >/dev/null 2>&1
+if [[ ! -e "$LINK" && ! -L "$LINK" ]]; then echo "  ✓ 符号链接卸载干净"; pass=$((pass + 1)); else echo "  ✗ 符号链接没卸掉"; fail=$((fail + 1)); fi
+rm -rf "$LNHOME" "$LNSHIM"
+
 echo ""
 echo "Final: $pass passed, $fail failed"
 [[ "$fail" -eq 0 ]]

@@ -16,11 +16,18 @@
 set -u
 
 MODE="${1:-}"
-SELF_DIR="$(cd "$(dirname "$0")" && pwd)"
+# Windows 的脚本路径可能是反斜杠形式（C:\Users\x\bin\…），dirname 对它返回 "."，先换成正斜杠
+_SELF_PATH="${0//\\//}"
+SELF_DIR="$(cd "$(dirname "$_SELF_PATH")" && pwd)"
 # 不在 skill 里时没有 scripts/，拒绝理由里一并给出插件自带的那份
 ALT="${SELF_DIR}/pdlc-advance.sh"
 
 command -v jq >/dev/null 2>&1 || exit 0
+# Windows 上 jq.exe 默认输出 CRLF，$(jq -r …) 会拿到 "true\r"、比较全部失效；-b 让它输出 LF
+# （其它平台是空操作；不认 -b 的老版本就保持原样）。函数不改退出码，jq -e 照常。
+# 不写成 `command jq`：macOS 自带的 bash 3.2 里，后台运行的函数调用它会让整个子 shell 悄悄退出
+_JQ_BIN="$(command -v jq)"
+if "$_JQ_BIN" -b -n 1 >/dev/null 2>&1; then jq() { "$_JQ_BIN" -b "$@"; }; fi
 INPUT="$(cat 2>/dev/null)" || exit 0
 jq -e 'type == "object"' <<< "$INPUT" >/dev/null 2>&1 || exit 0
 
@@ -54,6 +61,7 @@ case "$MODE" in
     pre)
         enabled state_write_guard || exit 0
         path="$(jq -r '.tool_input.file_path // empty' <<< "$INPUT")"
+        path="${path//\\//}"   # Windows 的 C:\proj\docs\.pdlc-state\F….json 先换成正斜杠，下面的 case 才匹配得上
         case "$path" in
             */docs/.pdlc-state/F*.json|*/docs/.pdlc-state/B*.json|docs/.pdlc-state/F*.json|docs/.pdlc-state/B*.json) ;;
             *) exit 0 ;;
@@ -68,6 +76,12 @@ case "$MODE" in
         changed="$(git -C "$PROJ" status --porcelain --untracked-files=all -- docs/.pdlc-state 2>/dev/null \
             | sed -E 's/^.{3}//; s/.* -> //' | sed -nE 's#^(.*/)?docs/\.pdlc-state/([FB][^/]*\.json)$#\2#p')"
         [ -n "$changed" ] || exit 0
+        # 判定类脚本失败时关闭：找不到体检脚本不能当成「没问题」放行，拦一次收尾并说清楚
+        if [ ! -f "$SELF_DIR/pdlc-state-lint.sh" ]; then
+            jq -n --arg d "$SELF_DIR" --arg h "$changed" '{decision: "block",
+                reason: ("护栏无法体检本次改动的状态文件：找不到同目录的 pdlc-state-lint.sh（" + $d + "）。请检查插件安装是否完整，或手动跑 pdlc-state-lint.sh。涉及：\n" + $h)}'
+            exit 0
+        fi
         lint="$(bash "$SELF_DIR/pdlc-state-lint.sh" "$PROJ" 2>/dev/null)"
         hits="$(printf '%s\n' "$lint" | awk -F'\t' -v list="$changed" '
             BEGIN { n = split(list, a, "\n"); for (i = 1; i <= n; i++) want[a[i]] = 1 }
