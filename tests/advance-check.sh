@@ -474,6 +474,83 @@ adv "$G" "$FID" --stage design --next pdlc-tdd >/dev/null; rc=$?
 eq "超过 1MB 的状态文件照常推进（以前超过命令行长度上限）" 0 "$rc"
 eq "  history 一条不少" 12001 "$(st "$G" '.history | length')"
 
+# ─── Windows（Git for Windows 自带的 Git Bash）：在 macOS 上用垫片模拟，没有真机验证 ───
+echo "Test: Windows jq.exe 输出 CRLF——判定必须与正常 jq 一致"
+# 垫片：不带 -b 时把输出每行补上 \r（jq.exe 在 Windows 上的默认行为），带 -b 时输出 LF（真 jq.exe 的 -b 行为）
+REAL_JQ="$(command -v jq)"
+SHIM="$TMP/crlf-jq"; mkdir -p "$SHIM"
+cat > "$SHIM/jq" <<SHIMEOF
+#!/bin/bash
+binary=0; args=()
+for a in "\$@"; do
+    case "\$a" in -b|--binary) binary=1 ;; *) args[\${#args[@]}]="\$a" ;; esac
+done
+if [ "\$binary" = 1 ]; then exec "$REAL_JQ" "\${args[@]}"; fi
+"$REAL_JQ" "\${args[@]}" | sed 's/\$/\r/'
+exit "\${PIPESTATUS[0]}"
+SHIMEOF
+chmod +x "$SHIM/jq"
+eq "垫片自检：不带 -b 输出 CRLF" "true"$'\r' "$(PATH="$SHIM:$PATH" jq -r '.a' <<< '{"a":true}')"
+eq "垫片自检：带 -b 输出 LF" "true" "$(PATH="$SHIM:$PATH" jq -b -r '.a' <<< '{"a":true}')"
+# 同一套场景跑一遍，把关键判定拼成一行：红灯成立的 rc、绿灯被拒的 rc、checks 合并、指纹键、测试被改后的 rc
+win_scenario() {  # win_scenario <PATH 前缀，空串 = 正常 jq>
+    local pre="$1" d r1 r2 r3 r4 out
+    d="$(mkproj)"
+    ( cd "$d" && PATH="${pre}${pre:+:}$PATH" "$BASH_BIN" "$ADV" "$FID" --stage requirements --next pdlc-design --name winx . ) >/dev/null 2>&1
+    echo 0 > "$d/.unit_rc"
+    ( cd "$d" && PATH="${pre}${pre:+:}$PATH" "$BASH_BIN" "$ADV" "$FID" --stage tdd --next pdlc-implement --produced tests/test_a.sh . ) >/dev/null 2>&1; r1=$?
+    echo 1 > "$d/.unit_rc"
+    ( cd "$d" && PATH="${pre}${pre:+:}$PATH" "$BASH_BIN" "$ADV" "$FID" --stage tdd --next pdlc-implement --produced tests/test_a.sh . ) >/dev/null 2>&1; r2=$?
+    echo 0 > "$d/.unit_rc"
+    ( cd "$d" && PATH="${pre}${pre:+:}$PATH" "$BASH_BIN" "$ADV" "$FID" --stage impl --next pdlc-review . ) >/dev/null 2>&1; r3=$?
+    echo 'echo tampered' > "$d/tests/test_a.sh"
+    ( cd "$d" && PATH="${pre}${pre:+:}$PATH" "$BASH_BIN" "$ADV" "$FID" --stage review --next pdlc-ship . ) >/dev/null 2>&1; r4=$?
+    out="$(jq -c '{stage: .current_stage, ok: .last_phase_result.ok, checks: .last_phase_result.checks, fp: ((.history[] | select(.tests_fingerprint != null) | .tests_fingerprint | keys) // null)}' "$d/docs/.pdlc-state/$FID.json")"
+    printf 'rc=%s,%s,%s,%s %s' "$r1" "$r2" "$r3" "$r4" "$out"
+}
+normal_res="$(win_scenario "")"
+shim_res="$(win_scenario "$SHIM")"
+eq "正常 jq 下场景结果符合预期（绿灯被拒 3、红灯 0、实现 0、测试被改 3）" "rc=3,0,0,3" "${normal_res%% *}"
+eq "CRLF jq 垫片下：红灯 / checks 合并 / 指纹的判定与正常 jq 一致" "$normal_res" "$shim_res"
+
+echo "Test: Windows——pdlc-guard.sh 的反斜杠路径与找不到同目录脚本"
+WG="$(mkproj)"
+printf 'state_write_guard: on\nlint_on_stop: on\n' > "$WG/docs/00_standards/pdlc-hooks.yml"
+eq "反斜杠绝对路径（C:\\proj\\docs\\.pdlc-state\\F….json）→ deny" deny \
+    "$(pre "$WG" "C:\\proj\\docs\\.pdlc-state\\${FID}.json" | jq -r '.hookSpecificOutput.permissionDecision // empty')"
+eq "反斜杠相对路径（docs\\.pdlc-state\\B….json）→ deny" deny \
+    "$(pre "$WG" 'docs\.pdlc-state\B20261012-090000.json' | jq -r '.hookSpecificOutput.permissionDecision // empty')"
+eq "反斜杠路径但不是状态文件 → 放行" "" "$(pre "$WG" 'C:\proj\src\a.sh')"
+eq "CRLF jq 垫片下：写状态文件仍被 deny" deny \
+    "$(PATH="$SHIM:$PATH" pre "$WG" "$WG/docs/.pdlc-state/$FID.json" | tr -d '\r' | jq -r '.hookSpecificOutput.permissionDecision // empty')"
+# 定位自身目录：脚本文件名里带一个反斜杠（$d/bin\pdlc-guard.sh），dirname 不认它是分隔符 → 得到 $d 而不是 $d/bin。
+# 换成正斜杠后才找得到 $d/bin/pdlc-state-lint.sh（在 Windows 上同理：C:\x\bin\g.sh 的 dirname 是 "."）
+GD="$TMP/guard-home"; mkdir -p "$GD/bin"
+cp bin/pdlc-state-lint.sh "$GD/bin/"; cp bin/pdlc-guard.sh "$GD/bin/pdlc-guard.sh"; cp bin/pdlc-guard.sh "$GD/"'bin\pdlc-guard.sh'
+SG="$(mkproj)"
+printf 'lint_on_stop: on\n' > "$SG/docs/00_standards/pdlc-hooks.yml"
+( cd "$SG" && git init -q && git add -A && git -c user.name=t -c user.email=t@example.invalid commit -qm init ) >/dev/null 2>&1
+printf '{"feature_id":"%s","current_stage":"impl","history":[],"next_step":"x y","created_at":"2026-10-12"}\n' "$FID" > "$SG/docs/.pdlc-state/$FID.json"
+stop_via() {  # stop_via <守卫脚本路径>
+    jq -n --arg c "$SG" '{hook_event_name: "Stop", cwd: $c, stop_hook_active: false}' | CLAUDE_PROJECT_DIR="$SG" "$BASH_BIN" "$1" stop
+}
+eq "以带反斜杠的路径调用，仍找到同目录的体检脚本 → block" block "$(stop_via "$GD"'/bin\pdlc-guard.sh' | jq -r '.decision // empty')"
+# 失败时关闭：同目录没有体检脚本时不能静默放行
+mkdir -p "$TMP/guard-alone"; cp bin/pdlc-guard.sh "$TMP/guard-alone/"
+out="$(stop_via "$TMP/guard-alone/pdlc-guard.sh")"
+eq "找不到同目录的 pdlc-state-lint.sh → block（不静默放行）" block "$(jq -r '.decision // empty' <<< "$out")"
+grep -q 'pdlc-state-lint.sh' <<< "$(jq -r '.reason // empty' <<< "$out")" && ok "block 理由点名缺的脚本" || bad "block 理由没点名缺的脚本"
+
+echo "Test: Windows——pdlc-advance.sh 以反斜杠路径调用时仍找得到同目录的 pdlc-checks.sh"
+AD="$TMP/adv-home"; mkdir -p "$AD/bin"
+cp bin/pdlc-advance.sh bin/pdlc-checks.sh bin/pdlc-state-lint.sh "$AD/bin/"; cp bin/pdlc-advance.sh "$AD/"'bin\pdlc-advance.sh'
+WA="$(mkproj)"
+( cd "$WA" && "$BASH_BIN" "$ADV" "$FID" --stage requirements --next pdlc-design --name winx . ) >/dev/null 2>&1
+echo 1 > "$WA/.unit_rc"
+( cd "$WA" && "$BASH_BIN" "$AD"'/bin\pdlc-advance.sh' "$FID" --stage tdd --next pdlc-implement --produced tests/test_a.sh . ) >/dev/null 2>"$TMP/adv.err"; rc=$?
+eq "反斜杠路径调用 tdd（要跑 checks）→ 退出 0" 0 "$rc"
+grep -q '找不到同目录' "$TMP/adv.err" && bad "仍报找不到同目录脚本" "$(cat "$TMP/adv.err")" || ok "没有找不到同目录脚本的报错"
+
 echo ""
 echo "Final: $pass passed, $fail failed"
 [[ "$fail" -eq 0 ]]

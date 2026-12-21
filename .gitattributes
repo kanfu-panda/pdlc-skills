@@ -1,0 +1,22 @@
+# 行尾固定为 LF：Windows 上 core.autocrlf=true 会把检出的 .sh 变成 CRLF，
+# bash 读到 \r 会整体报语法错（claude plugin install 走 git clone，用户的 git 配置管不到）
+* text=auto eol=lf
+*.sh text eol=lf
+*.json text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.md text eol=lf
+*.py text eol=lf
+*.toml text eol=lf
+*.tsv text eol=lf
+*.tape text eol=lf
+.githooks/* text eol=lf
+docs/assets/demo/project/gitignore text eol=lf
+
+# 二进制：原样保存，不做行尾转换
+*.png binary
+*.gif binary
+*.jpg binary
+*.jpeg binary
+*.ico binary
+*.zip binary

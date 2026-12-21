@@ -19,10 +19,13 @@ set -uo pipefail
 
 # ─── 稳定路径符号链接（升级不断） ───
 STABLE_LINK="${HOME}/.claude/pdlc-statusline"
+# Git Bash 默认（没开 winsymlinks）的 ln -s 会退化成复制文件：升级后「链接」还指着旧副本。
+# 那种情况改写成一个小包装脚本，靠这行标记认出是自己写的，卸载时只删带标记的
+WRAPPER_MARK="# pdlc-statusline-wrapper：由 pdlc-statusline.sh --install 生成，可安全删除"
 
 resolve_self() {
     # 解析本脚本的真实绝对路径（跟随符号链接）
-    local src="${BASH_SOURCE[0]}" dir
+    local src="${BASH_SOURCE[0]//\\//}" dir   # Windows 的反斜杠路径先换成正斜杠，dirname 才认得
     while [[ -L "$src" ]]; do
         dir="$(cd -P "$(dirname "$src")" && pwd)"
         src="$(readlink "$src")"
@@ -37,7 +40,17 @@ do_install() {
     target_dir="$(dirname "$STABLE_LINK")"
     mkdir -p "$target_dir"
     ln -sf "$self" "$STABLE_LINK"
-    echo "✅ 已建立稳定链接：$STABLE_LINK → $self"
+    if [[ -L "$STABLE_LINK" ]]; then
+        echo "✅ 已建立稳定链接：$STABLE_LINK → $self"
+    else
+        # ln -s 被降级成了复制（Windows 的 Git Bash）：用包装脚本代替，始终指向真实脚本
+        {
+            printf '#!/usr/bin/env bash\n%s\n' "$WRAPPER_MARK"
+            printf 'exec bash %q "$@"\n' "$self"
+        } > "$STABLE_LINK"
+        chmod +x "$STABLE_LINK" 2>/dev/null || true
+        echo "✅ 已建立稳定入口（本环境的 ln -s 不会建符号链接，改用包装脚本）：$STABLE_LINK → $self"
+    fi
     echo "   请把 '$STABLE_LINK' 追加到你的 statusLine.command 后面（用 /pdlc-settings 可自动完成）。"
 }
 
@@ -45,6 +58,11 @@ do_uninstall() {
     if [[ -L "$STABLE_LINK" ]]; then
         rm -f "$STABLE_LINK"
         echo "✅ 已移除稳定链接：$STABLE_LINK"
+    elif [[ -f "$STABLE_LINK" ]] && grep -qF -- "$WRAPPER_MARK" "$STABLE_LINK" 2>/dev/null; then
+        rm -f "$STABLE_LINK"
+        echo "✅ 已移除稳定入口（包装脚本）：$STABLE_LINK"
+    elif [[ -e "$STABLE_LINK" ]]; then
+        echo "ℹ️ ${STABLE_LINK} 不是 pdlc 建的链接或包装脚本，未删除"
     else
         echo "ℹ️ 未发现稳定链接：${STABLE_LINK}（无需移除）"
     fi
@@ -64,6 +82,11 @@ esac
 
 # jq 是软依赖：缺失即静默吐空（不给用户强加安装负担）
 command -v jq >/dev/null 2>&1 || exit 0
+# Windows 上 jq.exe 默认输出 CRLF，$(jq -r …) 会拿到 "true\r"、比较全部失效；-b 让它输出 LF
+# （其它平台是空操作；不认 -b 的老版本就保持原样）。函数不改退出码，jq -e 照常。
+# 不写成 `command jq`：macOS 自带的 bash 3.2 里，后台运行的函数调用它会让整个子 shell 悄悄退出
+_JQ_BIN="$(command -v jq)"
+if "$_JQ_BIN" -b -n 1 >/dev/null 2>&1; then jq() { "$_JQ_BIN" -b "$@"; }; fi
 
 US=$'\037'   # Unit Separator：非空白分隔符，read 拆分时能保留空字段（tab 会被折叠）
 
