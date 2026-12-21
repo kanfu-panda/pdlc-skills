@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.7.40] - 2026-12-21
+
+团队里有人用 Windows：补了 Git Bash 下会直接坏的几处——脚本行尾固定为 LF、jq 输出 CRLF、反斜杠路径、`ln -s` 退化成复制、缺 pgrep 与 python3（只在 macOS 上模拟验证，真 Windows 待实测）。另外拿 Rust、前端两个项目从接入一路走到发布、Java 多模块项目跑全流程，修了路上卡住的地方：测试本身坏了的红灯不再放行，核心流程可以带理由显式豁免，第一套端到端测试写完能接进质量闸门，发布沿用项目已有的版本号。
+
 ### Fixed
 
 - **Windows（Git Bash）兼容一批**：团队里有人用 Windows，在 macOS 上按 Windows 行为模拟审查后，修了几处真机上会直接坏的地方。①仓库补 `.gitattributes`，把 `.sh` / `.json` / `.yml` / `.md` / `.py` 固定为 LF——以前 `core.autocrlf=true` 的机器 clone 后所有脚本带 `\r`，bash 全部报语法错；②Windows 的 `jq.exe` 默认输出 CRLF，`$(jq -r …)` 拿到 `true\r`、比较全部失效（拿 CRLF 垫片跑推进脚本测试，61 过 90 挂），六个用 jq 的脚本现在统一改成带 `-b` 调用（其它平台是空操作）；③脚本路径是反斜杠形式时 `dirname` 返回 `.`，护栏 Stop 钩子找不到同目录的体检脚本、错误被吞，等于永远不拦——现在先把反斜杠换成正斜杠，并且找不到体检脚本时拦一次收尾并点名，不再静默放行；④护栏 PreToolUse 的路径匹配同样先换成正斜杠，`C:\proj\docs\.pdlc-state\F….json` 不再漏拦；⑤状态栏安装在 `ln -s` 退化成复制的 Git Bash 里改写成一个带标记行的包装脚本，卸载只删带标记的，用户自己的同名文件不动；⑥`pdlc-loop.sh` 没有 `pgrep` 时退回 `ps`，并在 stderr 提示 Ctrl-C 可能留下子进程；⑦`install.sh` 实测 `python3`（商店占位符不算）再试 `python`，都不行明确报错，缺 `jq` 时警告并写明 `winget install jqlang.jq` 与受影响的功能。README、README.zh-CN、使用手册各补一节「Windows」。这些修复只在 macOS / Linux 上用垫片模拟验证过，**尚未在真 Windows 上跑过**
