@@ -130,7 +130,10 @@ terminal_state: ship_done
    `pyproject.toml` 的 `[project] version`、`build.gradle(.kts)` / `gradle.properties` 的 `version`。
    清单里有版本号就**不要新建 `VERSION`**：两处版本号迟早对不上，新建的那份还常常从 0.1.0 起步，和项目真实版本脱节（真跑时 `Cargo.toml` 是 0.3.2，发布却打出了 v0.1.0）。
    一处都没有、或几处互相矛盾 → 问人以哪个为准，新建 `VERSION` 也要人点头
-2. 若本命令的参数带 `--version x.y.z`，用指定值；否则在版本文件当前值的基础上按语义化规则建议：
+2. 若本命令的参数带 `--version x.y.z`，用指定值。当前值带开发版后缀（Maven 的 `1.0.0-SNAPSHOT`、Python 的 `1.0.0.dev0`、`-alpha` / `-rc` 之类）时，
+   它说的是「正在开发、还没发布的 1.0.0」：建议发布 `1.0.0`（去掉后缀），不要在它上面再按下面的规则加一档（真跑时建议成了 `1.0.0-SNAPSHOT → 1.1.0`，1.0.0 就被跳过了）。
+   发布后要不要把开发版号推到下一个（如 `1.1.0-SNAPSHOT`）照项目惯例，拿不准就问人，那是发布提交之后单独一个提交。
+   否则在版本文件当前值的基础上按语义化规则建议：
    - 本次发布含 fix 且无 feature → 补丁号 +1
    - 含 feature 且无 breaking → 次版本号 +1
    - 含 breaking → 主版本号 +1

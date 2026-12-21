@@ -57,7 +57,10 @@ while [ $# -gt 0 ]; do
         --next)          need "$@"; NEXT="$2"; NEXT_SET=1; shift 2 ;;
         --produced)      need "$@"; PRODUCED="$2"; shift 2 ;;
         --blocked)       need "$@"; BLOCKED="$2"; shift 2 ;;
-        --decision)      need "$@"; DECISIONS="$(jq -c --arg d "$2" '. + [$d]' <<< "$DECISIONS" 2>/dev/null)" \
+        --decision)      need "$@"
+                         # 格式是「确认点=所选默认」：少了 = 或某一边为空，写进去就是 chose 为空、整句塞在 point 里的半截记录
+                         case "$2" in ?*=?*) ;; *) die "--decision 要写成「确认点=所选默认」，两边都不能为空：$2" ;; esac
+                         DECISIONS="$(jq -c --arg d "$2" '. + [$d]' <<< "$DECISIONS" 2>/dev/null)" \
                            || die "缺 jq，无法推进状态机"; shift 2 ;;
         --autonomous)    AUTONOMOUS=1; shift ;;
         --name)          need "$@"; NAME="$2"; shift 2 ;;
@@ -350,8 +353,10 @@ mv "$TMP" "$STATE" || { rm -f "$TMP"; die "写回 ${STATE} 失败"; }
 
 # 写完体检：只回显本功能状态文件的偏差
 if [ -f "$SELF_DIR/pdlc-state-lint.sh" ]; then
-    lint="$(bash "$SELF_DIR/pdlc-state-lint.sh" "$ROOT" 2>/dev/null | awk -F'\t' -v f="$FID.json" '$1 == f')"
+    lint="$(bash "$SELF_DIR/pdlc-state-lint.sh" "$ROOT" 2>/dev/null)"; lrc=$?
+    lint="$(printf '%s\n' "$lint" | awk -F'\t' -v f="$FID.json" '$1 == f')"
     [ -z "$lint" ] || printf 'pdlc-advance: 体检发现本功能状态文件的偏差：\n%s\n' "$lint" >&2
+    [ "$lrc" -ne 2 ] || echo "pdlc-advance: 状态已写入，但体检没做成（pdlc-state-lint.sh 退出 2：有状态文件读不了，或体检自身出错）——请手动跑 pdlc-state-lint.sh 看原因" >&2
 else
     echo "pdlc-advance: 找不到同目录的 pdlc-state-lint.sh，状态已写入但没做体检（请手动跑 pdlc-state-lint.sh）" >&2
 fi

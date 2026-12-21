@@ -781,7 +781,7 @@ hasnt "--long-tx-sec 20：不再提示外部调用" "事务开着却没在执行
 
 echo "Test: MySQL · 只截了 TRANSACTIONS 段（没带 INNODB MONITOR OUTPUT 开头），--format mysql"
 awk '/^TRANSACTIONS$/ { p = 1 } /^FILE I\/O$/ { p = 0 } p && !/INNODB MONITOR OUTPUT/ && !/^=+$/' "$TMP/my_longtx.txt" > "$TMP/my_tx_only.txt"
-out="$(locks --format mysql "$TMP/my_tx_only.txt")"; rc=$?
+out="$(locks --format mysql "$TMP/my_tx_only.txt")"; rc=$?; out_txonly="$out"
 eq "有长事务与锁等待 → 退出 1" 1 "$rc"
 has "长事务表格照样打出来" "### 长事务与锁等待" "$out"
 has "汇总按查过写" "❌ 死锁 0 处、长事务 1 个、锁等待 1 个" "$out"
@@ -789,6 +789,64 @@ hasnt "不说成错误日志没检查" "MySQL 错误日志不记录" "$out"
 sed -n '/^---TRANSACTION/,$p' "$TMP/my_tx_only.txt" > "$TMP/my_tx_bare.txt"
 out="$(locks --format mysql "$TMP/my_tx_bare.txt")"; rc=$?
 eq "连 TRANSACTIONS 标题也没有 → 退出 3（认不出，不当成没问题）" 3 "$rc"
+has "只截事务段、看不到它在哪结束：照报查出的问题，并注明可能不全" "事务列表可能不全" "$out_txonly"
+
+echo "Test: MySQL · 只截 TRANSACTIONS 段，又在事务列表之前被截断（什么都没看到）"
+printf '%s\n' '------------' 'TRANSACTIONS' '------------' 'Trx id counter 1934' 'History list length 5' 'LIST OF TRANSACTIONS FOR EACH SESSION:' > "$TMP/my_tx_head.txt"
+out="$(locks --format mysql "$TMP/my_tx_head.txt")"; rc=$?
+eq "看不到事务列表 → 退出 3，不报「没有长事务」" 3 "$rc"
+hasnt "不说没有问题" "没有死锁、长事务或锁等待" "$out"
+has "说明可能被截断" "事务列表可能不全" "$out"
+
+echo "Test: MySQL · TRANSACTIONS 段后面接着下一个段标题（没带开头）→ 看得到结尾，查完了"
+{ cat "$TMP/my_tx_only.txt"; printf '%s\n' '--------' 'FILE I/O' '--------' 'I/O thread 0 state: waiting for completed aio requests (insert buffer thread)'; } > "$TMP/my_tx_closed.txt"
+out="$(locks --format mysql "$TMP/my_tx_closed.txt")"; rc=$?
+eq "有长事务 → 退出 1" 1 "$rc"
+hasnt "看得到结尾，不提示截断" "事务列表可能不全" "$out"
+
+echo "Test: MySQL · 只截事务段，但段标题上面没有分隔线、前面加了一句备注"
+{ echo "这是线上 14:05 取的"; grep -v '^-*$' "$TMP/my_tx_only.txt" | head -1; sed -n '2,$p' "$TMP/my_tx_only.txt"; } > "$TMP/my_tx_note.txt"
+out="$(locks --format mysql "$TMP/my_tx_note.txt")"; rc=$?
+eq "段标题照样认出 → 有长事务，退出 1（不能把事务列表整段丢掉、报成没问题）" 1 "$rc"
+has "长事务照报" "长事务 1 个" "$out"
+
+echo "Test: MySQL · 文件开头带 UTF-8 BOM（Windows 记事本另存）"
+{ printf '\357\273\277'; cat "$TMP/my_tx_only.txt"; } > "$TMP/my_tx_bom.txt"
+out="$(locks --format mysql "$TMP/my_tx_bom.txt")"; rc=$?
+eq "BOM 去掉后第一行段标题认得出 → 退出 1" 1 "$rc"
+has "长事务照报" "长事务 1 个" "$out"
+
+echo "Test: MySQL · 状态输出超过 1MB 被 MySQL 删掉中间一段（... truncated...）"
+awk '/^---TRANSACTION / && !done { print "... truncated..."; done = 1; skip = 1 } skip && /^-+$/ && !/^---TRANSACTION/ { skip = 0 } !skip { print }' "$TMP/my_clean.txt" > "$TMP/my_trunc.txt"
+if grep -q 'truncated' "$TMP/my_trunc.txt" && grep -q 'END OF INNODB MONITOR OUTPUT' "$TMP/my_trunc.txt"; then ok "样本：开头结尾都在，中间有 truncated"; else bad "truncated 样本没造好" ""; fi
+out="$(locks "$TMP/my_trunc.txt")"; rc=$?
+eq "被删掉的事务看不到、其余没查出问题 → 退出 3，不说没有" 3 "$rc"
+hasnt "不报没有长事务" "没有死锁、长事务或锁等待" "$out"
+
+echo "Test: MySQL · 两份状态输出拼在一个文件里，后一份截在事务列表中间（循环追加时最后一份被打断）"
+{ cat "$TMP/my_clean.txt"; awk '{ print } /^---TRANSACTION .*ACTIVE/ { a = 1 } a && /^MySQL thread id/ { exit }' "$TMP/my_longtx.txt"; } > "$TMP/my_two_cut.txt"
+{ awk '{ print } /^---TRANSACTION .*ACTIVE/ { a = 1 } a && /^MySQL thread id/ { exit }' "$TMP/my_longtx.txt"; cat "$TMP/my_clean.txt"; } > "$TMP/my_cut_two.txt"
+for f in my_two_cut my_cut_two; do
+    out="$(locks "$TMP/$f.txt")"; rc=$?
+    hasnt "${f}：不报没有长事务" "没有死锁、长事务或锁等待" "$out"
+    has "${f}：提示事务列表可能不全" "事务列表可能不全" "$out"
+done
+
+echo "Test: MySQL 错误日志 · 死锁 SQL 里 TRANSACTIONS 那行之前是短横线或日期"
+awk '!done && /^UPDATE / { print "UPDATE"; print "------"; print "TRANSACTIONS"; print "SET amount = 0 WHERE id = 1"; done = 1 } { print }' "$TMP/my_err_v3.log" > "$TMP/my_err_dash.log"
+awk '!done && /^UPDATE / { print "UPDATE t SET note = '"'"'"; print "2026-12-19 备注"; print "TRANSACTIONS"; print "'"'"' WHERE id = 1"; done = 1 } { print }' "$TMP/my_err_v3.log" > "$TMP/my_err_date.log"
+for f in my_err_dash my_err_date; do
+    out="$(locks "$TMP/$f.log")"
+    has "${f}：仍按错误日志写没检查长事务" "MySQL 错误日志不记录" "$out"
+    hasnt "${f}：不报假的长事务 0 个" "长事务 0 个" "$out"
+done
+
+echo "Test: MySQL 错误日志 · 死锁里的多行 SQL 恰好有一行是 TRANSACTIONS（表名）"
+awk '!done && /^UPDATE / { print "UPDATE"; print "TRANSACTIONS"; print "SET amount = 0 WHERE id = 1"; done = 1 } { print }' "$TMP/my_err_v3.log" > "$TMP/my_err_txline.log"
+out="$(locks "$TMP/my_err_txline.log")"; rc=$?
+eq "仍按错误日志读 → 退出 1" 1 "$rc"
+has "长事务、锁等待照实写没检查" "MySQL 错误日志不记录" "$out"
+hasnt "不报假的长事务 0 个" "长事务 0 个" "$out"
 
 echo "Test: MySQL · mysql -e 的单行转义输出"
 out="$(locks "$TMP/my_batch.txt")"; rc=$?

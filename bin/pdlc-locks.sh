@@ -53,7 +53,7 @@ trap 'rm -rf "$TMP"' EXIT
 # ---------------------------------------------------------------- MySQL / InnoDB
 # 输出 Markdown，最后一行是「@@COUNTS 死锁数 长事务数 锁等待数」
 mysql_awk() {
-    awk -v long="$LONG" -v src="$2" '
+    awk -v long="$LONG" -v src="$2" -v bom="$(printf '\357\273\277')" '
     function trim(s) { sub(/^[ \t]+/, "", s); sub(/[ \t\r]+$/, "", s); return s }
     function code(s) {
         gsub(/[ \t]+/, " ", s); s = trim(s); gsub(/\|/, "\\|", s)
@@ -316,29 +316,40 @@ mysql_awk() {
         R_id[nt] = T_id
         R_q[nt] = T_q
     }
-    BEGIN { sec = ""; ndl = 0; nt = 0; nlong = 0; nwait = 0; nl = 0; dl_open = 0; T_open = 0; status_form = 0; norph = 0; hdr_wait = 0 }
+    BEGIN { sec = ""; ndl = 0; nt = 0; nlong = 0; nwait = 0; nl = 0; dl_open = 0; T_open = 0; status_form = 0; norph = 0; hdr_wait = 0; mon_hdr = 0; prevdash = 0; trunc = 0; dl_err = 0 }
     {
         line = $0; sub(/\r$/, "", line)
+        # Windows 记事本另存的文件开头带 UTF-8 BOM：不去掉的话第一行的段标题就认不出来
+        if (NR == 1 && index(line, bom) == 1) line = substr(line, length(bom) + 1)
+        # MySQL 状态输出超过 1MB 时删掉事务列表中间一段，换成这一行（开头、结尾都还在）：被删掉的事务看不到
+        if (line ~ /^\.\.\. ?truncated\.\.\./) { trunc = 1; next }
         # 错误日志（log_error_verbosity = 3）：头部行带「时间 线程 [Note] [MY-…] [InnoDB] 」前缀，尾部有空格
         if (match(line, /\[InnoDB\] +/)) {
             pre = substr(line, 1, RSTART - 1); line = trim(substr(line, RSTART + RLENGTH))
             if (line ~ /^Transactions deadlock detected/) {
-                dl_flush(); dl_reset(); split(pre, pp, " "); dl_time = pp[1]; sec = "dl"; seen_dl = 1; next
+                dl_flush(); dl_reset(); split(pre, pp, " "); dl_time = pp[1]; sec = "dl"; seen_dl = 1; dl_err = 1; next
             }
         }
-        if (line ~ /INNODB MONITOR OUTPUT/) status_form = 1
+        # 事务段还没结束就接上了下一份状态输出的开头：前一份在事务列表中途断了（循环追加 SHOW ENGINE INNODB STATUS、最后一份被打断）
+        if (line ~ /INNODB MONITOR OUTPUT/ && line !~ /^END OF/ && sec == "tx") trunc = 1
+        if (line ~ /INNODB MONITOR OUTPUT/) { status_form = 1; mon_hdr = 1 }
+        # 上一行是不是分隔线（段标题夹在两行 ---- 之间）；本行处理完之前先记下，供下面判 TRANSACTIONS 段标题用
+        wasdash = prevdash; prevdash = (line ~ /^-+$/)
         # 死锁记录之外出现的「TRANSACTION N, ACTIVE」：log_error_verbosity 低于 3 时写进错误日志的死锁明细——
         # [Note] 级别的「Transactions deadlock detected」和「*** (1) TRANSACTION:」等分隔行被过滤掉了，只剩事务与锁的原始行。
         # 同一份日志里先低后高（照提示调高了 log_error_verbosity）时，前面这些不能悄悄跳过
         # 死锁里真正的事务头紧跟在「*** (N) TRANSACTION:」之后（hdr_wait）；上一次死锁没写完（日志截断、没有 WE ROLL BACK）时，
         # 后面的孤立明细不能顶替那个事务的头
         if (line ~ /^TRANSACTION [0-9]+, ACTIVE/ && !(sec == "dl" && hdr_wait)) { norph++; next }
-        if (line == "LATEST DETECTED DEADLOCK") { dl_flush(); dl_reset(); dl_time = ""; sec = "dl"; want_time = 1; seen_dl = 1; next }
+        if (line == "LATEST DETECTED DEADLOCK") { dl_flush(); dl_reset(); dl_time = ""; sec = "dl"; want_time = 1; seen_dl = 1; dl_err = 0; next }
         # 有 TRANSACTIONS 段就是 InnoDB 状态输出，哪怕只截了中间这一段、没带开头的 INNODB MONITOR OUTPUT（--format mysql 时会走到这里）：
         # 长事务与锁等待照样查了，表格、汇总都按状态输出写，不能说成「错误日志不记录」
-        if (line == "TRANSACTIONS") { dl_flush(); sec = "tx"; seen_tx = 1; status_form = 1; next }
+        # 死锁记录里多行 SQL 恰好有一行是 TRANSACTIONS（表名）时，那是 SQL 不是段标题：不能把错误日志当成状态输出、再报出假的「长事务 0 个」。
+        # 错误日志里的死锁记录后面不会跟状态输出的段，一律不认；状态输出里的死锁段只在「正读着 SQL、上一行又不是分隔线」时不认。
+        # 别的情况（前面加了备注、没有分隔线）照认，认漏了事务列表就整段丢了
+        if (line == "TRANSACTIONS" && !(sec == "dl" && dl_err) && (wasdash || !(sec == "dl" && inq))) { dl_flush(); sec = "tx"; seen_tx = 1; status_form = 1; next }
         if (line ~ /^(FILE I\/O|INSERT BUFFER AND ADAPTIVE HASH INDEX|LOG|BUFFER POOL AND MEMORY|ROW OPERATIONS|SEMAPHORES|LATEST FOREIGN KEY ERROR|END OF INNODB MONITOR OUTPUT)$/) {
-            dl_flush(); tx_flush(); sec = ""; next
+                dl_flush(); tx_flush(); sec = ""; next
         }
         if (sec == "dl") {
             if (line ~ /^-+$/) next
@@ -426,6 +437,9 @@ mysql_awk() {
         if (ndl == 0 && nt == 0 && norph == 0) print (status_form ? "没有死锁记录，也没有 ACTIVE ≥ " long " 秒的事务或锁等待。" : "没有死锁记录。")
         if (!status_form && (seen_dl || norph > 0))
             print "- 错误日志只记死锁，不记长事务和锁等待：要查这两项，在出问题时取 SHOW ENGINE INNODB STATUS\\G 交给本脚本；慢日志里 Lock_time 占了大头、Errno 为 1205 的语句，就是等锁超时的那些\n"
+        # 每个 TRANSACTIONS 段都要看到它正常结束（后面接 FILE I/O 等段标题或 END）。读到文件尾还在事务段里 = 事务列表可能被截断，看不到的不能当成 0 个
+        if (sec == "tx") trunc = 1
+        if (trunc) print "@@CUT"
         print "@@COUNTS " ndl " " nlong " " nwait " " (status_form || seen_dl || seen_tx || norph ? 1 : 0) " 0 " norph " " (status_form ? 1 : 0)
     }' < "$1"
 }
@@ -745,10 +759,21 @@ for f in "${FILES[@]}"; do
     esac
     c_stmt=0; c_orph=0; c_tx=1
     read -r c_dl c_long c_wait c_ok c_stmt c_orph c_tx <<< "$(sed -n 's/^@@COUNTS //p' "$TMP/out")"
+    # 只有 TRANSACTIONS 段、看不到它在哪结束：查出来的长事务 / 锁等待是真的，照常报（列表可能不全）；
+    # 一个都没查出来时不能说「没有」——看不到的那部分可能正有，按认不出处理
+    cut_note=""
+    if grep -q '^@@CUT$' "$TMP/out"; then
+        cut_note="⚠️ 事务列表可能不全：只有 TRANSACTIONS 段又看不到它的结尾（后面没有 FILE I/O 等段标题或 END OF INNODB MONITOR OUTPUT），或者输出里有 MySQL 写的「... truncated...」（状态输出超过 1MB 时会删掉中间的事务）"
+        if [ "$((${c_dl:-0} + ${c_long:-0} + ${c_wait:-0}))" -eq 0 ]; then
+            echo "${cut_note}，没查出问题也不能当成没有问题——重新取一份完整的 SHOW ENGINE INNODB STATUS\\G"
+            unknown=$((unknown + 1)); continue
+        fi
+    fi
     if [ "${c_ok:-0}" != 1 ]; then
         echo "⚠️ 按 ${fmt} 格式没认出任何内容（--format 指定错了？）"; unknown=$((unknown + 1)); continue
     fi
-    grep -v '^@@COUNTS ' "$TMP/out" | cat -s
+    grep -v '^@@COUNTS \|^@@CUT$' "$TMP/out" | cat -s
+    if [ -n "$cut_note" ]; then echo "${cut_note}，上面是看得到的部分，实际可能更多"; echo; fi
     total_dl=$((total_dl + c_dl)); total_long=$((total_long + c_long)); total_wait=$((total_wait + c_wait)); total_stmt=$((total_stmt + ${c_stmt:-0}))
     total_orph=$((total_orph + ${c_orph:-0}))
     if [ "${c_tx:-1}" = 1 ]; then tx_checked=1; else notx_files=$((notx_files + 1)); fi

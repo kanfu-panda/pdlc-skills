@@ -166,6 +166,12 @@ echo 1 > "$P/.lint_rc"
 adv "$P" "$FID" --stage review --next pdlc-ship >/dev/null; rc=$?
 eq "lint 红 → 退出 3" 3 "$rc"
 echo 0 > "$P/.lint_rc"
+before="$(cat "$P/docs/.pdlc-state/$FID.json")"
+for d in "设计方案选 A，理由是改动面小" "=记录在案" "非阻塞人工项="; do
+    adv "$P" "$FID" --stage review --next pdlc-ship --autonomous --decision "$d" >/dev/null; rc=$?
+    eq "--decision「${d}」格式不对 → 参数错退出 2" 2 "$rc"
+done
+eq "格式不对时不写状态文件" "$before" "$(cat "$P/docs/.pdlc-state/$FID.json")"
 adv "$P" "$FID" --stage review --next pdlc-ship --autonomous --decision "非阻塞人工项=记录在案" --self-audit 9,0,1 >/dev/null; rc=$?
 eq "全绿 → 退出 0" 0 "$rc"
 eq "review 跑六项检查（yml 没有 perf、migration_lint → 记 null，照样推进）" '["coverage_pass","e2e_pass","lint_clean","migration_safe","perf_pass","tests_pass"]' "$(st "$P" '.last_phase_result.checks | keys | tojson')"
@@ -271,6 +277,18 @@ eq "写 B*.json → deny" deny "$(jq -r '.hookSpecificOutput.permissionDecision 
 eq "写 _relations.json → 放行" "" "$(pre "$H" "$H/docs/.pdlc-state/_relations.json")"
 eq "写 statusline.json → 放行" "" "$(pre "$H" "$H/docs/.pdlc-state/statusline.json")"
 eq "写源码 → 放行" "" "$(pre "$H" "$H/src/a.sh")"
+for v in "$H/docs/.pdlc-state/./$FID.json" "$H/docs/.pdlc-state//$FID.json" "$H/docs//.pdlc-state/$FID.json" \
+         "$H/docs/.pdlc-state/x/../$FID.json" "$H/docs/./.pdlc-state/$FID.json" "$H/Docs/.pdlc-state/$FID.json" \
+         "$H/docs/.PDLC-STATE/$FID.json" "$H/docs/.pdlc-state/f20261012-090000.json" "$H/docs/.pdlc-state/$FID.JSON" \
+         "$H/docs/.pdlc-state/$FID.json." "$H/docs/.pdlc-state/$FID.json " "$H/docs/.pdlc-state/$FID.json::\$DATA" "docs/./.pdlc-state/$FID.json"; do
+    eq "同一个状态文件换种写法（${v#"$H"}）→ deny" deny "$(pre "$H" "$v" | jq -r '.hookSpecificOutput.permissionDecision // empty')"
+done
+for v in "$H/docſ/.pdlc-state/$FID.json" "$H/docs/.pdlc-ﬆate/$FID.json" "$H/docs./.pdlc-state/$FID.json" "$H/docs/.pdlc-state. /$FID.json"; do
+    eq "Unicode 折叠 / 中间段结尾的点和空格（${v#"$H"}）→ deny" deny "$(pre "$H" "$v" | jq -r '.hookSpecificOutput.permissionDecision // empty')"
+done
+eq "docs/.pdlc-state/../F….json（其实在 docs/ 下）→ 放行" "" "$(pre "$H" "$H/docs/.pdlc-state/../$FID.json")"
+eq "状态目录的子目录里的 f…json（不是状态文件）→ 放行" "" "$(pre "$H" "$H/docs/.pdlc-state/foo/bar.json")"
+eq "路径里藏换行（sub<换行>/../F….json）→ deny" deny "$(pre "$H" "$H/docs/.pdlc-state/sub"$'\n'"/../$FID.json" | jq -r '.hookSpecificOutput.permissionDecision // empty')"
 printf 'state_write_guard: off\nlint_on_stop: on\n' > "$H/docs/00_standards/pdlc-hooks.yml"
 eq "state_write_guard: off → 放行" "" "$(pre "$H" "$H/docs/.pdlc-state/$FID.json")"
 
@@ -351,6 +369,40 @@ eq "项目在仓库子目录里也认得出改动的状态文件 → block" bloc
 N="$(mkproj)"; printf 'lint_on_stop: on\n' > "$N/docs/00_standards/pdlc-hooks.yml"
 echo '{bad' > "$N/docs/.pdlc-state/$FID.json"
 eq "不是 git 仓库 → 放行（判断不了哪些是本次改动）" "" "$(stop "$N" false)"
+
+echo "Test: pdlc-guard.sh stop——git 会加引号的文件名、读不了的文件、删除与改名"
+K="$(mkproj)"; printf 'lint_on_stop: on\n' > "$K/docs/00_standards/pdlc-hooks.yml"
+( cd "$K" && git init -q && "$BASH_BIN" "$ADV" "$FID" --stage requirements --next pdlc-design --name k . && git add -A && git -c user.name=t -c user.email=t@example.invalid commit -qm init ) >/dev/null 2>&1
+echo '{"bad":1}' > "$K/docs/.pdlc-state/F1 copy.json"
+eq "文件名带空格（Finder 复制出的「F1 copy.json」）改坏 → block" block "$(stop "$K" false | jq -r '.decision // empty')"
+rm -f "$K/docs/.pdlc-state/F1 copy.json"; echo '{"bad":1}' > "$K/docs/.pdlc-state/F中.json"
+eq "文件名带中文改坏 → block" block "$(stop "$K" false | jq -r '.decision // empty')"
+rm -f "$K/docs/.pdlc-state/F中.json"; ln -s "$TMP/nonexist" "$K/docs/.pdlc-state/F20261012-090009.json"
+out="$(stop "$K" false)"
+eq "悬空的符号链接（体检退出 2，没体检成）→ block" block "$(jq -r '.decision // empty' <<< "$out")"
+grep -q '未体检' <<< "$(jq -r '.reason // empty' <<< "$out")" && ok "block 理由说明了没体检成" || bad "block 理由没说为什么没体检成"
+rm -f "$K/docs/.pdlc-state/F20261012-090009.json"
+eq "删除状态文件 → 放行（删掉的没法体检，也不算写坏）" "" "$( (cd "$K" && git rm -q "docs/.pdlc-state/$FID.json") ; stop "$K" false)"
+( cd "$K" && git checkout -q HEAD -- "docs/.pdlc-state/$FID.json" )
+( cd "$K" && git mv "docs/.pdlc-state/$FID.json" docs/.pdlc-state/F20261012-090008.json )
+eq "改名后文件名与 feature_id 对不上 → block" block "$(stop "$K" false | jq -r '.decision // empty')"
+eq "TMPDIR 写不进去也照样体检 → block" block "$(TMPDIR="$TMP/nonexist/dir" stop "$K" false | jq -r '.decision // empty')"
+( cd "$K" && git mv docs/.pdlc-state/F20261012-090008.json "docs/.pdlc-state/$FID.json" )
+nl="$K/docs/.pdlc-state/E"$'\n'"RX x"; : > "$nl"; echo '{"bad":1}' > "$K/docs/.pdlc-state/F20261012-090007.json"
+eq "文件名带换行、伪装成改名项，藏不掉下一个改坏的状态文件 → block" block "$(stop "$K" false | jq -r '.decision // empty')"
+rm -f "$nl" "$K/docs/.pdlc-state/F20261012-090007.json"
+C="$(mkproj)"; printf 'lint_on_stop: on\n' > "$C/docs/00_standards/pdlc-hooks.yml"
+( cd "$C" && git init -q && "$BASH_BIN" "$ADV" "$FID" --stage requirements --next pdlc-design --name c . \
+  && git add -A && git -c user.name=t -c user.email=t@example.invalid commit -qm init \
+  && git checkout -qb other && git rm -q "docs/.pdlc-state/$FID.json" && git -c user.name=t -c user.email=t@example.invalid commit -qm del \
+  && git checkout -q - && jq '.next_step = "x y"' "docs/.pdlc-state/$FID.json" > j && mv j "docs/.pdlc-state/$FID.json" \
+  && git -c user.name=t -c user.email=t@example.invalid commit -qam bad; git -c user.name=t -c user.email=t@example.invalid merge -q other ) >/dev/null 2>&1
+case "$(git -C "$C" status --porcelain -- docs/.pdlc-state)" in *U*) ok "样本：合并冲突（一边删、一边改坏）" ;; *) bad "冲突样本没造好" "$(git -C "$C" status --porcelain)" ;; esac
+eq "冲突状态 UD / DU、文件还在工作区里且改坏了 → block" block "$(stop "$C" false | jq -r '.decision // empty')"
+I="$(mkproj)"; printf 'lint_on_stop: on\n' > "$I/docs/00_standards/pdlc-hooks.yml"
+( cd "$I" && git init -q && git add -A && git -c user.name=t -c user.email=t@example.invalid commit -qm init ) >/dev/null 2>&1
+printf 'garbage' > "$I/.git/index"
+eq "git status 本身失败（索引损坏）→ block，不静默放行" block "$(stop "$I" false | jq -r '.decision // empty')"
 
 echo "Test: hooks.json 接线"
 eq "hooks/hooks.json 是合法 JSON" 0 "$(jq empty hooks/hooks.json >/dev/null 2>&1; echo $?)"

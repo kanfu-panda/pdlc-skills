@@ -254,6 +254,14 @@ H4="$ROOT/home4"; mkdir -p "$H4"
 PATH="$B2" HOME="$H4" "$(command -v bash)" install.sh --target agents > "$ROOT/py2.out" 2>&1; rc=$?
 [[ "$rc" -ne 0 ]] && grep -q "no working python3 / python" "$ROOT/py2.out" \
     && ok "没有可用的 Python → 明确报错并退出" || bad "没有可用 Python 时没有明确报错" "rc=${rc} $(tail -2 "$ROOT/py2.out")"
+# 2b) python3 是占位符、python 是 Python 2（-c 'pass' 能过，之后的 build 脚本会报语法错）→ 也算没有可用的 Python 3
+B2b="$ROOT/bin-py2"; mkpath "$B2b"
+cp "$B1/python3" "$B2b/python3"
+printf '#!/bin/sh\ncase "$*" in *version_info*) exit 1 ;; esac\nexit 0\n' > "$B2b/python"; chmod +x "$B2b/python"
+H4b="$ROOT/home4b"; mkdir -p "$H4b"
+PATH="$B2b" HOME="$H4b" "$(command -v bash)" install.sh --target agents > "$ROOT/py2b.out" 2>&1; rc=$?
+[[ "$rc" -ne 0 ]] && grep -q "no working python3 / python" "$ROOT/py2b.out" \
+    && ok "只有 Python 2 → 明确报错并退出，不当成能用" || bad "Python 2 被当成了可用的 Python" "rc=${rc} $(tail -2 "$ROOT/py2b.out")"
 # 3) 缺 jq：警告（点名 winget 安装与受影响功能）但不退出
 B3="$ROOT/bin-nojq"; mkpath "$B3"; ln -sf "$REALPY" "$B3/python3"
 H5="$ROOT/home5"; mkdir -p "$H5"

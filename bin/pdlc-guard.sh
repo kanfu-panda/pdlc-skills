@@ -62,10 +62,18 @@ case "$MODE" in
         enabled state_write_guard || exit 0
         path="$(jq -r '.tool_input.file_path // empty' <<< "$INPUT")"
         path="${path//\\//}"   # Windows 的 C:\proj\docs\.pdlc-state\F….json 先换成正斜杠，下面的 case 才匹配得上
-        case "$path" in
-            */docs/.pdlc-state/F*.json|*/docs/.pdlc-state/B*.json|docs/.pdlc-state/F*.json|docs/.pdlc-state/B*.json) ;;
-            *) exit 0 ;;
-        esac
+        # 比较前先规范化：同一个文件可以写成 docs/./.pdlc-state、docs//.pdlc-state、x/../F1.json，
+        # macOS（APFS 默认）与 Windows 不分大小写，Windows 还会忽略结尾的点和空格、::$DATA 流名——不规范化就能绕过
+        # shellcheck disable=SC2016  # \$data 是 sed 里的字面量（Windows 的 ::$DATA 流名），不是要展开的变量
+        # APFS 还按 Unicode 折叠：ſ（长 s）、ﬅ / ﬆ（st 连字）和 s / st 指向同一个文件。Windows 每一段结尾的点和空格都忽略，不只最后一段。
+        # 认不出的写法（8.3 短名 PDLC-S~1、指向状态目录的符号链接目录）这里拦不住，靠收尾体检兜
+        # 路径里的换行先换成别的字符：sed 按行处理，不换的话 sub<换行>/../F1.json 里的 .. 就折叠不掉
+        norm="$(printf '%s' "$path" | tr '\n' '\001' | tr '[:upper:]' '[:lower:]' | sed -E -e 's#ſ#s#g' -e 's#ﬅ#st#g' -e 's#ﬆ#st#g' \
+            -e 's#/+#/#g' -e 's#::\$data$##' -e 's#[. ]+$##' \
+            -e ':a' -e 's#(^|/)\./#\1#' -e 'ta' -e ':b' -e 's#(^|/)[^/]+/\.\./#\1#' -e 'tb' -e 's#([^/.])[. ]+/#\1/#g')"
+        # 只认状态目录下的直接子文件（子目录里的 f…json 不是状态文件）
+        case "${norm%/*}/" in */docs/.pdlc-state/|docs/.pdlc-state/) ;; *) exit 0 ;; esac
+        case "${norm##*/}" in f*.json|b*.json) ;; *) exit 0 ;; esac
         jq -n --arg f "${path##*/}" --arg alt "$ALT" '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "deny",
             permissionDecisionReason: ("状态文件 " + $f + " 只能经 pdlc-advance.sh 写入（它会自己跑检查、判 ok、整段写入）：skill 里用自带的 scripts/pdlc-advance.sh，不在 skill 里用 " + $alt + "。用法：bash <脚本> <功能ID> --stage <阶段短名> --next <下一跳命令名|null> [--produced …] <项目根>。本项目开了 PDLC 护栏（docs/00_standards/pdlc-hooks.yml 的 state_write_guard）。")}}'
         ;;
@@ -73,8 +81,26 @@ case "$MODE" in
         enabled lint_on_stop || exit 0
         [ "$(jq -r '.stop_hook_active // false' <<< "$INPUT")" = "true" ] && exit 0
         git -C "$PROJ" rev-parse --is-inside-work-tree >/dev/null 2>&1 || exit 0
-        changed="$(git -C "$PROJ" status --porcelain --untracked-files=all -- docs/.pdlc-state 2>/dev/null \
-            | sed -E 's/^.{3}//; s/.* -> //' | sed -nE 's#^(.*/)?docs/\.pdlc-state/([FB][^/]*\.json)$#\2#p')"
+        # -z：不加引号、不转义。默认输出会给带空格或非 ASCII 的文件名（Finder 复制出的「F1 copy.json」、中文名）加引号，
+        # 后面按 \.json$ 就匹配不上，这些文件整个看不到。改名（R）/ 复制（C）在 -z 下多跟一项原路径，跳过；删掉的（D）体检不了，也跳过
+        # 进程替换拿不到 git 的退出码：先单独探一次，git status 本身失败（索引损坏等）时判断不了哪些是本次改动，拦一次收尾
+        if ! git -C "$PROJ" status --porcelain -- docs/.pdlc-state >/dev/null 2>&1; then
+            jq -n '{decision: "block", reason: "护栏没能判断本次改动了哪些状态文件：git status 执行失败（索引损坏？）。修好仓库后再收尾，或手动跑 pdlc-state-lint.sh。"}'
+            exit 0
+        fi
+        changed=""; skip=0
+        while IFS= read -r -d '' ent; do
+            if [ "$skip" = 1 ]; then skip=0; continue; fi
+            xy="${ent:0:2}"; p="${ent:3}"
+            case "$xy" in *R*|*C*) skip=1 ;; esac
+            b="${p##*/}"
+            case "$p" in docs/.pdlc-state/"$b"|*/docs/.pdlc-state/"$b") ;; *) continue ;; esac
+            case "$b" in [FB]*.json) ;; *) continue ;; esac
+            # 删掉的（工作区里已经没有）体检不了，也不算写坏；悬空的符号链接还在，留给体检报「读不了」
+            [ -e "$PROJ/docs/.pdlc-state/$b" ] || [ -L "$PROJ/docs/.pdlc-state/$b" ] || continue
+            changed="${changed}${b}"$'\n'
+        done < <(git -C "$PROJ" status --porcelain -z --untracked-files=all -- docs/.pdlc-state 2>/dev/null)
+        changed="${changed%$'\n'}"
         [ -n "$changed" ] || exit 0
         # 判定类脚本失败时关闭：找不到体检脚本不能当成「没问题」放行，拦一次收尾并说清楚
         if [ ! -f "$SELF_DIR/pdlc-state-lint.sh" ]; then
@@ -82,7 +108,16 @@ case "$MODE" in
                 reason: ("护栏无法体检本次改动的状态文件：找不到同目录的 pdlc-state-lint.sh（" + $d + "）。请检查插件安装是否完整，或手动跑 pdlc-state-lint.sh。涉及：\n" + $h)}'
             exit 0
         fi
-        lint="$(bash "$SELF_DIR/pdlc-state-lint.sh" "$PROJ" 2>/dev/null)"
+        # 临时文件用 mktemp（不可预测的名字）；建不了就把 stderr 丢掉，体检照跑——不能因为 TMPDIR 写不进去就整个没体检、放行
+        errf="$(mktemp "${TMPDIR:-/tmp}/pdlc-guard.XXXXXX" 2>/dev/null)" || errf=/dev/null
+        lint="$(bash "$SELF_DIR/pdlc-state-lint.sh" "$PROJ" 2>"$errf")"; lrc=$?
+        lerr=""; [ "$errf" = /dev/null ] || { lerr="$(grep '体检' "$errf" | grep -v '份状态文件')"; rm -f "$errf"; }
+        # 退出 2 = 没体检成（文件读不了、悬空链接、体检自身出错）：同样不能当成「没问题」放行
+        if [ "$lrc" -eq 2 ]; then
+            jq -n --arg e "${lerr:-pdlc-state-lint.sh 退出 2（无法体检）}" --arg h "$changed" '{decision: "block",
+                reason: ("护栏没能体检本次改动的状态文件：\n" + $e + "\n涉及：\n" + $h + "\n先让文件可读（权限、符号链接），再收尾。")}'
+            exit 0
+        fi
         hits="$(printf '%s\n' "$lint" | awk -F'\t' -v list="$changed" '
             BEGIN { n = split(list, a, "\n"); for (i = 1; i <= n; i++) want[a[i]] = 1 }
             ($1 in want) { print }')"
