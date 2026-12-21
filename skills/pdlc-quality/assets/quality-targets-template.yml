@@ -32,6 +32,17 @@ e2e:
     - id: refund
       desc: 退款
 
+  # 不进核心流的，在这里写明（可选）。每条必须有 reason，没写理由的不算豁免，照样报漂移 / 不可判。
+  # 豁免的会原样列进报告，签字的人看得见；豁免不是「已覆盖」，只是「明确决定不查」。
+  #   prd：整份 PRD 不参与对账（多见于接入时生成的基线 PRD，没标优先级）
+  #   flow：PRD 里某一条 P0/P1 流程不进核心流（如性能需求，已由下面的 perf.budgets 承接），写 PRD 里的编号或标题
+  exempt:
+    - prd: docs/01_requirements/prd/ADOPTED-<项目名>-prd.md
+      reason: 接入基线；已上线的主链路由既有集成测试覆盖，暂不列核心流
+    - flow: NFR-P
+      prd: docs/01_requirements/prd/F20260101-000000-order-prd.md
+      reason: 性能需求，不是业务流程，由 perf.budgets 承接
+
 lint:
   # zero-warnings：lint 命令退出码必须为 0
   policy: zero-warnings

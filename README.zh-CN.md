@@ -285,7 +285,7 @@ N+1 和缺索引总是漏掉，是因为「没有 N+1」原来是模型读完代
 | | 内置命令 | PDLC |
 |---|---|---|
 | 评审 | `/code-review` 在一份改动、一个分支或 PR 里找正确性 bug | `/pdlc-review` 对照本功能的设计和测试看代码，跑项目的 check，写评审记录并推进状态机。先跑一遍 `/code-review` 是成本很低的补充 |
-| 发布 | `/ship` 提交、推送、开 PR，并盯到合并为止（它不会替你合并） | `/pdlc-ship` 收齐已评审的功能，升 `VERSION`，写 CHANGELOG 和发布说明，合并后打 tag |
+| 发布 | `/ship` 提交、推送、开 PR，并盯到合并为止（它不会替你合并） | `/pdlc-ship` 收齐已评审的功能，升版本号（`VERSION`，或项目清单里已有的 `package.json` / `Cargo.toml` / `pom.xml` 版本），写 CHANGELOG 和发布说明，合并后打 tag |
 
 常见顺序：`/pdlc-review` → `/pdlc-ship` 备好发布提交 → `/ship`（或你平常的流程）开 PR 并盯着 → 人合并 → `/pdlc-ship` 打 tag。
 

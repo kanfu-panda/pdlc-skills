@@ -13,6 +13,8 @@
 # 每条 core_flow（id 必须与 quality-targets.yml 里的一致）映射到一个或多个
 # E2E 测试标识。「标识」的写法由项目的 e2e runner 决定——填你能用来**单独
 # 跑这一条**的那个字符串，/pdlc-quality 会用它到 E2E 结果里匹配。
+#
+# 谁来填：/pdlc-e2e 写完测试后把对应关系填进来，人复核（删掉对不上的条目即可）；也可以手写。
 flows:
   - id: login
     tests:

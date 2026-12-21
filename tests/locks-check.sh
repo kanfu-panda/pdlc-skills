@@ -779,6 +779,17 @@ eq "--long-tx-sec 20：仍有死锁与锁等待 → 退出 1" 1 "$rc"
 has "--long-tx-sec 20：13 秒的空闲事务不算长事务" "❌ 死锁 1 处、长事务 0 个、锁等待 1 个" "$out"
 hasnt "--long-tx-sec 20：不再提示外部调用" "事务开着却没在执行语句" "$out"
 
+echo "Test: MySQL · 只截了 TRANSACTIONS 段（没带 INNODB MONITOR OUTPUT 开头），--format mysql"
+awk '/^TRANSACTIONS$/ { p = 1 } /^FILE I\/O$/ { p = 0 } p && !/INNODB MONITOR OUTPUT/ && !/^=+$/' "$TMP/my_longtx.txt" > "$TMP/my_tx_only.txt"
+out="$(locks --format mysql "$TMP/my_tx_only.txt")"; rc=$?
+eq "有长事务与锁等待 → 退出 1" 1 "$rc"
+has "长事务表格照样打出来" "### 长事务与锁等待" "$out"
+has "汇总按查过写" "❌ 死锁 0 处、长事务 1 个、锁等待 1 个" "$out"
+hasnt "不说成错误日志没检查" "MySQL 错误日志不记录" "$out"
+sed -n '/^---TRANSACTION/,$p' "$TMP/my_tx_only.txt" > "$TMP/my_tx_bare.txt"
+out="$(locks --format mysql "$TMP/my_tx_bare.txt")"; rc=$?
+eq "连 TRANSACTIONS 标题也没有 → 退出 3（认不出，不当成没问题）" 3 "$rc"
+
 echo "Test: MySQL · mysql -e 的单行转义输出"
 out="$(locks "$TMP/my_batch.txt")"; rc=$?
 eq "能解析 → 退出 1" 1 "$rc"
