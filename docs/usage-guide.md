@@ -181,6 +181,7 @@ winget install jqlang.jq     # 装完重开 Git Bash
 - **行尾：** 仓库用 `.gitattributes` 把 `.sh` / `.json` / `.yml` / `.md` / `.py` 固定为 LF。`claude plugin install` 是 git clone，用户机器上的 `core.autocrlf=true` 会把没有声明的文件检出成 CRLF；脚本一旦带 `\r`，bash 每一行都报语法错。
 - **已做的兼容：** `jq.exe` 默认输出 CRLF（`$(jq -r …)` 会拿到 `true\r`），脚本调用时带 `-b`，其它平台上它是空操作；脚本路径是反斜杠形式（`C:\Users\x\…`）时先换成正斜杠再取目录，护栏的路径匹配同理；Git Bash 的 `ln -s` 默认复制文件（没开 `winsymlinks`），状态栏安装检测到不是符号链接就改写成包装脚本（带一行标记，卸载只删带标记的）；没有 `pgrep` 时 `pdlc-loop.sh` 退回 `ps` 找子进程；`install.sh` 实测 `python3`、再试 `python`（应用商店占位符不算）。
 - **找不到同目录脚本时：** 护栏的 Stop 钩子找不到 `pdlc-state-lint.sh` 会拦一次收尾并点名，不再静默放行。
+- **1.7.39 时在 Git Bash 下启用过状态栏的：** 那时 `ln -s` 退化成复制出来的那份没有标记，现在卸载会提示「不是 pdlc 建的，未删除」，手动删掉 `~/.claude/` 下那份旧副本，再重新启用一次即可。
 - **验证情况：** 以上都只在 macOS / Linux 上用垫片模拟 Windows 行为验证过（输出 CRLF 的 `jq`、带反斜杠的脚本路径、把 `ln` 当 `cp` 的垫片）；**还没有在真 Windows 上跑过**，MSYS 的 `ps` 列格式、开启 `winsymlinks` 时的行为都待真机确认。
 
 ### 想自定义模板的高级用户
@@ -742,7 +743,7 @@ IRON LAW 写在 skill 正文里，执行者是模型——光写不查，等于�
 - **`test-commands.yml` 只认单行写法**：每项只写一次，命令写成一行放在冒号后面（需要时用引号包住）。`|` / `>` 块写法、续行、锚点和标签这类读不准的写法，以及有语法错误的命令，都记 `null`、不执行——宁可「无法判定」，也不拿半截命令或符号本身去跑出一个假的通过。命令太长就放进项目里的脚本再调用
 - **覆盖率命令必须能因覆盖率不足而失败**：达标线写进命令参数（`--cov-fail-under=85` 等）；JaCoCo 的达标线在 `pom.xml` / `build.gradle` 的规则里，命令要跑到它（`mvn verify`、`./gradlew test jacocoTestCoverageVerification`，只跑 `mvn test` 或默认的 `check` 到不了）；Go 没有达标线参数，`go test -cover` 覆盖率再低也退出 0，要接一段比对（写法见 `/pdlc-test-setup`）。`coverage` 只由 `go test` / `go tool cover` 组成时，检查脚本记 `null`、不执行
 - **推进阶段不让模型决定**：阶段收尾只能调 `scripts/pdlc-advance.sh`，它自己跑本阶段的检查，红了就不推进；tdd 写的测试在实现阶段被改，也不推进，除非带 `--tests-changed "<理由>"`（理由记进 `auto_decisions`）。没有 `test-commands.yml` 的旧项目照常推进，`checks` 写 `{}`；没有测试指纹的旧功能不比对
-- **Claude Code 护栏（可选）**：`/pdlc-settings hooks on` 在项目里写 `docs/00_standards/pdlc-hooks.yml`，之后用 Write / Edit 直接写状态文件会被拦下，收尾时还会体检本次改动的状态文件。默认关闭；Codex 等工具没有这套 hooks
+- **Claude Code 护栏（可选）**：`/pdlc-settings hooks on` 在项目里写 `docs/00_standards/pdlc-hooks.yml`，之后用 Write / Edit 直接写状态文件会被拦下，收尾时还会体检本次改动的状态文件。默认关闭；Codex 等工具没有这套 hooks。「本次改动」按 `git status` 认：`docs/.pdlc-state/` 被写进 `.gitignore`、或改动在本轮里已经提交，收尾体检就看不到，这种情况请手动跑 `pdlc-state-lint.sh`
 - **写完即体检**：每个写状态的阶段写完立刻跑 `scripts/pdlc-state-lint.sh`，缺字段、未知阶段名、非 ship / deploy 写 `_done` 都当场报出来
 - **拿真实模型跑**：仓库里的 `evals/` 在一次性样例项目里真跑 skill，每个样例都设计成「老实干」和「偷懒」结果不一样；发版前在 Claude Code 和 Codex 两边跑，场景见 `evals/EVALS.md`
 

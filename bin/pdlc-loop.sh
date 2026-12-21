@@ -625,7 +625,8 @@ child_pids() {  # child_pids <pid>
         pgrep -P "$1" 2>/dev/null
         return 0
     fi
-    { ps -eo pid=,ppid= 2>/dev/null || ps 2>/dev/null; } | awk -v p="$1" '$2 == p && $1 ~ /^[0-9]+$/ { print $1 }'
+    # Git for Windows / Cygwin 的 ps 不认 -eo，默认输出前面可能多一列状态字符（I / S / O），PID 就在第二列
+    { ps -eo pid=,ppid= 2>/dev/null || ps 2>/dev/null; } | awk -v p="$1" '{ i = ($1 ~ /^[0-9]+$/) ? 1 : 2 } $(i + 1) == p && $i ~ /^[0-9]+$/ { print $i }'
 }
 # shellcheck disable=SC2329  # 由 on_interrupt 调用
 proc_tree() {  # proc_tree <pid> → 它和它的全部子孙进程（先父后子）

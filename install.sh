@@ -183,13 +183,13 @@ install_projection() {
   if [[ -f "$SRC_DIR/VERSION" ]]; then head -1 "$SRC_DIR/VERSION" > "$dest/.pdlc-version"; fi
 }
 
-# 选出真能跑的 Python：Windows 上常见只有 python，或 python3 是应用商店占位符
+# 选出真能跑的 Python 3：Windows 上常见只有 python，或 python3 是应用商店占位符；python 也可能是 Python 2
 # （command -v 找得到、一运行就失败），所以必须实测而不是只看有没有
 PYTHON=""
 require_python3() {
   local cand
   for cand in python3 python; do
-    if command -v "$cand" >/dev/null 2>&1 && "$cand" -c 'pass' >/dev/null 2>&1; then
+    if command -v "$cand" >/dev/null 2>&1 && "$cand" -c 'import sys; sys.exit(sys.version_info[0] < 3)' >/dev/null 2>&1; then
       PYTHON="$cand"
       return 0
     fi

@@ -179,7 +179,9 @@ stderr，报告里引用那几行即可。脚本退出码 `2`（没有 yml 等�
 **多语言 / monorepo**：逐个子项目探测；`test-commands.yml` 只能有一组命令，所以要么用能覆盖全仓的聚合命令
 （如 `pnpm -r test`），要么与用户确认以哪个子项目为准。**探测不到唯一答案时不要自己拍板**（见 §1.3）。
 
-**Maven 多模块**：命令加 `-fae`（`--fail-at-end`）。默认在第一个失败的模块就停，后面的模块这次根本没查，报告里的违规数、失败数只是一部分；
+**Maven 多模块**：命令加 `-fae`（`--fail-at-end`）。默认在第一个失败的模块就停，后面的模块这次根本没查；`-fae` 让互不依赖的模块接着查，
+但**依赖失败模块的下游模块仍会被标成 SKIPPED**——闸门照样是红的，只是报告里的违规数、失败数可能只是一部分，报告里要写明这一点。
+要一次看全清单（只用来排查，不能当闸门，它恒退出 0）：`mvn -B checkstyle:check -Dcheckstyle.failOnViolation=false`。
 也不要加 `-q`——checkstyle 等插件的违规明细会被一起吞掉，退出码非 0 却看不出是哪里。Gradle 对应 `--continue`。
 
 ### 1.2 逐条验证（不可跳过）
@@ -218,7 +220,7 @@ stderr，报告里引用那几行即可。脚本退出码 `2`（没有 yml 等�
 |---|---|---|
 | pytest-cov、cargo llvm-cov、vitest | 命令参数（首选） | `--cov-fail-under=85` / `--fail-under-lines 85` / `--coverage.thresholds.lines=85` |
 | Go | **没有达标线参数**：`-cover`、`-coverprofile` 只打印覆盖率，覆盖率再低也退出 0 | 接一段比对：`go test ./... -coverprofile=coverage.out && go tool cover -func=coverage.out \| awk '/^total:/ { t = $NF } END { if (!length(t)) exit 2; exit (t + 0 < 85) }'` |
-| JaCoCo（Maven） | `pom.xml`：jacoco-maven-plugin 的 `check` goal，规则里的 `<minimum>` | 命令要跑到 `check` 绑定的阶段（默认 `verify`）：`mvn verify`；只跑 `mvn test` 到不了 `check` |
+| JaCoCo（Maven） | `pom.xml`：jacoco-maven-plugin 的 `check` goal，规则里的 `<minimum>` | 命令要跑到 `check` 绑定的阶段（默认 `verify`）：`mvn clean verify`；只跑 `mvn test` 到不了 `check`。要带 `clean`：`jacoco.exec` 默认追加，上次（包括压测）的数据会混进来，同一份代码不清是 87.9%、清了是 87.0%。多模块按全仓卡线时，`check` 只看本模块，要在一个聚合模块里把各模块的 exec 与 class 合起来再 check |
 | JaCoCo（Gradle） | `build.gradle`：`jacocoTestCoverageVerification` 的 `violationRules { rule { limit { minimum = 0.85 } } }` | 命令点名这个任务：`./gradlew test jacocoTestCoverageVerification`（默认的 `check` 不依赖它） |
 
 写入前确认它真会失败，**不改项目文件**：
