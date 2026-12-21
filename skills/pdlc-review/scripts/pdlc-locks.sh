@@ -334,7 +334,9 @@ mysql_awk() {
         # 后面的孤立明细不能顶替那个事务的头
         if (line ~ /^TRANSACTION [0-9]+, ACTIVE/ && !(sec == "dl" && hdr_wait)) { norph++; next }
         if (line == "LATEST DETECTED DEADLOCK") { dl_flush(); dl_reset(); dl_time = ""; sec = "dl"; want_time = 1; seen_dl = 1; next }
-        if (line == "TRANSACTIONS") { dl_flush(); sec = "tx"; seen_tx = 1; next }
+        # 有 TRANSACTIONS 段就是 InnoDB 状态输出，哪怕只截了中间这一段、没带开头的 INNODB MONITOR OUTPUT（--format mysql 时会走到这里）：
+        # 长事务与锁等待照样查了，表格、汇总都按状态输出写，不能说成「错误日志不记录」
+        if (line == "TRANSACTIONS") { dl_flush(); sec = "tx"; seen_tx = 1; status_form = 1; next }
         if (line ~ /^(FILE I\/O|INSERT BUFFER AND ADAPTIVE HASH INDEX|LOG|BUFFER POOL AND MEMORY|ROW OPERATIONS|SEMAPHORES|LATEST FOREIGN KEY ERROR|END OF INNODB MONITOR OUTPUT)$/) {
             dl_flush(); tx_flush(); sec = ""; next
         }

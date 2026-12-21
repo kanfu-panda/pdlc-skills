@@ -36,6 +36,8 @@ terminal_state: ship_done
 <!-- @include-end templates/prompts/iron-law.md -->
 
 > ⛔ **发布是破坏性·不可逆操作**：打 tag / bump 版本 / 触发 CI/CD 属破坏性范畴。**`--autonomous` 对本命令无效**——即使带该参数，§1.1（未完成功能）与 §1.2（测试门）的人工确认仍必须真实由人应答。自主循环（`/pdlc-loop-run`）停在「评审通过、`next_step` 为 `pdlc-ship`」（循环文档里称 `review_done`），永不进入本命令。
+>
+> 停在这些确认点等人回答时，**不写 `--blocked`**、不动状态文件：这不是阻塞，功能仍是「评审通过、待发布」。写成 `ok=false`，下次 `/pdlc-ship` 就会把它当成进行中，不再纳入发布。
 
 ## 段一：执行
 
@@ -123,12 +125,16 @@ terminal_state: ship_done
 
 ### 1.3 版本号处理
 
-1. 读取当前 `VERSION` 文件
-2. 若本命令的参数带 `--version x.y.z`，用指定值；否则按语义化规则建议：
+1. **找版本文件**（下文统称「版本文件」）：项目根有 `VERSION` 就用它；没有就用项目清单里已有的版本号——
+   `package.json` 的 `version`、`Cargo.toml` 的 `[package] version`、`pom.xml` 顶层的 `<version>`（多模块取父 pom，子模块跟着改或用 `${revision}`）、
+   `pyproject.toml` 的 `[project] version`、`build.gradle(.kts)` / `gradle.properties` 的 `version`。
+   清单里有版本号就**不要新建 `VERSION`**：两处版本号迟早对不上，新建的那份还常常从 0.1.0 起步，和项目真实版本脱节（真跑时 `Cargo.toml` 是 0.3.2，发布却打出了 v0.1.0）。
+   一处都没有、或几处互相矛盾 → 问人以哪个为准，新建 `VERSION` 也要人点头
+2. 若本命令的参数带 `--version x.y.z`，用指定值；否则在版本文件当前值的基础上按语义化规则建议：
    - 本次发布含 fix 且无 feature → 补丁号 +1
    - 含 feature 且无 breaking → 次版本号 +1
    - 含 breaking → 主版本号 +1
-3. 写回 `VERSION`
+3. 写回版本文件（锁文件里也记了本项目版本的，如 `Cargo.lock`、`package-lock.json`，用项目自己的工具刷新，别手改）
 
 ### 1.4 更新 CHANGELOG.md
 
@@ -157,9 +163,11 @@ terminal_state: ship_done
 随发布提交一起进库。先提交后推进的话，状态文件的改动留在发布提交之外——squash 合并时就丢了，主干上这些功能会一直显示「待发布」。
 
 ```bash
-git add VERSION CHANGELOG.md docs/05_deployment/releases/v<new-version>-release-notes.md docs/.pdlc-state/<纳入的功能ID>.json
-git commit -m "release: v<new-version>"
+git add <版本文件> CHANGELOG.md docs/05_deployment/releases/v<new-version>-release-notes.md docs/.pdlc-state/<纳入的功能ID>.json
+git commit -m "chore(release): v<new-version>"
 ```
+
+提交信息默认用 Conventional Commits 的写法（`release` 不是它的标准类型，commitlint 一类的检查会拒收）；项目自己有提交规范的（`CONTRIBUTING.md`、commitlint 配置、`git log` 里的惯例）照项目的写。
 
 若选项 B（跳过测试）：commit 消息末尾追加 `[skip-tests: <理由>]`。
 
@@ -193,15 +201,17 @@ git tag -a "v<new-version>" -m "Release v<new-version>"
 参数带 `--tag-after-merge` 时，直接从这里开始，做完按下面的交接收尾：
 
 1. 切到主干并拉取最新（`git switch <主干> && git pull --ff-only`）
-2. 版本号：取参数里的；没给就取主干上 `VERSION` 的值
+2. 版本号：取参数里的；没给就取主干上版本文件的值（找法同 §1.3）
 3. 若 `v<x.y.z>` 已存在：指向主干上的提交 → 告知已打过，结束；指向主干之外 → 列出它指向的提交，**问人**是否删掉重打（删 tag 属破坏性操作，不自动做）
-4. 找发布提交：主干上**第一个**让 `VERSION` 变成该版本号的提交。不要用 `git log -S`，它也会命中把版本号改走的那个提交：
+4. 找发布提交：主干上**第一个**让版本文件变成该版本号的提交。不要用 `git log -S`，它也会命中把版本号改走的那个提交。版本文件是 `VERSION` 时：
 
    ```bash
    git log --reverse --format=%H <主干> -- VERSION | while read -r c; do
      [ "$(git show "$c:VERSION" | tr -d '[:space:]')" = "<x.y.z>" ] && { echo "$c"; break; }
    done
    ```
+
+   是清单文件时同样逐个提交看，只是取版本号的方式换成读那个文件（如 `git show "$c:package.json" | jq -r .version`）
 
    找不到 → 问人（可能是版本号写在别的文件里，由人指定提交）
 5. 核对它在主干上：`git merge-base --is-ancestor <提交> <主干>` 退出码为 0 才继续
@@ -261,7 +271,7 @@ git tag -a "v<new-version>" -m "Release v<new-version>"
 <!-- @include-end templates/prompts/self-audit.md -->
 
 **发布自检清单：**
-- [ ] VERSION 已更新到新版本号
+- [ ] 版本文件已更新到新版本号（清单里已有版本号的，没有另建 `VERSION`）
 - [ ] CHANGELOG 有本次发布条目
 - [ ] 发布说明草稿已写入并随发布提交：纳入的每个功能都有一行，数字与评审记录 / 状态文件一致，tag 去向不是「待定」，没有工具署名
 - [ ] 合并方式已判明（或已问人），tag 与之相符：当场打的，`git tag -l v<new-version>` 返回非空；待合并后打的，没有在分支上建 tag，交接里给了补打命令
@@ -287,7 +297,7 @@ git tag -a "v<new-version>" -m "Release v<new-version>"
 ## 段三：修复（若需）
 
 针对未通过项：
-- VERSION 未更新 → 重跑 1.3
+- 版本文件未更新 → 重跑 1.3
 - CHANGELOG 缺失 → 重跑 1.4
 - 应当场打的 tag 未创建 → 重跑 1.5 的打 tag 一步；squash / rebase 合并却在分支上建了 tag → 删掉这个刚建、还没推送的 tag（`git tag -d v<new-version>`），改为待合并后打
 - 分支错误 → 立即中止（不可自动修复）
@@ -454,7 +464,7 @@ bash <本 skill 目录>/scripts/pdlc-advance.sh <功能ID> --stage <本阶段短
 6. **`run_mode`**：镜像本次调用是否带 `--autonomous`（带了写 `autonomous`，没带写 `interactive`）。
 <!-- @include-end templates/prompts/state-update.md -->
 
-**本阶段状态机更新**：对本次纳入发布的每个功能（§1.1 的可发布 + 人工确认归入的），各运行一次 `bash scripts/pdlc-advance.sh <功能ID> --stage ship --next pdlc-deploy --done --produced VERSION,CHANGELOG.md,docs/05_deployment/releases/v<new-version>-release-notes.md <项目根>`：脚本追加 ship 到 history，写 `current_stage: ship_done`、`next_step: pdlc-deploy`（发布阶段不跑检查，测试门已在 §1.2 由人决定）。`_done` 的含义是「已发布」，只由本命令与 `/pdlc-deploy` 写入。
+**本阶段状态机更新**：对本次纳入发布的每个功能（§1.1 的可发布 + 人工确认归入的），各运行一次 `bash scripts/pdlc-advance.sh <功能ID> --stage ship --next pdlc-deploy --done --produced <版本文件>,CHANGELOG.md,docs/05_deployment/releases/v<new-version>-release-notes.md <项目根>`：脚本追加 ship 到 history，写 `current_stage: ship_done`、`next_step: pdlc-deploy`（发布阶段不跑检查，测试门已在 §1.2 由人决定）。`_done` 的含义是「已发布」，只由本命令与 `/pdlc-deploy` 写入。
 - 人工确认为「已发布」的旧版终态写法：不追加 history、不改动，保持原样
 - 进行中的功能：不动
 

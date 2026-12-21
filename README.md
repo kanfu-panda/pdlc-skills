@@ -272,7 +272,7 @@ Recent Claude Code versions ship their own `/code-review` and `/ship`. They don'
 | | Built-in | PDLC |
 |---|---|---|
 | Review | `/code-review` hunts correctness bugs in a diff, branch or PR | `/pdlc-review` checks the code against the feature's design and tests, runs the project's checks, writes a review record and advances the state machine. Running `/code-review` first is a cheap extra pass |
-| Release | `/ship` commits, pushes, opens the PR and watches it until merged (it never merges) | `/pdlc-ship` collects reviewed features, bumps `VERSION`, writes the CHANGELOG and release notes, and tags after the merge |
+| Release | `/ship` commits, pushes, opens the PR and watches it until merged (it never merges) | `/pdlc-ship` collects reviewed features, bumps the version (`VERSION`, or the one already in `package.json` / `Cargo.toml` / `pom.xml`), writes the CHANGELOG and release notes, and tags after the merge |
 
 A typical order: `/pdlc-review` → `/pdlc-ship` prepares the release commit → `/ship` (or your usual flow) opens and watches the PR → a human merges → `/pdlc-ship` tags.
 

@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **真跑三个项目走到发布后，补了路上卡住的几处**：拿 Rust + PostgreSQL、Node/TS + Playwright 两个临时项目从接入一路跑到 `ship_done`，再加一个 Java 多模块项目跑全流程，修了这些：
+  - **红灯不全是好红灯**（`/pdlc-tdd`、`/pdlc-feature`）：失败来自测试代码自己（把中文拼进 HTTP 请求头、读不存在的夹具）时不算红灯，当场改好测试再验一次。以前这种红灯照样放行，到实现阶段才发现测试本身跑不起来，而那时改测试要人批准
+  - **`core_flows` 可以显式豁免**（`/pdlc-quality`、`quality-targets.yml` 模板）：新增 `exempt:`，整份 PRD 或某条流程都能豁免，必须写 `reason`；没写理由、或指向的 PRD 不存在的不生效。生效的豁免逐条列进报告，对账写「无漂移，另有 N 条豁免」。以前只能给老 PRD 补优先级标记，接入基线文档永远「不可判」
+  - **`--init` 不再直接把候选写成清单**：`--autonomous` 下也一样，`core_flows` 写 `[]`、候选写成注释等人确认。有一轮以「全写进去只会更严」为由直接落盘，和其它轮不一致
+  - **第一套端到端测试写完能接进闸门**（各阶段的 check 规则）：某项原本为空、本阶段亲手建起了它要跑的东西时，真跑一次能跑就写进 `test-commands.yml`，报告留痕；已有命令一律不动。以前 `/pdlc-e2e` 写完 8 个用例，`e2e` 命令仍是空的，质量闸门只能判「未测量」，要人手动补
+  - **`/pdlc-ship` 停在确认点时不写阻塞**：等人回答不是阻塞，写成 `ok=false` 会让下次发布不再纳入这个功能
+  - **`/pdlc-ship` 沿用项目已有的版本号**：没有 `VERSION` 时用 `package.json` / `Cargo.toml` / `pom.xml` / `pyproject.toml` / Gradle 里已有的版本，不另建 `VERSION`（真跑时 `Cargo.toml` 是 0.3.2，发布却从 0.1.0 起步）；发布提交信息默认改成 `chore(release): v<版本>`，`release` 不是 Conventional Commits 的标准类型；`e2e-flow-map.yml` 模板写明由 `/pdlc-e2e` 填、人复核
+  - **Maven 多模块的检查命令加 `-fae`、不加 `-q`**（`/pdlc-test-setup`）：默认在第一个失败的模块就停，后三个模块的 lint 根本没查；`-q` 还吞掉了 checkstyle 的违规明细。Gradle 对应 `--continue`
+- **只截了 `SHOW ENGINE INNODB STATUS` 里事务段的，锁检查不再自相矛盾**：没带开头那行 `INNODB MONITOR OUTPUT`、用 `--format mysql` 交给 `pdlc-locks.sh` 时，以前数出了长事务、退出码判有问题，却不打印长事务表格，汇总还写「错误日志不记录，没有检查」。现在只要有 TRANSACTIONS 段就按状态输出处理，表格和汇总都按查过写；连 TRANSACTIONS 标题都没有的仍退出 3
+
 ## [1.7.39] - 2026-12-21
 
 MySQL 错误日志里混着读不全的死锁时，锁检查不再少算，只给错误日志时也不再把没查的长事务、锁等待报成 0 个；慢查询汇总会点名「主要在等锁」的语句；立测试地基时，红着的检查不再接进 git 钩子，连库测试的连接要写进命令，避免同一条覆盖率命令一处绿一处红——这几处都是拿 Go + MySQL、Rust + PostgreSQL 项目真跑全流程时发现的。另补一个 Go 覆盖率行为评测场景。
