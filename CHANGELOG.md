@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **项目说明段加一条给 AI 的路由规则**（`/pdlc-adopt note`、`/pdlc-bootstrap` 写进 CLAUDE.md / AGENTS.md 的那段）：用户说「帮我加个功能」「这个接口太慢」这类话时，先调起对应的 PDLC 技能，不直接动手。实测在一个 Java 项目里，8 条常见请求只有 1～2 条会调技能，加了这条规则后中英文都是 7 条；规则本身是中文写的，英文请求照样命中，说明命不命中跟技能描述用哪种语言关系不大。已写过说明段的项目重跑一次 `/pdlc-adopt note` 即可刷新
+
 ### Fixed
 
 - **锁检查认只复制了事务段的输入**：不加 `--format` 时，只贴了 `SHOW ENGINE INNODB STATUS` 里的事务段（没带开头的 `INNODB MONITOR OUTPUT`）以前判「认不出格式」，现在照状态输出读，表格和汇总都按查过写。连 `TRANSACTIONS` 标题也没带、直接从某个 `---TRANSACTION` 开始复制的，看不到前面还有没有事务：查出问题照报并注明可能不全，一个都没查出就退出 3
