@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **锁检查认只复制了事务段的输入**：不加 `--format` 时，只贴了 `SHOW ENGINE INNODB STATUS` 里的事务段（没带开头的 `INNODB MONITOR OUTPUT`）以前判「认不出格式」，现在照状态输出读，表格和汇总都按查过写。连 `TRANSACTIONS` 标题也没带、直接从某个 `---TRANSACTION` 开始复制的，看不到前面还有没有事务：查出问题照报并注明可能不全，一个都没查出就退出 3
+- **质量报告 HTML 模板的填写说明改成独立注释**：以前夹在 PDLC-TRACE 注释中间，说明里又写着双花括号，模型常常删不干净，删剩的部分让「不得残留占位符」的自检报错。现在前后有 `pdlc:fill-guide` 标记、正文不含花括号，删掉整段即可，自检多查一项「`pdlc:fill-guide` 字样已删净」
+
 ## [1.7.41] - 2026-12-22
 
 1.7.40 发版前漏做的对抗审查补上了：让只看代码的 agent 连攻三轮判定脚本，修掉锁检查在事务列表被截断时报「没问题」（1.7.40 引入的回归，另含 MySQL 的 `... truncated...`、多份输出拼接、BOM），以及护栏拦写入能被换种路径写法绕过、收尾体检看不到带空格或中文的文件名、读不了的文件和合并冲突。另外 Java 多模块项目走到发布时修了几处：`--decision` 格式校验、`1.0.0-SNAPSHOT` 发布 `1.0.0`、JaCoCo 命令要带 `clean`。

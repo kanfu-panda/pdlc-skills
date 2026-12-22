@@ -514,6 +514,17 @@ if [[ -f "$qhtml" ]]; then
         pass=$((pass + 1))
     fi
 
+    # 填写说明要整段删掉：它是一条独立注释（前后有标记），而且里面不能写双花括号——
+    # 否则删不干净时，「不得残留占位符」那条自检会把说明当成没填的占位符
+    guide="$(sed -n '/pdlc:fill-guide:start/,/pdlc:fill-guide:end/p' "$qhtml")"
+    if [ -n "$guide" ] && ! grep -q '{{' <<< "$guide" && ! grep -q 'PDLC-TRACE' <<< "$guide"; then
+        echo "  ✓ HTML fill guide is its own marked comment with no placeholders inside"
+        pass=$((pass + 1))
+    else
+        echo "  ✗ HTML fill guide must be a separate pdlc:fill-guide comment without {{ or PDLC-TRACE"
+        fail=$((fail + 1))
+    fi
+
     tpl="$(cat "$qhtml")"
 
     # 三态必须齐全且「无法判定」是独立一态。把它折进「通过」正是 ADR 0005 §6.5

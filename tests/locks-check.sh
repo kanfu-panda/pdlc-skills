@@ -788,7 +788,8 @@ has "汇总按查过写" "❌ 死锁 0 处、长事务 1 个、锁等待 1 个" 
 hasnt "不说成错误日志没检查" "MySQL 错误日志不记录" "$out"
 sed -n '/^---TRANSACTION/,$p' "$TMP/my_tx_only.txt" > "$TMP/my_tx_bare.txt"
 out="$(locks --format mysql "$TMP/my_tx_bare.txt")"; rc=$?
-eq "连 TRANSACTIONS 标题也没有 → 退出 3（认不出，不当成没问题）" 3 "$rc"
+eq "连 TRANSACTIONS 标题也没有、查出了长事务 → 退出 1" 1 "$rc"
+has "连标题也没有：看不到前面的事务，注明可能不全" "可能不全" "$out"
 has "只截事务段、看不到它在哪结束：照报查出的问题，并注明可能不全" "事务列表可能不全" "$out_txonly"
 
 echo "Test: MySQL · 只截 TRANSACTIONS 段，又在事务列表之前被截断（什么都没看到）"
@@ -822,6 +823,28 @@ if grep -q 'truncated' "$TMP/my_trunc.txt" && grep -q 'END OF INNODB MONITOR OUT
 out="$(locks "$TMP/my_trunc.txt")"; rc=$?
 eq "被删掉的事务看不到、其余没查出问题 → 退出 3，不说没有" 3 "$rc"
 hasnt "不报没有长事务" "没有死锁、长事务或锁等待" "$out"
+
+echo "Test: MySQL · 不加 --format，只贴了状态输出里的事务段（没带 INNODB MONITOR OUTPUT）"
+txs="$TMP/my_txslice"
+{ printf -- '------------\nTRANSACTIONS\n------------\nTrx id counter 2000\nHistory list length 3\nLIST OF TRANSACTIONS FOR EACH SESSION:\n'
+  printf -- '---TRANSACTION 1900, ACTIVE 120 sec\n2 lock struct(s), heap size 1128, 1 row lock(s), undo log entries 1\n'
+  printf -- 'MySQL thread id 30, OS thread handle 1, query id 9 localhost root\n--------\nFILE I/O\n--------\n'; } > "$txs.a"
+out="$(locks "$txs.a")"; rc=$?
+eq "带段标题和结尾、有 120 秒长事务 → 退出 1" 1 "$rc"
+has "按状态输出列出长事务表格" "| 事务 |" "$out"
+has "汇总写出长事务 1 个" "长事务 1 个" "$out"
+hasnt "不说成错误日志不记录" "错误日志不记录" "$out"
+hasnt "段结尾看得到，不提示可能不全" "可能不全" "$out"
+sed '/^---TRANSACTION/,/^MySQL thread/d' "$txs.a" > "$txs.b"
+out="$(locks "$txs.b")"; rc=$?
+eq "带段标题和结尾、没有长事务 → 退出 0" 0 "$rc"
+sed -n '/^---TRANSACTION/,$p' "$txs.a" > "$txs.c"
+out="$(locks "$txs.c")"; rc=$?
+eq "从某个 ---TRANSACTION 开始复制、有长事务 → 退出 1" 1 "$rc"
+has "看不到前面还有没有事务，提示可能不全" "可能不全" "$out"
+{ echo "---TRANSACTION 1901, ACTIVE 2 sec"; echo "MySQL thread id 31, OS thread handle 1, query id 10 localhost root"; } > "$txs.d"
+out="$(locks "$txs.d")"; rc=$?
+eq "从某个 ---TRANSACTION 开始复制、没查出问题 → 退出 3，不说没有" 3 "$rc"
 
 echo "Test: MySQL · 两份状态输出拼在一个文件里，后一份截在事务列表中间（循环追加时最后一份被打断）"
 { cat "$TMP/my_clean.txt"; awk '{ print } /^---TRANSACTION .*ACTIVE/ { a = 1 } a && /^MySQL thread id/ { exit }' "$TMP/my_longtx.txt"; } > "$TMP/my_two_cut.txt"
