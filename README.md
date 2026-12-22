@@ -367,7 +367,7 @@ Use when you want fine-grained control over one stage.
 | `/pdlc-review` | Code + doc review; checklist items that don't fit the project type are marked not-applicable instead of "fixed" |
 | `/pdlc-e2e` | End-to-end tests |
 | `/pdlc-refactor` | Refactor code |
-| `/pdlc-ship` | Release the reviewed features (tests → VERSION → CHANGELOG → release notes → tag); the release notes double as the PR description; leaves CI config alone unless asked |
+| `/pdlc-ship` | Release the reviewed features (tests → VERSION → CHANGELOG → release notes → tag); the release notes double as the PR description; leaves CI config alone unless asked. Released through your own pipeline instead? `--record <version>` just marks the features as released |
 | `/pdlc-deploy` | Deployment doc — per release (`/pdlc-deploy v1.2.0`, all features in it) or per feature |
 | `/pdlc-retro` | Iteration retrospective with trend comparison; if you use the loop driver, also which stage gets blocked most and why |
 | `/pdlc-task` | In-stage task tracking |

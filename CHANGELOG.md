@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`/pdlc-ship --record <版本号> [功能ID…]`：登记用别的流程发出去的版本**。很多团队用公司发布平台、运维工单或自己的流水线发版，不跑 `/pdlc-ship`，功能就一直显示「待发布」，下次跑 `/pdlc-ship` 还会把它们再收一遍。这个模式只把功能写成 `ship_done`，版本号和发布渠道记进状态历史，不改版本号、CHANGELOG，也不打 tag。不给功能ID时列出待发布的功能请人勾选，`--autonomous` 也不替人勾。`/pdlc-status` 对待发布的功能顺带提示这个用法，`/pdlc-help` 的场景表也加了一行
+
+### Fixed
+
+- **状态推进脚本只给待发布的功能写 `ship`**：以前 `--stage ship --done` 不看功能当前在哪一步，还在开发、评审被阻塞、已经发布过的功能都能被写成 `ship_done`，连状态文件不存在时也会新建一份。现在只认评审通过、待发布的功能（`next_step` 为 `pdlc-ship` 且上一阶段没有失败）和人确认过的旧版终态写法，其它情况退出 2、不动状态文件。`/pdlc-ship` 正常发版和 `--record` 登记都经过这一关
+
 ## [1.7.42] - 2026-12-22
 
 项目说明段（`/pdlc-adopt note` 写进 CLAUDE.md / AGENTS.md 的那段）加了一条给 AI 的路由规则：实测加上以后，「加个功能」「接口太慢」这类请求先调对应技能的比例从 8 条里 1～2 条升到 7 条，中英文请求都一样。另外锁检查能认只复制了事务段的输入（发版前的对抗审查又补了两处误放行），质量报告 HTML 模板的填写说明改成了带标记的独立注释。

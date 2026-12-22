@@ -161,7 +161,11 @@ terminal_state: null
 
 ⚠️ 待办建议
   - F20260419-090000 停留在 design 超过 2 天，建议推进 /pdlc-tdd
+  - F20260418-140000 评审通过、待发布：发版用 /pdlc-ship；已经用别的流程发了，用 /pdlc-ship --record <版本号> F20260418-140000 登记成已发布
 ```
+
+有评审通过、待发布的功能（`next_step` 为 `pdlc-ship`，且 `last_phase_result.ok` 不是 `false`）时，「待办建议」里给每个这样的功能写一条上面那样的提示：
+很多团队用自己的流程发版，不跑 `/pdlc-ship`，功能就一直停在待发布。
 
 ### 3.5 关系树视图（RFC#6）
 
