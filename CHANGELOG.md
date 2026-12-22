@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.7.43] - 2026-12-22
+
+用团队自己的流程发版的项目，现在可以用 `/pdlc-ship --record <版本号>` 把发出去的功能登记成已发布，不再一直停在「待发布」、下次发版被重复收进来。状态推进脚本也只给待发布的功能写发布记录了，还在开发、被阻塞或已经发过的功能会被拒绝。
+
 ### Added
 
 - **`/pdlc-ship --record <版本号> [功能ID…]`：登记用别的流程发出去的版本**。很多团队用公司发布平台、运维工单或自己的流水线发版，不跑 `/pdlc-ship`，功能就一直显示「待发布」，下次跑 `/pdlc-ship` 还会把它们再收一遍。这个模式只把功能写成 `ship_done`，版本号和发布渠道记进状态历史，不改版本号、CHANGELOG，也不打 tag。不给功能ID时列出待发布的功能请人勾选，`--autonomous` 也不替人勾。`/pdlc-status` 对待发布的功能顺带提示这个用法，`/pdlc-help` 的场景表也加了一行
