@@ -7,13 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.7.42] - 2026-12-22
+
+项目说明段（`/pdlc-adopt note` 写进 CLAUDE.md / AGENTS.md 的那段）加了一条给 AI 的路由规则：实测加上以后，「加个功能」「接口太慢」这类请求先调对应技能的比例从 8 条里 1～2 条升到 7 条，中英文请求都一样。另外锁检查能认只复制了事务段的输入（发版前的对抗审查又补了两处误放行），质量报告 HTML 模板的填写说明改成了带标记的独立注释。
+
 ### Changed
 
 - **项目说明段加一条给 AI 的路由规则**（`/pdlc-adopt note`、`/pdlc-bootstrap` 写进 CLAUDE.md / AGENTS.md 的那段）：用户说「帮我加个功能」「这个接口太慢」这类话时，先调起对应的 PDLC 技能，不直接动手。实测在一个 Java 项目里，8 条常见请求只有 1～2 条会调技能，加了这条规则后中英文都是 7 条；规则本身是中文写的，英文请求照样命中，说明命不命中跟技能描述用哪种语言关系不大。已写过说明段的项目重跑一次 `/pdlc-adopt note` 即可刷新
 
 ### Fixed
 
-- **锁检查认只复制了事务段的输入**：不加 `--format` 时，只贴了 `SHOW ENGINE INNODB STATUS` 里的事务段（没带开头的 `INNODB MONITOR OUTPUT`）以前判「认不出格式」，现在照状态输出读，表格和汇总都按查过写。连 `TRANSACTIONS` 标题也没带、直接从某个 `---TRANSACTION` 开始复制的，看不到前面还有没有事务：查出问题照报并注明可能不全，一个都没查出就退出 3
+- **锁检查认只复制了事务段的输入**：不加 `--format` 时，只贴了 `SHOW ENGINE INNODB STATUS` 里的事务段（没带开头的 `INNODB MONITOR OUTPUT`）以前判「认不出格式」，现在照状态输出读，表格和汇总都按查过写。连 `TRANSACTIONS` 标题也没带、直接从某个 `---TRANSACTION` 开始复制的，看不到前面还有没有事务：查出问题照报并注明可能不全，一个都没查出就退出 3。发版前的对抗审查又补了两处：只复制了事务段开头（`TRANSACTIONS`、`Trx id counter`）、没带 `LIST OF TRANSACTIONS FOR EACH SESSION` 后面事务列表的，以前报「没有问题」，现在退出 3；PostgreSQL 日志里恰好有一行单独的 `TRANSACTIONS`，以前会被认成 MySQL，再碰上一行单独的 `LOG`，真死锁就被漏报、退出 0，现在只认事务列表这类 MySQL 特有的行
 - **质量报告 HTML 模板的填写说明改成独立注释**：以前夹在 PDLC-TRACE 注释中间，说明里又写着双花括号，模型常常删不干净，删剩的部分让「不得残留占位符」的自检报错。现在前后有 `pdlc:fill-guide` 标记、正文不含花括号，删掉整段即可，自检多查一项「`pdlc:fill-guide` 字样已删净」
 
 ## [1.7.41] - 2026-12-22
