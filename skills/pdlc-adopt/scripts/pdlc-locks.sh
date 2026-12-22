@@ -745,9 +745,13 @@ for f in "${FILES[@]}"; do
         else
             why="像 innodb_print_all_deadlocks 写的错误日志，但 log_error_verbosity 不到 3：只有锁的明细，没有事务分隔，也看不出回滚了哪一方。把 log_error_verbosity 设为 3 后再取，或改用 SHOW ENGINE INNODB STATUS\\G"
         fi
-    elif grep -qE '^(TRANSACTIONS|LIST OF TRANSACTIONS FOR EACH SESSION:)$|^---TRANSACTION [0-9]+,' "$src"; then
-        # 只截了 InnoDB 状态里的事务段（没带开头的 INNODB MONITOR OUTPUT）：照状态输出读，看不到结尾的按可能不全处理
+    elif grep -qE '^LIST OF TRANSACTIONS FOR EACH SESSION:$|^---TRANSACTION [0-9]+,' "$src"; then
+        # 只截了 InnoDB 状态里的事务段（没带开头的 INNODB MONITOR OUTPUT）：照状态输出读，看不到结尾的按可能不全处理。
+        # 只认事务列表这两种 MySQL 特有的行；单独一行 TRANSACTIONS 别的日志里也可能有，不能凭它认成 MySQL
         kind="MySQL InnoDB 状态（只有事务段）"; [ "$fmt" = auto ] && fmt=mysql
+    elif grep -qE '^TRANSACTIONS$' "$src" && grep -qE '^Trx id counter [0-9]' "$src"; then
+        # 事务段只复制了开头几行：服务器总会写 LIST OF TRANSACTIONS FOR EACH SESSION，没有它就看不到有哪些事务
+        fmt=bad; kind="格式无法识别"; why="只有 InnoDB 状态事务段的开头（TRANSACTIONS、Trx id counter），没有 LIST OF TRANSACTIONS FOR EACH SESSION 和后面的事务列表，看不到有哪些事务——重新复制，带上整个事务段"
     elif grep -qE '(LOG|ERROR|FATAL|DETAIL|STATEMENT):  ' "$src"; then
         kind="PostgreSQL 日志"
         if grep -qE "$NONEN" "$src"; then

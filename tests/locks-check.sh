@@ -845,6 +845,19 @@ has "看不到前面还有没有事务，提示可能不全" "可能不全" "$ou
 { echo "---TRANSACTION 1901, ACTIVE 2 sec"; echo "MySQL thread id 31, OS thread handle 1, query id 10 localhost root"; } > "$txs.d"
 out="$(locks "$txs.d")"; rc=$?
 eq "从某个 ---TRANSACTION 开始复制、没查出问题 → 退出 3，不说没有" 3 "$rc"
+# 只复制了事务段开头（Trx id counter 那几行）、没带 LIST OF TRANSACTIONS 后面的事务列表：看不到有哪些事务
+sed '/^LIST OF TRANSACTIONS/,/^MySQL thread/d' "$txs.a" > "$txs.e"
+out="$(locks "$txs.e")"; rc=$?
+eq "有段标题和结尾、却没有事务列表 → 退出 3，不说没有" 3 "$rc"
+has "说明缺的是事务列表" "LIST OF TRANSACTIONS" "$out"
+# PostgreSQL 日志里恰好有一行单独的 TRANSACTIONS（后面又有一行单独的 LOG）：不能被认成只有事务段的 MySQL 状态
+{ printf '2026-01-01 10:00:00 UTC [1] ERROR:  deadlock detected\n'
+  printf '2026-01-01 10:00:00 UTC [1] DETAIL:  Process 1 waits for ShareLock on transaction 5; blocked by process 2.\n'
+  printf '\tProcess 2 waits for ShareLock on transaction 6; blocked by process 1.\n'
+  printf '2026-01-01 10:00:00 UTC [1] STATEMENT:  update t set a=1\nTRANSACTIONS\nLOG\n'; } > "$txs.f"
+out="$(locks "$txs.f")"; rc=$?
+eq "PG 日志夹着单独的 TRANSACTIONS 与 LOG 两行 → 照 PG 读出死锁，退出 1" 1 "$rc"
+hasnt "不按 MySQL 只有事务段读" "只有事务段" "$out"
 
 echo "Test: MySQL · 两份状态输出拼在一个文件里，后一份截在事务列表中间（循环追加时最后一份被打断）"
 { cat "$TMP/my_clean.txt"; awk '{ print } /^---TRANSACTION .*ACTIVE/ { a = 1 } a && /^MySQL thread id/ { exit }' "$TMP/my_longtx.txt"; } > "$TMP/my_two_cut.txt"
