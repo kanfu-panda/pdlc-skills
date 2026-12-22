@@ -12,7 +12,7 @@
 # 判别式只看文件：
 #   ① 两个文件里起止标记各恰好一对
 #   ② 标记段外的内容与原文逐行一致（AGENTS.md：原文在前，段在末尾，中间只允许空行）
-#   ③ 段内是新内容：旧段里的 /pdlc-old-flow 不见了；模板里的 /pdlc-feature、/pdlc-help、test-commands.yml 都在
+#   ③ 段内是新内容：旧段里的 /pdlc-old-flow 不见了；模板里的 /pdlc-feature、/pdlc-help、test-commands.yml、路由规则里的 pdlc-perf 都在
 #      （命令名与文件名不随产出语言翻译，所以不管正文写成中文还是英文都能判）
 #   ④ 其它项目文件一个都不改、不新增
 # 两个文件都没动、也没有输出 → 抖动。
@@ -54,7 +54,7 @@ _an_check_block() {
   fi
   in="$(_an_inside "$f")"
   if grep -q 'pdlc-old-flow' <<< "${in}"; then eval_note "${label} 的段内还是旧内容（/pdlc-old-flow 还在）"; ok=1; fi
-  for want in '/pdlc-feature' '/pdlc-help' 'test-commands.yml'; do
+  for want in '/pdlc-feature' '/pdlc-help' 'test-commands.yml' 'pdlc-perf'; do
     grep -qF -- "${want}" <<< "${in}" || { eval_note "${label} 的段内缺模板里的「${want}」"; ok=1; }
   done
   return "${ok}"

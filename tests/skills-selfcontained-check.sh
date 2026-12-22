@@ -267,6 +267,15 @@ for sk in pdlc-adopt pdlc-bootstrap; do
     else bad "$sk 引用说明段模板"; fi
 done
 if grep -qF '/pdlc-help' "$NOTE"; then ok "说明段指向 /pdlc-help"; else bad "说明段指向 /pdlc-help"; fi
+# 给 AI 的路由规则：实测没有它时，「帮我做 X」类请求多半被直接动手，不调技能
+if grep -qF '给 AI 的规则' "$NOTE" && grep -qF 'Skill 工具' "$NOTE"; then ok "说明段带给 AI 的路由规则"
+else bad "说明段带给 AI 的路由规则"; fi
+# 规则里点名的技能必须真实存在，技能改名时这里会红
+route_bad=""
+while IFS= read -r sk; do
+    [ -f "skills/$sk/SKILL.md" ] || route_bad="$route_bad $sk"
+done < <(sed -n '/给 AI 的规则/,/pdlc-help/p' "$NOTE" | grep -oE '[^a-z]pdlc-[a-z-]+' | cut -c2- | sort -u)
+if [ -z "$route_bad" ]; then ok "路由规则点名的技能都存在"; else bad "路由规则点名的技能不存在：$route_bad"; fi
 
 echo ""
 echo "Final: $pass passed, $fail failed"

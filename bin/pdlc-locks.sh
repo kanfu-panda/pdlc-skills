@@ -348,6 +348,10 @@ mysql_awk() {
         # 错误日志里的死锁记录后面不会跟状态输出的段，一律不认；状态输出里的死锁段只在「正读着 SQL、上一行又不是分隔线」时不认。
         # 别的情况（前面加了备注、没有分隔线）照认，认漏了事务列表就整段丢了
         if (line == "TRANSACTIONS" && !(sec == "dl" && dl_err) && (wasdash || !(sec == "dl" && inq))) { dl_flush(); sec = "tx"; seen_tx = 1; status_form = 1; next }
+        # 只复制了事务列表、没带 TRANSACTIONS 段标题：从会话列表那一行或第一个 ---TRANSACTION 起按事务段读。
+        # 直接从某个 ---TRANSACTION 开始的，看不到它前面还有没有别的事务，按可能不全处理
+        if (sec == "" && line == "LIST OF TRANSACTIONS FOR EACH SESSION:") { sec = "tx"; seen_tx = 1; status_form = 1; next }
+        if (sec == "" && line ~ /^---TRANSACTION [0-9]+,/) { sec = "tx"; seen_tx = 1; status_form = 1; trunc = 1 }
         if (line ~ /^(FILE I\/O|INSERT BUFFER AND ADAPTIVE HASH INDEX|LOG|BUFFER POOL AND MEMORY|ROW OPERATIONS|SEMAPHORES|LATEST FOREIGN KEY ERROR|END OF INNODB MONITOR OUTPUT)$/) {
                 dl_flush(); tx_flush(); sec = ""; next
         }
@@ -741,6 +745,9 @@ for f in "${FILES[@]}"; do
         else
             why="像 innodb_print_all_deadlocks 写的错误日志，但 log_error_verbosity 不到 3：只有锁的明细，没有事务分隔，也看不出回滚了哪一方。把 log_error_verbosity 设为 3 后再取，或改用 SHOW ENGINE INNODB STATUS\\G"
         fi
+    elif grep -qE '^(TRANSACTIONS|LIST OF TRANSACTIONS FOR EACH SESSION:)$|^---TRANSACTION [0-9]+,' "$src"; then
+        # 只截了 InnoDB 状态里的事务段（没带开头的 INNODB MONITOR OUTPUT）：照状态输出读，看不到结尾的按可能不全处理
+        kind="MySQL InnoDB 状态（只有事务段）"; [ "$fmt" = auto ] && fmt=mysql
     elif grep -qE '(LOG|ERROR|FATAL|DETAIL|STATEMENT):  ' "$src"; then
         kind="PostgreSQL 日志"
         if grep -qE "$NONEN" "$src"; then
