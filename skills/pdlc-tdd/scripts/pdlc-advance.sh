@@ -105,6 +105,27 @@ else
     [ -n "$NAME" ] || die "${STATE} 不存在，新建需要 --name <kebab-case>"
 fi
 
+# ship 只收「待发布」的功能。/pdlc-ship 发版和 --record 登记外部发布都按模型列的清单逐个调用，
+# 这里是确定性的最后一道关：还在开发、被阻塞、已经发布过的功能不能写成 ship_done。
+# 整个判断在 jq 里做（不经 $(…)，尾部换行不会被吞掉），拿锁前查一次、拿锁后按最新状态再查一次
+ship_gate() {
+    [ -f "$STATE" ] || die "${STATE} 不存在：ship 只推进已经评审通过、待发布的功能"
+    local verdict
+    verdict="$(jq -r --arg legacy "$LEGAL_STAGES" '
+        .current_stage as $cs | .next_step as $ns | .last_phase_result as $l |
+        (($legacy | split(" ")) - ["ship", "deploy"] | map(. + "_done")) as $old |
+        if ($cs | type) != "string" or $cs == "" then "current_stage 缺失或不是字符串，判断不了是否待发布"
+        elif $cs == "ship_done" or $cs == "deploy_done" then "已是 \($cs)（已发布），不再写 ship"
+        elif ($old | index([$cs])) != null then "pass"
+        elif ($legacy | split(" ") | index([$cs])) == null then "current_stage=\($cs | tojson) 不是阶段短名，判断不了是否待发布"
+        elif $l != null and ($l | type) != "object" then "last_phase_result 不是对象，判断不了是否待发布"
+        elif $ns == "pdlc-ship" and ((($l // {}).ok) as $ok | $ok == true or $ok == null) then "pass"
+        else "不是待发布状态（current_stage=\($cs | tojson)，next_step=\($ns | tojson)，last_phase_result.ok=\((($l // {}).ok) | tojson)），不能写 ship——先走完评审"
+        end' "$STATE" 2>/dev/null)" || die "${STATE} 读不了，判断不了是否待发布"
+    [ "$verdict" = pass ] || die "功能 ${FID}：${verdict:-判断不了是否待发布}"
+}
+[ "$STAGE" = ship ] && ship_gate
+
 # 下一跳命令名 → 下一阶段短名。与 state-update.md 的 stage-map 表一致（tests/advance-check.sh 钉住）
 advanced_short() {
     case "$1" in
@@ -311,7 +332,9 @@ trap 'rm -rf "$LOCK"' EXIT
 if [ -f "$STATE" ]; then
     jq -e -s 'length == 1 and (.[0] | type) == "object"' "$STATE" >/dev/null 2>&1 || die "${STATE} 不是单个合法的 JSON 对象，不覆盖它（先修好或交给人）"
     BASE_ARGS=(--slurpfile base "$STATE")
+    [ "$STAGE" = ship ] && ship_gate   # 等锁期间别人可能已写过（如并发的另一次 ship）
 else
+    [ "$STAGE" = ship ] && ship_gate
     BASE_ARGS=(--argjson base '[null]')
 fi
 TMP="$STATE.tmp.$$"

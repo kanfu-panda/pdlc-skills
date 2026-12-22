@@ -218,6 +218,62 @@ lint_out="$("$BASH_BIN" bin/pdlc-state-lint.sh "$P" 2>&1)"; lrc=$?
 eq "一路写下来状态体检 0 偏差" 0 "$lrc"
 [ "$lrc" -eq 0 ] || echo "$lint_out" | head -5
 
+echo "Test: ship 只收待发布的功能（/pdlc-ship 发版与 --record 登记外部发布共用）"
+S="$(mkproj)"
+put_state() {   # put_state <current_stage> <next_step JSON> <ok JSON>
+    printf '{"feature_id":"%s","feature_name":"demo","created_at":"2026-12-22T10:00:00+08:00","current_stage":"%s","run_mode":"interactive","history":[{"stage":"impl","done_at":"2026-12-22T10:30:00+08:00","produced":[]}],"last_phase_result":{"stage":"impl","ok":%s,"advanced_to":null,"checks":{},"self_audit":{"failed":0},"blocked_reason":null,"run_mode":"interactive","at":"2026-12-22T10:30:00+08:00"},"next_step":%s}\n' \
+        "$FID" "$1" "$3" "$2" > "$S/docs/.pdlc-state/$FID.json"
+}
+put_state impl '"pdlc-review"' true; before="$(cat "$S/docs/.pdlc-state/$FID.json")"
+adv "$S" "$FID" --stage ship --next null --done >/dev/null; rc=$?
+eq "还在开发（next_step=pdlc-review）→ 退出 2" 2 "$rc"
+eq "拒绝时不动状态文件" "$before" "$(cat "$S/docs/.pdlc-state/$FID.json")"
+if grep -qF '不是待发布状态' "$TMP/adv.err"; then ok "报错说明不是待发布状态"; else bad "报错说明不是待发布状态" "$(cat "$TMP/adv.err")"; fi
+put_state review '"pdlc-ship"' false
+adv "$S" "$FID" --stage ship --next null --done >/dev/null; eq "评审被阻塞（ok=false）→ 退出 2" 2 "$?"
+put_state ship_done '"pdlc-deploy"' true
+adv "$S" "$FID" --stage ship --next null --done >/dev/null; eq "已经 ship_done → 退出 2，不重复登记" 2 "$?"
+put_state deploy_done null true
+adv "$S" "$FID" --stage ship --next null --done >/dev/null; eq "已经 deploy_done → 退出 2" 2 "$?"
+adv "$S" "F20261222-235959" --stage ship --next null --done --name x >/dev/null; eq "状态文件不存在 → 退出 2，不新建" 2 "$?"
+[ ! -e "$S/docs/.pdlc-state/F20261222-235959.json" ] && ok "没有凭空建出状态文件" || bad "没有凭空建出状态文件"
+put_state review '"pdlc-ship"' true
+jq 'del(.current_stage)' "$S/docs/.pdlc-state/$FID.json" > "$TMP/s.json" && mv "$TMP/s.json" "$S/docs/.pdlc-state/$FID.json"
+adv "$S" "$FID" --stage ship --next null --done >/dev/null; eq "缺 current_stage（判断不了）→ 退出 2" 2 "$?"
+# 对抗审查找到的绕过：字段类型怪异、尾部换行被 $(…) 吞掉、*_done 通配过宽
+weird() {   # weird <说明> <jq 改写>
+    put_state review '"pdlc-ship"' true
+    jq "$2" "$S/docs/.pdlc-state/$FID.json" > "$TMP/s.json" && mv "$TMP/s.json" "$S/docs/.pdlc-state/$FID.json"
+    adv "$S" "$FID" --stage ship --next null --done >/dev/null; eq "$1 → 退出 2" 2 "$?"
+}
+weird 'last_phase_result 是字符串' '.last_phase_result = "x"'
+weird 'last_phase_result 是数组（里面 ok=false）' '.last_phase_result = [{"ok": false}]'
+weird 'ok 是字符串 "false"' '.last_phase_result.ok = "false"'
+weird 'next_step 带尾部换行' '.next_step = "pdlc-ship\n"'
+weird 'current_stage 带尾部换行' '.current_stage = "review\n"'
+weird 'current_stage 不是阶段短名' '.current_stage = "whatever"'
+weird 'current_stage 是 "_done"' '.current_stage = "_done"'
+weird 'current_stage 是 "x\nship_done"' '.current_stage = "x\nship_done"'
+weird 'current_stage 是 "Ship_done"' '.current_stage = "Ship_done"'
+weird 'current_stage 是 "ship_done\n"' '.current_stage = "ship_done\n"'
+put_state review '"pdlc-ship"' null
+adv "$S" "$FID" --stage ship --next null --done >/dev/null; eq "ok 为 null（旧状态没写）→ 退出 0" 0 "$?"
+echo "  （并发：同一个待发布功能同时登记 4 次）"
+put_state review '"pdlc-ship"' true
+for _i in 1 2 3 4; do ( cd "$S" && "$BASH_BIN" "$ADV" "$FID" --stage ship --next null --done . >/dev/null 2>&1 ) & done; wait
+eq "并发登记只写进一条 ship" 1 "$(st "$S" '[.history[] | select(.stage == "ship")] | length')"
+put_state feature_done null true
+adv "$S" "$FID" --stage ship --next null --done >/dev/null; eq "旧版终态写法（人已确认归入可发布）→ 退出 0" 0 "$?"
+put_state review '"pdlc-ship"' true
+adv "$S" "$FID" --stage ship --next null --done --decision "外部发布=v2.3.1（公司发布平台）" >/dev/null; rc=$?
+eq "登记外部发布：待发布 → 退出 0" 0 "$rc"
+eq "登记后 current_stage=ship_done" ship_done "$(st "$S" .current_stage)"
+eq "登记后 next_step=null（部署也由外部流程做了）" null "$(st "$S" .next_step)"
+eq "版本号与渠道记进 history" "v2.3.1（公司发布平台）" "$(st "$S" '.history[-1].auto_decisions[0].chose')"
+lint_out="$("$BASH_BIN" bin/pdlc-state-lint.sh "$S" 2>&1)"; lrc=$?
+eq "登记后状态体检 0 偏差" 0 "$lrc"
+[ "$lrc" -eq 0 ] || echo "$lint_out" | head -5
+
 echo "Test: 参数守卫"
 adv "$P" "$FID" --stage implement --next pdlc-review >/dev/null; eq "阶段写成命令名 implement → 退出 2" 2 "$?"
 adv "$P" "$FID" --stage impl --next "pdlc-review（等评审）" >/dev/null; eq "--next 带说明文字 → 退出 2" 2 "$?"

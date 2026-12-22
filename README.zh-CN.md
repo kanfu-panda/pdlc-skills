@@ -365,7 +365,7 @@ skill 按描述触发：用自然语言驱动（`用 pdlc 写个 PRD：<一句�
 | `/pdlc-review` | 代码 + 文档评审；与项目类型不符的检查项标为「不适用」，不会据此改代码 |
 | `/pdlc-e2e` | 端到端测试 |
 | `/pdlc-refactor` | 代码重构 |
-| `/pdlc-ship` | 发布评审通过的功能（测试 → VERSION → CHANGELOG → 发布说明草稿 → tag；草稿可直接作 PR 描述）；不主动生成或修改 CI 配置 |
+| `/pdlc-ship` | 发布评审通过的功能（测试 → VERSION → CHANGELOG → 发布说明草稿 → tag；草稿可直接作 PR 描述）；不主动生成或修改 CI 配置。用团队自己的流程发了版时，`--record <版本号>` 只把功能登记成已发布 |
 | `/pdlc-deploy` | 部署文档——按版本（`/pdlc-deploy v1.2.0`，覆盖该版本全部功能）或按单个功能 |
 | `/pdlc-retro` | 迭代复盘（趋势对比；用过循环驱动的，另汇总各阶段被拦次数与卡点原因） |
 | `/pdlc-task` | 阶段内任务跟踪 |

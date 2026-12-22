@@ -1,7 +1,7 @@
 ---
 name: pdlc-ship
-description: 发布工作流（收评审通过的功能 → 跑测试 → bump VERSION → 更 CHANGELOG → tag）
-argument-hint: "[--version <x.y.z>] [--skip-tests (仅 hotfix)] | --tag-after-merge [v<x.y.z>]"
+description: 发布工作流（收评审通过的功能 → 跑测试 → bump VERSION → 更 CHANGELOG → tag）；已经用团队自己的流程发了版、状态还是待发布时，用 --record 只登记成已发布
+argument-hint: "[--version <x.y.z>] [--skip-tests (仅 hotfix)] | --tag-after-merge [v<x.y.z>] | --record <版本号> [功能ID…]"
 allowed-tools: Read, Write, Edit, Bash, Glob, Grep
 layer: 2
 stage: ship
@@ -42,6 +42,8 @@ terminal_state: ship_done
 ## 段一：执行
 
 > 参数带 `--tag-after-merge`：只做「合并后补打」（见 1.5 末尾），跳过下面全部步骤。
+>
+> 参数带 `--record`：只做「登记外部发布」（见 1.5 末尾），跳过下面全部步骤。
 
 ### 1.1 前置检查
 
@@ -223,6 +225,32 @@ git tag -a "v<new-version>" -m "Release v<new-version>"
 ```
 ✅ 已补打 tag：v<x.y.z> → <提交短 SHA>（<提交标题>），已核对在 <主干> 上
 👉 下一步：git push origin v<x.y.z>（有按 tag 触发的 CI 时会随之运行），再 /pdlc-deploy v<x.y.z>
+```
+
+#### 登记外部发布：`/pdlc-ship --record <版本号> [功能ID…]`
+
+团队用自己的流程发版（公司发布平台、运维工单、别的流水线），没走本命令时，功能会一直停在「评审通过、待发布」，
+下次跑 `/pdlc-ship` 还会把它们当成新内容再收一遍。这个模式把已经发出去的功能登记成已发布。
+
+它**只写状态机**：不改版本文件、不写 CHANGELOG 和发布说明、不打 tag、不跑测试、不动 git 分支——这些归团队自己的流程。
+所以 1.1–1.6 的步骤与检查（含「分支不是 main/master」「工作区干净」）和自检项都不适用。参数带 `--record` 时直接从这里开始，做完按下面的交接收尾：
+
+1. **版本号**：取参数里的，可以是任何发布标识（如 `v2.3.1`、`2026-12-22 晚间发布`）；没给就问人。不要从版本文件或 tag 里猜——外部流程未必改过它们
+2. **登记哪些功能**：
+   - 参数里给了功能ID → 只登记这些
+   - 没给 → 按 1.1 第 3 步盘点，列出「可发布」的功能（旧版终态写法也列出，并标明），**请人勾选**这次发出去的是哪些。`--autonomous` 也不替人勾：发没发出去只有人知道
+   - 给出的功能不是「可发布」（进行中、被阻塞、已经是 `ship_done` / `deploy_done`）→ 不登记，在交接里列出它现在的状态；旧版终态写法要人确认后才登记
+3. **发布渠道**：问一句是从哪里发的（如「公司发布平台」）；人不说就写「外部流程」
+4. **逐个登记**：`bash scripts/pdlc-advance.sh <功能ID> --stage ship --next null --done --decision "外部发布=<版本号>（<渠道>）" <项目根>`
+   - `--next null`：部署通常也由外部流程做完了，不再提示 `/pdlc-deploy`；人说还要写部署手册时改成 `--next pdlc-deploy`
+   - 脚本只认待发布的功能，不是的退出 2、不写状态。把它的报错原样告诉人，**不要手改状态文件绕过去**
+5. **CHANGELOG**：`[未发布]` 下有这些功能ID 的条目时，在交接里提一句（外部流程可能另有版本记录），不要自己改
+
+```
+✅ 已登记外部发布：<版本号>（<渠道>）
+📦 状态机：<N> 个功能已推进到 ship_done（<ID 列表>）
+  - 未登记：<ID>（<原因，如 current_stage=impl，还没评审>）
+👉 下一步：（本次流程结束，无后续）
 ```
 
 ### 1.6 CI/CD 配置（默认不动）

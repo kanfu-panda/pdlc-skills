@@ -649,6 +649,17 @@ assert_contains "ship 的 argument-hint 列出 --tag-after-merge" \
 assert_contains "ship 补打前核对提交在主干上" "merge-base --is-ancestor" "$ship_src"
 refute_contains "ship 自检不再无条件要求当场有 tag" \
   'tag 已创建（`git tag -l v<new-version>` 返回非空）' "$ship_src"
+# 很多团队用自己的流程发版，不跑 /pdlc-ship：功能一直停在待发布，下次 /pdlc-ship 还会再收一遍。
+# --record 只登记已发布；只认待发布的功能这一条由 pdlc-advance.sh 把关（tests/advance-check.sh）
+assert_contains "ship 的 argument-hint 列出 --record" \
+  "record <版本号>" "$(sed -n '/^argument-hint:/p' skills/pdlc-ship/SKILL.md)"
+assert_contains "ship 提供登记外部发布的入口" "/pdlc-ship --record <版本号> [功能ID…]" "$ship_src"
+assert_contains "ship --record 只写 ship_done、不再提示部署" \
+  'pdlc-advance.sh <功能ID> --stage ship --next null --done --decision "外部发布=' "$ship_src"
+assert_contains "ship --record 不给功能ID时请人勾选，autonomous 也不替人勾" '`--autonomous` 也不替人勾' "$ship_src"
+assert_contains "ship --record 不让模型手改状态绕过脚本" '不要手改状态文件绕过去' "$ship_src"
+assert_contains "status 对待发布的功能提示 --record" '/pdlc-ship --record <版本号>' "$(src_body skills/pdlc-status/SKILL.md)"
+assert_contains "help 场景表路由到 --record" '`/pdlc-ship --record <版本号> [功能ID…]`' "$(cat references/templates/prompts/scenario-map.md)"
 assert_contains "ship 默认不生成 CI 配置" '默认不生成、不修改任何 CI 配置' "$ship_src"
 assert_contains "ship 生成 CI 时默认只用手动 + tag 触发" 'workflow_dispatch' "$ship_src"
 refute_contains "ship 不再默认 push / PR 触发" 'push 到 main / tag v* / PR' "$ship_src"

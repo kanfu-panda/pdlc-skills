@@ -48,6 +48,7 @@
 | 我想… | 用这个 | 会得到什么 |
 |---|---|---|
 | 发版 | `/pdlc-ship`；合并后 `/pdlc-ship --tag-after-merge` | 升 VERSION、写 CHANGELOG 和发布说明（可直接当 PR 描述）；打 tag 由人确认 |
+| 已经用别的流程发了版，状态还是待发布 | `/pdlc-ship --record <版本号> [功能ID…]` | 只把功能登记成已发布，不改版本号、CHANGELOG、tag；不给功能ID就列出待发布的请你勾选 |
 | 写部署手册 | `/pdlc-deploy v<版本>` | 部署步骤、回滚方案、上线前检查清单；只写手册，不执行部署 |
 | 还没发版时刷新 CHANGELOG | `/pdlc-changelog` | 按 git 记录更新「未发布」一段 |
 | 迭代复盘 | `/pdlc-retro` | 各阶段耗时的趋势报告；用过循环驱动的，另汇总被拦次数和卡点 |
