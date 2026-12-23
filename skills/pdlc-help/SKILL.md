@@ -105,7 +105,7 @@ terminal_state: null
 | 我想… | 用这个 | 会得到什么 |
 |---|---|---|
 | 出一份能签字放行的质量报告 | `/pdlc-quality`（第一次加 `--init`） | 覆盖率、核心流程 E2E、lint、性能预算逐项红绿；Markdown 真源 + 可打印的 HTML |
-| 安全审计 | `/pdlc-security <模块>` | 先跑依赖漏洞与密钥扫描，再审鉴权、注入、敏感数据 |
+| 安全审计 | `/pdlc-security <模块>` | 先跑依赖漏洞与密钥扫描，再按语言搜拼接 SQL（MyBatis `${}` 等），审鉴权与敏感数据 |
 | 跑 lint 并自动修 | `/pdlc-lint` | 按项目的 lint 配置检查、修复 |
 
 ### 发布与复盘

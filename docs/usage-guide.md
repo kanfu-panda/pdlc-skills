@@ -84,7 +84,7 @@ pdlc-skills 是一个 Claude Code plugin，给 Claude 加上完整的 PDLC（Pro
 | 我想… | 用这个 | 会得到什么 |
 |---|---|---|
 | 出一份能签字放行的质量报告 | `/pdlc-quality`（第一次加 `--init`） | 覆盖率、核心流程 E2E、lint、性能预算逐项红绿；Markdown 真源 + 可打印的 HTML |
-| 安全审计 | `/pdlc-security <模块>` | 先跑依赖漏洞与密钥扫描，再审鉴权、注入、敏感数据 |
+| 安全审计 | `/pdlc-security <模块>` | 先跑依赖漏洞与密钥扫描，再按语言搜拼接 SQL（MyBatis `${}` 等），审鉴权与敏感数据 |
 | 跑 lint 并自动修 | `/pdlc-lint` | 按项目的 lint 配置检查、修复 |
 
 ### 发布与复盘
@@ -696,6 +696,17 @@ PostgreSQL `EXPLAIN (ANALYZE, FORMAT JSON) <语句>`（ANALYZE 会真执行，�
 外层每行执行一次的子查询（MySQL 的依赖子查询、PostgreSQL 的 SubPlan，改成先 `GROUP BY` 的派生表再关联）；`OFFSET` 达到 1 万（只有 MySQL v2 格式看得出，改游标分页）；
 PostgreSQL 嵌套循环的内层是全表扫描或关联条件里有 `OR`（外层每行扫一遍内层，常见于外层预估只有 1 行）；PostgreSQL 扇出（只在带 ANALYZE 时判断：同一个聚合下两次关联按同一组相等的键各自放大了行数）。
 函数、`LIKE` 出现在 Index Cond / Recheck Cond 里说明索引已经用上，不报。写法诊断同样只是提示，不单独决定退出码。
+
+**N+1 与循环逐条写入（应用自己的 SQL 日志）**：接口慢、单条 SQL 却都不慢时，多半是同一条语句被执行了几十上百次。
+打开应用自己打的 SQL 日志，把那个请求走一次，交给 `pdlc-sqllog.sh`（只读、不连库）。认 MyBatis（Spring Boot 格式和 `StdOutImpl`，含嵌套查询的 `====>`、REUSE / BATCH 执行器）、
+Hibernate 5 / 6（`org.hibernate.SQL` 加参数绑定行，或只开 `show-sql`、`format_sql`）、p6spy、Django、SQLAlchemy、GORM、sqlx（Rust）。
+按指纹统计每条语句执行了几次，同一线程里换着参数连续执行 5 次以上的（`--min` 可调）点名：查询是 N+1，写入是循环逐条写；批量执行（addBatch、executemany）不算。
+日志里没有线程名时整份按一个线程看，多线程交错会打断连续段，输出里会注明；交错到语句和参数配不上时判「无法判定」，要在日志格式里加上线程名再采。
+日志没记参数（Hibernate 没开参数绑定、GORM 参数化、SQLAlchemy `hide_parameters`）照样能报，只是参数组数写「—」。`--sample <排名>` 把参数代回去，得到能直接 EXPLAIN 的原句（日志不记参数的 show-sql、sqlx 只能给带 `?` 的原句）。
+退出码 1 是有嫌疑，3 是「无法判定」（一条都没认出，或没发现嫌疑但有读不懂的记录），不是没问题。
+
+**SQL 注入**：评审和 `/pdlc-security` 按技术栈搜原样拼进 SQL 的写法——MyBatis 的 `${}`、MyBatis-Plus 的 `last` / `apply`、JPA 拼字符串、
+Python f-string、Go `fmt.Sprintf`、Rust `format!`、Node 模板字符串——每个命中写判定：值要改成参数化；排序列、表名这类标识符没法参数化，必须对照白名单，报告里写出白名单在哪。
 
 **死锁、长事务与锁等待**：接口偶发超时、日志里有死锁，单跑 SQL 却很快时，多半卡在锁上。`pdlc-locks.sh` 只读、不连库，认三种现场：
 MySQL 的 `SHOW ENGINE INNODB STATUS\G`（最近一次死锁 + ACTIVE 超过 10 秒的事务与锁等待，`--long-tx-sec` 可调）、`innodb_print_all_deadlocks`

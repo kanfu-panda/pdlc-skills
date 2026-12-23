@@ -119,14 +119,15 @@ recommended_effort: medium
 - [ ] 日志是否充分（关键操作有日志、不打印敏感信息）
 
 ### 安全检查
-- [ ] SQL 注入：是否使用参数化查询/ORM，无字符串拼接 SQL
+- [ ] SQL 注入：按下方「SQL 注入：按语言搜拼接点」搜本次改动的文件，每个命中写 `文件:行` 和判定（已参数化 / 标识符有白名单，写出白名单位置 / 常量拼接）。不凭「用了 ORM」判定没有注入
 - [ ] XSS：用户输入是否转义后再输出
 - [ ] 权限控制：接口是否有鉴权，敏感操作是否有权限校验
 - [ ] 敏感数据：密码是否加密存储、Token 是否有过期机制、日志不含敏感字段
 
 ### 性能检查
 - [ ] N+1：改动里返回列表、批量处理、循环取关联数据的每条路径，都有 SQL 条数断言测试（含「条数大于 0」这一条，防止计数器挂错对象永远数到 0）且本次真跑通过——报告里写出测试位置（`文件:行`），
-  不凭读代码判断「没有 N+1」。缺测试就按下方「SQL 条数断言」补上（自动修复）；测试计划里标「未覆盖」的，记为严重级需人工处理
+  不凭读代码判断「没有 N+1」。缺测试就按下方「SQL 条数断言」补上（自动修复）；测试计划里标「未覆盖」的，记为严重级需人工处理。
+  跑测试时开着 ORM 的语句日志的，可再交给 `bash <本 skill 目录>/scripts/pdlc-sqllog.sh <日志>` 作旁证：`scripts/pdlc-sqllog.sh` 退出 1 的嫌疑逐条写进报告并处理，退出 3 写「无法判定」——它只是旁证，不代替条数断言测试
 - [ ] 索引：改动新增或修改的查询都在设计「查询清单」里，且写了用到的索引或不需要的理由；清单外的新查询补进清单。
   有能连的测试库时，把这些查询的 EXPLAIN 导成 JSON（MySQL `EXPLAIN FORMAT=JSON …`，PostgreSQL `EXPLAIN (ANALYZE, FORMAT JSON) …`——ANALYZE 会真执行，写语句包在 `BEGIN … ROLLBACK` 里，
   每条一个文件；MySQL 带关联的查询在 EXPLAIN 之后紧接着执行 `SHOW WARNINGS`，输出另存一个文件），跑 `bash <本 skill 目录>/scripts/pdlc-explain.sh <文件>...`，
@@ -157,7 +158,7 @@ recommended_effort: medium
 2. **命名不规范**：自动重命名为符合项目约定的名称
 3. **缺失错误处理**：自动补充 try-catch / 错误码返回
 4. **缺失日志**：在关键操作处自动添加日志语句
-5. **SQL 注入风险**：自动改写为参数化查询
+5. **SQL 注入风险**：拼进去的是值 → 改写为参数化查询；拼的是标识符（排序列、表名）→ 拼之前补白名单。改动超出本路径的，记为严重级需人工处理
 6. **XSS 风险**：自动添加输出转义
 7. **缺失分页**：自动为列表接口补充分页逻辑
 8. **缺失 SQL 条数断言**：按下方「SQL 条数断言」补测试。补上后若是红的（确实有 N+1），改成批量取（`IN (…)` / JOIN / ORM 的预加载）；
@@ -312,6 +313,50 @@ N+1 在开发数据上看不出来：10 行数据多跑 10 条查询，测试照
 **数不了时**：项目里确实没办法在测试中计数（如没有测试库）→ 不要写一个永远绿的假测试。在测试计划的「SQL 条数断言」表里
 把这条路径写成「未覆盖：<原因>」，评审会看到它。
 <!-- @include-end templates/prompts/query-count.md -->
+
+<!-- @include templates/prompts/sql-injection.md（已内联于下方，无需另读） -->
+## SQL 注入：按语言搜拼接点
+
+「用了 ORM」不等于没有注入：每个 ORM 都留了把字符串原样拼进 SQL 的口子。不凭读代码的印象下结论，按技术栈搜一遍
+（评审搜本次改动的文件，安全审计搜整个模块），**每个命中逐条判定**，报告里写 `文件:行` 和判定结果。
+
+| 技术栈 | 原样拼进 SQL 的写法 |
+|---|---|
+| Java · MyBatis XML | `${…}`（`#{…}` 才是参数） |
+| Java · MyBatis 注解 / Provider | `@Select` / `@Update` / `@Insert` / `@Delete` 字符串里的 `${…}`；`@SelectProvider` 等 Provider 类里用 `+` 拼参数 |
+| Java · MyBatis-Plus | `last(…)`、`inSql(…)`、`exists(…)` 的字符串；`apply(…)` / `having(…)` 里直接拼值（用 `{0}` 占位的是参数，安全）；`orderBy*` 和分页 `OrderItem` 的列名来自请求 |
+| Java · JPA / Hibernate | `createQuery(…)` / `createNativeQuery(…)` / `@Query(…)` 里用 `+` 或 `String.format` 拼变量 |
+| Java · JDBC / JdbcTemplate | `Statement.execute*`、`jdbcTemplate.query*` / `update` 的 SQL 参数是拼出来的 |
+| Python | `execute(f"…")`、`execute("…" % …)`、`.format(` 拼进 SQL；Django `raw(` / `extra(` / `RawSQL(`；SQLAlchemy `text(f"…")` |
+| Go | `fmt.Sprintf` 的结果传给 `Query` / `Exec` / `QueryRow`；GORM `Where(fmt.Sprintf(…))`、`Where("… '" + x + "'")`、`Raw(` 拼接、`Order(` 用请求参数 |
+| Rust | `format!` 的结果传给 `sqlx::query(` / `query_as(`（`query!` 宏编译期检查，安全）；diesel `sql_query(format!(…))` |
+| Node / TS | 模板字符串拼好再传给 `query(`；Prisma `$queryRawUnsafe` / `$executeRawUnsafe`（带标签模板的 `$queryRaw` 是参数化）；Sequelize `literal(`、knex `raw(` 里拼接 |
+
+搜法示例（`<目录>` 换成要查的范围；只为找出候选）：
+
+```bash
+grep -rn --include='*.xml' '\${' <目录>                       # MyBatis XML
+grep -rn --include='*.java' '\${' <目录>                      # MyBatis 注解（@Value("${…}") 是 Spring 配置占位符，跳过）
+grep -rnE '\.(last|inSql|exists|apply|having|orderBy(Asc|Desc)?)\(' --include='*.java' <目录>   # MyBatis-Plus
+grep -rnE '(createQuery|createNativeQuery|@Query)\(' --include='*.java' <目录>                  # JPA / Hibernate
+grep -rnE '(createStatement|jdbcTemplate\.(query|update|execute))' --include='*.java' <目录>    # JDBC
+grep -rnE "execute\(f[\"']|execute\([^)]*%|\.format\(|\.raw\(|\.extra\(|RawSQL\(|text\(f[\"']" --include='*.py' <目录>
+grep -rnE 'Sprintf\(|\.(Where|Raw|Order|Exec)\(' --include='*.go' <目录>
+grep -rnE 'query(_as)?\(&?format!|sql_query\(&?format!' --include='*.rs' <目录>
+grep -rnE 'query\(`|RawUnsafe\(|literal\(|\.raw\(' --include='*.ts' --include='*.js' <目录>
+```
+
+命中不等于注入，没命中也不等于安全（Provider 类、拼 SQL 的工具方法要顺着调用链看）。每个命中按拼进去的是什么判定：
+
+- **用户可控的值**（请求参数、表单、消息内容，或从它们算出来的值）→ 注入，改成参数化：MyBatis 换 `#{}`，JPA 用 `:name` 参数，Python 把值传给 `execute` 的参数，
+  Go 用 `?`（PostgreSQL 驱动是 `$` 加序号），Rust 用 `.bind()`。几种常见改法：
+  - `LIKE '%${kw}%'` → MySQL `LIKE CONCAT('%', #{kw}, '%')`，PostgreSQL `LIKE '%' || #{kw} || '%'`
+  - `IN (${ids})` → `<foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>`
+- **标识符**（排序列、排序方向、表名、分表后缀）：标识符没法参数化，`${}` / 拼接是唯一写法 → 拼之前必须对照**白名单**
+  （枚举、`Map<String, String>` 映射，或 `switch` 只放行固定几个值），报告里写出白名单在哪（`文件:行`）。
+  找不到白名单就按注入处理——「前端只会传这几个值」不算白名单，请求可以绕过前端直接发
+- **代码里的常量**（常量、配置项、MyBatis `<include>` 的 `<property>` 在解析时就替换好的值）→ 不是注入，报告里注明「常量拼接」
+<!-- @include-end templates/prompts/sql-injection.md -->
 
 <!-- @include templates/prompts/query-inventory.md（已内联于下方，无需另读） -->
 ## 查询清单（功能读写数据库时必填）
