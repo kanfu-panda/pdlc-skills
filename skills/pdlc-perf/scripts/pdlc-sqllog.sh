@@ -566,7 +566,7 @@ read -r -d '' AGG_AWK <<'AWK'
         for (i = 1; i <= length(w_); i++) idst[substr(w_, i, 1)] = 1
         for (i = 0; i <= 9; i++) dig[i ""] = 1
         SQ = "\047"; DQ = "\042"; BT = "`"; BS = "\\"
-        fmt = "mysql"     # 应用日志不知道是哪种库：按 MySQL 的引号规则归一（双引号也当字符串），同一条语句照样归到一起
+        fmt = "mysql"     # 应用日志不写是哪种库：逐条语句判断（见 dqscan），默认按 MySQL 的引号规则（双引号是字符串）
         GAP = 3
     }
     # 标识符字符：字母数字下划线，以及非 ASCII（中文表名等）；空串（越界）不是
@@ -690,6 +690,69 @@ read -r -d '' AGG_AWK <<'AWK'
         sub(/^ +/, "", s); sub(/[ ;]+$/, "", s)
         return s
     }
+    # 双引号是标识符（PostgreSQL、SQLite、Oracle 等）还是字符串（MySQL 默认）？逐条语句看，因为一份日志里可能有几个库。
+    # mode 1：找证据，返回 1 / 0。挨着 . 或后面紧跟 ( 的，跟在 join / into / update / table 这类词或查询的 from 后面的双引号，只能是标识符
+    #         （trim(… from "x")、extract(… from "x") 的 from 不算：那一层括号里没有 select / delete / update）。
+    #         里面有反斜杠转义引号的是 MySQL 字符串，不算证据。没加引号的表、只有列名带双引号时找不到证据，按字符串算。
+    # mode 2：已知是标识符时，把值位置上（比较符、like、between 后面，in (…) / values (…) 里）不挨着 . 的双引号换成 ?，返回改写后的语句。
+    #         SQLite 认不出的双引号标识符会当字符串，GORM 的 SQLite 日志也用双引号代回参数：不换的话每个值各算一种语句，会漏报。
+    #         函数参数、拼接里的双引号两种都可能，按标识符算。
+    function dqscan(s, mode,    i, j, k, c, w, d, tok, prev, esc, isval) {
+        delete ch; delete op; on = 0; ob = ""; nn = split(s, ch, "")
+        d = 0; dsel[0] = dval[0] = dvs[0] = dbt[0] = 0; tok = prev = ""; i = 1
+        while (i <= nn) {
+            c = ch[i]; j = i
+            if (c == " " || c == "\t" || c == "\n" || c == "\r") { if (mode == 2) emit(c); i++; continue }
+            if (c == "-" && ch[i + 1] == "-" && (mode == 2 || ch[i + 2] !~ /[^ \t\r\n]/)) { while (j < nn && ch[j + 1] != "\n") j++ }
+            else if (c == "/" && ch[i + 1] == "*") { j = i + 2; while (j < nn && !(ch[j] == "*" && ch[j + 1] == "/")) j++; j++ }
+            else if (c == DQ) {
+                j = strend(i, DQ, 0)
+                if (mode == 1) {
+                    k = strend(i, DQ, 1)
+                    if (k == j && (ch[i - 1] == "." || ch[j + 1] == "." || ch[j + 1] == "(" || tok ~ /^(join|into|update|table|index|view|truncate|analyze|only|exists|using|savepoint)$/ ||
+                        (tok == "from" && dsel[d] && prev != "distinct"))) return 1
+                    j = k
+                } else if (ch[i - 1] != "." && ch[j + 1] != "." && ch[j + 1] != "(") {
+                    isval = dval[d] || tok ~ /^([=<>~]|like|ilike|between|andb|regexp|rlike|glob|match)$/
+                    if (isval) { emit("?"); prev = tok; tok = "?"; i = j + 1; continue }
+                }
+                prev = tok; tok = DQ
+            }
+            else if (c == SQ) {
+                esc = (mode == 1) || (tok == "e" && (ch[i - 1] == "e" || ch[i - 1] == "E"))
+                j = strend(i, SQ, esc); prev = tok; tok = SQ
+            }
+            else if (c == BT) { j = strend(i, BT, 0); prev = tok; tok = BT }
+            else if (isid(c)) {
+                w = ""; while (isid(ch[j])) { if (j - i < 16) w = w ch[j]; j++ }      # 只为认关键字，取前 16 个字符就够；0x 长串逐字拼会是二次方
+                j--; w = tolower(w)
+                if (w == "select" || w == "delete" || w == "update") { dsel[d] = 1; dval[d] = 0 }
+                else if (w == "values") dvs[d] = 1
+                else if (w == "between") dbt[d] = 1
+                else if (w == "and" && dbt[d]) { dbt[d] = 0; w = "andb" }
+                else if (w == "on" || w == "returning") dvs[d] = 0
+                prev = tok; tok = w
+            }
+            else {
+                if (c == "(") {
+                    k = dval[d] || tok == "in" || tok == "values" || (dvs[d] && tok == ",")
+                    d++; dval[d] = k; dsel[d] = dvs[d] = dbt[d] = 0
+                } else if (c == ")" && d > 0) d--
+                prev = tok; tok = c
+            }
+            if (mode == 2) for (k = i; k <= j && k <= nn; k++) emit(ch[k])
+            i = j + 1
+        }
+        if (mode == 1) return 0
+        if (ob != "") op[++on] = ob
+        return joinall(op, on)
+    }
+    # 语句的指纹：先定这条语句的双引号是什么，再归一
+    function sqlfp(s) {
+        fmt = "mysql"
+        if (index(s, DQ) && dqscan(s, 1)) { s = dqscan(s, 2); fmt = "pg" }
+        return fp(s)
+    }
     function closeb(k, f) {
         if (!(k in blen)) return
         if (blen[k] > maxb[f] || (blen[k] == maxb[f] && bpd[k] > maxbp[f])) { maxb[f] = blen[k]; maxbp[f] = bpd[k]; maxbst[f] = bst[k] }
@@ -700,9 +763,9 @@ read -r -d '' AGG_AWK <<'AWK'
     $1 == "R" {
         st = $2; ms = $3; pk = $4; tpl = $5; bd = $6; bat = $7
         sql = tpl; gsub(/\001/, "\n", sql); gsub(/\002/, "\t", sql)
-        f = fp(sql)
+        f = sqlfp(sql)
         if (f == "") { skip["语句为空"]++; nskip++; next }
-        if (f ~ /^(begin|commit|rollback|start transaction)( (work|transaction))?$/) next    # 事务控制不算语句
+        if (f ~ /^(begin|commit|rollback|start transaction)( (work|transaction))?$/ || f ~ /^(savepoint|release savepoint|rollback to) /) next    # 事务控制不算语句
         n++
         if (!(f in cnt)) nf++
         cnt[f]++
