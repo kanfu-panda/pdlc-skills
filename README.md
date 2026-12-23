@@ -145,6 +145,8 @@ That's it. The installer is a thin wrapper around `claude plugin marketplace add
 
 Not on Claude Code? Jump to [Multi-platform](#multi-platform-other-ai-coding-tools) — it's one command there too.
 
+The state-transition, state-lint, EXPLAIN-check and loop-driver scripts need `jq` 1.6 or newer: `brew install jq` on macOS; the jq shipped with Ubuntu 20.04+ or Debian 11+ is fine; Ubuntu 18.04's 1.5 is too old, and those scripts refuse to run and tell you to upgrade (`install.sh` warns too). Windows: see the Windows section below.
+
 <details>
 <summary>Upgrade, uninstall, check your version, native commands, install from a local clone</summary>
 

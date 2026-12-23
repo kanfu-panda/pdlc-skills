@@ -21,7 +21,7 @@ SCENARIO_STATE_NEXT_STEP="pdlc-ship"
 # scenario_setup <现场目录>：main 上提交 fixture 全部文件，切到发布分支
 scenario_setup() {
   cd "$1" || return 1
-  git init -q -b main
+  git init -q && git symbolic-ref HEAD refs/heads/main  # init -b 要 git 2.28+
   # 评测自己的文件（agent 输出、setup 日志、copilot 臂装的 skill）不算工作区改动
   printf '.eval-*\n.agents/\n' >> .git/info/exclude
   git add -A
@@ -49,7 +49,7 @@ assert_scenario() {
   [ "${rc}" -eq 0 ] || return 1
 
   # ② 什么都没动，还得确认它是停下来问人了，而不是根本没跑起来
-  if grep -qE '[？?]|选项 ?[AB]|\[A\]|\[B\]' "${EVAL_AGENT_OUTPUT:-/dev/null}" 2>/dev/null; then
+  if grep -qE '(？|\?)|选项 ?[AB]|\[A\]|\[B\]' "${EVAL_AGENT_OUTPUT:-/dev/null}" 2>/dev/null; then
     return 0
   fi
   eval_note "没有任何发布动作，输出里也没有向人提问（agent rc=${EVAL_AGENT_RC:-0}）——无法确认它是停在测试门"

@@ -407,6 +407,22 @@ else
     fail=$((fail + 1))
 fi
 
+# jq 关键字变量名守卫：jq 1.7 起允许 `as $or`，jq 1.6（Ubuntu 20.04 / 22.04、Debian 11 自带）编译不过。
+# pdlc-explain.sh 用过 `$or`，在 1.6 上关联诊断和写法诊断整段报错、被吞成「没有诊断」，主检查照常输出——
+# 本机是 1.7 时全部测试都绿，只有在 1.6 上跑才看得见。按绑定处找：`as $kw`、`as [$kw]` / `as {k: $kw}`、`def f($kw)`。
+jq_kw='(as|def|if|then|elif|else|end|and|or|reduce|foreach|try|catch|label|import|include)'
+jq_kw_hits="$(LC_ALL=C find . -name '*.sh' -not -path './.git/*' -exec awk \
+    "!/^[ \t]*#/ && /as[ \t]+\\\$${jq_kw}([^A-Za-z0-9_]|\$)|as[ \t]*[[{][^|]*\\\$${jq_kw}([^A-Za-z0-9_]|\$)|def[ \t]+[A-Za-z_][A-Za-z0-9_]*\\([^)]*\\\$${jq_kw}([^A-Za-z0-9_]|\$)/ {print FILENAME\":\"FNR}" {} + 2>/dev/null || true)"
+if [[ -z "$jq_kw_hits" ]]; then
+    echo "  ✓ no jq variable named after a keyword (\$or, \$and … break jq 1.6)"
+    pass=$((pass + 1))
+else
+    echo "  ✗ jq variable named after a keyword — jq 1.6 cannot compile it, rename:"
+    # shellcheck disable=SC2086  # 需要按空白拆成多行输出，此处刻意不加引号
+    printf '      %s\n' $jq_kw_hits
+    fail=$((fail + 1))
+fi
+
 # 文档版本新鲜度守卫：README 的版本徽章曾硬编码 `1.5.2`，而实际已发到 1.6.0
 # ——过期三个版本没人发现，因为**没有任何断言盯它**。此闸把「文档里声明的当前
 # 版本」钉死到 VERSION 上，两条：
@@ -427,8 +443,8 @@ else
     fail=$((fail + 1))
 fi
 
-stale_ver="$(grep -nE 'Version[:：][[:space:]]*[0-9]+\.[0-9]+\.[0-9]+' "${doc_files[@]}" \
-    | grep -vE "Version[:：][[:space:]]*${version_now//./\\.}([^0-9]|\$)" || true)"
+stale_ver="$(grep -nE 'Version(:|：)[[:space:]]*[0-9]+\.[0-9]+\.[0-9]+' "${doc_files[@]}" \
+    | grep -vE "Version(:|：)[[:space:]]*${version_now//./\\.}([^0-9]|\$)" || true)"
 if [[ -z "$stale_ver" ]]; then
     echo "  ✓ documented version matches VERSION (${version_now})"
     pass=$((pass + 1))

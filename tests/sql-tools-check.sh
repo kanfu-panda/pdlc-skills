@@ -1160,6 +1160,66 @@ explain <(cat "$TMP/r1-root-scan.json") >/dev/null; eq "进程替换 <(cmd) → 
 explain /dev/stdin < "$TMP/r1-root-scan.json" >/dev/null; eq "/dev/stdin → 1" 1 "$?"
 explain "$TMP" >/dev/null; eq "目录 → 2" 2 "$?"
 
+# 10. jq 版本：1.5 缺 IN / walk / round，以前把正常的 JSON 报成「不是 JSON」；诊断那两段 jq 出错时以前静默变成「没有诊断」
+#     （jq 1.6 不认 $or 这样的关键字变量名，关联诊断和写法诊断整段消失，主检查照常输出、退出码也照常）
+#     用一个包住真 jq 的假 jq 构造：old = 装成 1.5；failj / failp = 关联诊断 / 写法诊断的程序报错
+mkfakejq() {  # mkfakejq <目录> <old|failj|failp>
+    local real; real="$(command -v jq)"; mkdir -p "$1"
+    cat > "$1/jq" <<EOF
+#!/bin/bash
+for a in "\$@"; do
+    case "$2:\$a" in
+        old:*'IN(1)'*) echo 'jq: error: IN/1 is not defined at <top-level>, line 1:' >&2; exit 3 ;;
+        old:--version) echo jq-1.5; exit 0 ;;
+        failj:*'"NOKEY"'*|failp:*'"NLOOP"'*) echo 'jq: error: syntax error, unexpected or, expecting IDENT' >&2; exit 3 ;;
+    esac
+done
+exec "$real" "\$@"
+EOF
+    chmod +x "$1/jq"
+}
+mkfakejq "$TMP/jq-old" old; mkfakejq "$TMP/jq-failj" failj; mkfakejq "$TMP/jq-failp" failp
+out="$(PATH="$TMP/jq-old:$PATH" explain "$TMP/j1-noidx-v1.json")"; rc=$?
+eq "jq 1.5 → 3（无法判定），不当成不是 JSON" 3 "$rc"
+has "jq 1.5 点名版本太老、要 1.6 以上" "jq 版本太老（jq-1.5），需要 1.6 及以上" "$(cat "$TMP/err")"
+hasnt "jq 1.5 不再报「不是 JSON」" "不是 JSON" "$out$(cat "$TMP/err")"
+out="$(PATH="$TMP/jq-failj:$PATH" explain "$TMP/j1-noidx-v1.json")"; rc=$?
+eq "关联诊断报错：主检查照常判 1" 1 "$rc"
+has "关联诊断报错时明说没做完，带上 jq 的报错" "j1-noidx-v1.json：关联诊断没做完（jq 报错：jq: error: syntax error" "$out"
+hasnt "关联诊断报错时不冒出半截诊断" "关联列缺索引" "$out"
+cat > "$TMP/clean-v1.json" <<'EOF'
+{"query_block": {"select_id": 1, "table": {"table_name": "t", "access_type": "const", "rows_examined_per_scan": 1, "rows_produced_per_join": 1}}}
+EOF
+out="$(explain "$TMP/clean-v1.json")"; rc=$?
+eq "单行主键查找 → 0（对照）" 0 "$rc"
+out="$(PATH="$TMP/jq-failp:$PATH" explain "$TMP/clean-v1.json")"; rc=$?
+eq "写法诊断报错：诊断只作提示，退出码照旧 0" 0 "$rc"
+has "写法诊断报错时明说没做完" "clean-v1.json：写法诊断没做完（jq 报错：" "$out"
+has "结论行带上「诊断没做完」" "1 处诊断没做完" "$out"
+# 一个文件里接连放几份 EXPLAIN JSON：jq 在不是最后一份的输入上报错时退出码照样是 0，
+# 以前只看退出码，前一份的报错被吞掉、结论 ✅（对抗审查找出；主检查那一路 main 上就有）
+cat > "$TMP/m-diagbad.json" <<'EOF'
+[{"Plan":{"Node Type":"Nested Loop","Plan Rows":10,"Join Filter":5,"Plans":[{"Node Type":"Index Scan","Relation Name":"a","Alias":"a","Index Cond":"(id = 1)","Plan Rows":10},{"Node Type":"Index Scan","Relation Name":"b","Alias":"b","Index Cond":"(id = 2)","Plan Rows":10}]}}]
+EOF
+cat > "$TMP/m-clean.json" <<'EOF'
+[{"Plan":{"Node Type":"Index Scan","Relation Name":"c","Alias":"c","Index Cond":"(id = 1)","Plan Rows":1}}]
+EOF
+cat > "$TMP/m-mainbad.json" <<'EOF'
+[{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders","Alias":"orders","Plan Rows":500000,"Actual Rows":"500000","Actual Loops":1}}]
+EOF
+cat "$TMP/m-diagbad.json" "$TMP/m-clean.json" > "$TMP/m-diagbad-then-clean.json"
+cat "$TMP/m-mainbad.json" "$TMP/m-clean.json" > "$TMP/m-mainbad-then-clean.json"
+out="$(explain "$TMP/m-diagbad-then-clean.json")"; rc=$?
+eq "前一份让写法诊断报错、后一份正常：诊断只作提示，退出码仍 0" 0 "$rc"
+has "前一份让写法诊断报错、后一份正常：照样记「没做完」" "m-diagbad-then-clean.json：写法诊断没做完（jq 报错：" "$out"
+out="$(explain "$TMP/m-mainbad-then-clean.json")"; rc=$?
+eq "前一份让主检查报错、后一份正常 → 3，不是 ✅" 3 "$rc"
+has "主检查读到一半报错时写明没检查完" "m-mainbad-then-clean.json：读到一半报错，没检查完，无法判定（jq 报错：" "$out"
+out="$(explain "$TMP/m-mainbad.json")"; rc=$?
+eq "Actual Rows 是字符串 → 3" 3 "$rc"
+has "是 JSON 只是结构认不出：带上 jq 的原话" "m-mainbad.json：是 JSON，但结构认不出，无法判定（jq 报错：" "$out"
+hasnt "是 JSON 时不再说「不是 JSON」" "不是 JSON" "$out"
+
 echo ""
 echo "Final: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

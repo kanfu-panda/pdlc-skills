@@ -659,6 +659,16 @@ echo 1 > "$WA/.unit_rc"
 eq "反斜杠路径调用 tdd（要跑 checks）→ 退出 0" 0 "$rc"
 grep -q '找不到同目录' "$TMP/adv.err" && bad "仍报找不到同目录脚本" "$(cat "$TMP/adv.err")" || ok "没有找不到同目录脚本的报错"
 
+echo "Test: jq 1.5 拒绝运行（缺 IN / walk / round，以前直接出错）"
+# 包住真 jq 的假 jq，装成 1.5：IN 探测报错、--version 回 jq-1.5，其余照常转给真 jq
+mkoldjq() { mkdir -p "$1"; printf '#!/bin/bash\ncase "$*" in *"IN(1)"*) echo "jq: error: IN/1 is not defined" >&2; exit 3 ;; --version) echo jq-1.5; exit 0 ;; esac\nexec "%s" "$@"\n' "$(command -v jq)" > "$1/jq"; chmod +x "$1/jq"; }
+mkoldjq "$TMP/jq-old"
+P="$(mkproj)"
+( cd "$P" && PATH="$TMP/jq-old:$PATH" "$BASH_BIN" "$ADV" "$FID" --stage requirements --next pdlc-design --name x . ) >/dev/null 2>"$TMP/adv.err"; rc=$?
+eq "jq 1.5 → 退出 2" 2 "$rc"
+grep -q 'jq 版本太老（jq-1.5），需要 1.6 及以上' "$TMP/adv.err" && ok "jq 1.5 点名版本、要 1.6 以上" || bad "jq 1.5 的报错没点名版本" "$(cat "$TMP/adv.err")"
+[ -f "$P/docs/.pdlc-state/$FID.json" ] && bad "jq 1.5 下仍写了状态文件" || ok "jq 1.5 下不写状态文件"
+
 echo ""
 echo "Final: $pass passed, $fail failed"
 [[ "$fail" -eq 0 ]]

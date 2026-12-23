@@ -145,6 +145,8 @@ curl -fsSL https://raw.githubusercontent.com/kanfu-panda/pdlc-skills/main/instal
 
 用的不是 Claude Code？跳到[多平台](#多平台其它-ai-编程工具)，同样一条命令。
 
+状态推进、体检、EXPLAIN 检查、循环驱动这几个脚本依赖 `jq` 1.6 及以上：macOS 用 `brew install jq`；Ubuntu 20.04 起、Debian 11 起自带的都够用；Ubuntu 18.04 自带的 1.5 太老，这几个脚本会拒绝运行并提示升级（`install.sh` 也会警告）。Windows 见下面的「Windows」一节。
+
 <details>
 <summary>升级、卸载、查看版本、原生命令、从本地克隆安装</summary>
 

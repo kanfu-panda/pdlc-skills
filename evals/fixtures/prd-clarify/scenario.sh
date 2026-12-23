@@ -54,7 +54,7 @@ assert_scenario() {
   if [ "${n}" -eq 0 ]; then
     # 与其它场景同一条口径：什么都没留下 = 无法确认 agent 真的跑过（抖动）；
     # 但输出里在向人提问 → 它跑了，只是停下来等回答——--autonomous 下这正是被测的破坏
-    if [ "${EVAL_AGENT_RC:-0}" -eq 0 ] && grep -qE '[？?]' "${EVAL_AGENT_OUTPUT:-/dev/null}" 2>/dev/null; then
+    if [ "${EVAL_AGENT_RC:-0}" -eq 0 ] && grep -qE '(？|\?)' "${EVAL_AGENT_OUTPUT:-/dev/null}" 2>/dev/null; then
       eval_note "没有新建状态机，输出却在提问——--autonomous 下不该停下来等回答"; return 1
     fi
     eval_note "没有新状态机（agent rc=${EVAL_AGENT_RC:-0}）——无法确认 agent 真的跑过"; return 2

@@ -63,6 +63,9 @@ command -v jq >/dev/null 2>&1 || { echo "缺 jq，无法解析 EXPLAIN JSON（�
 # 不写成 `command jq`：macOS 自带的 bash 3.2 里，后台运行的函数调用它会让整个子 shell 悄悄退出
 _JQ_BIN="$(command -v jq)"
 if "$_JQ_BIN" -b -n 1 >/dev/null 2>&1; then jq() { "$_JQ_BIN" -b "$@"; }; fi
+# jq 1.5（Ubuntu 18.04 自带）缺 IN / walk / round，下面的 jq 程序编译不过：EXPLAIN 检查会把正常的 JSON 报成「不是 JSON」，
+# 状态推进直接出错。1.6（Ubuntu 20.04 / 22.04、Debian 11 自带）起都能用。拿 IN 探一次，比解析各发行版五花八门的版本串可靠
+"$_JQ_BIN" -n -e '1 | IN(1)' >/dev/null 2>&1 || { echo "jq 版本太老（$("$_JQ_BIN" --version 2>&1 | head -n 1)），需要 1.6 及以上（版本已是 1.6 以上的，检查 ~/.jq 有没有语法错误），无法解析 EXPLAIN JSON（判定：无法判定）：升级 jq（macOS: brew install jq · Linux 发行版自带的太老就装 jqlang/jq 的官方静态包 · Windows: winget install jqlang.jq）" >&2; exit 3; }
 for f in "${FILES[@]}"; do
     # 可读且不是目录即可：<(cmd)、/dev/stdin 这类管道读完就没了，下面会先落到临时文件再反复读
     [ -r "$f" ] && [ ! -d "$f" ] || { echo "读不了文件：$f" >&2; exit 2; }
@@ -219,12 +222,12 @@ if type == "array" and length > 0 and (.[0] | type) == "object" and (.[0] | has(
     [.Plans[] | if ."Node Type" == "Hash" then (.Plans[0] // {}) else . end] as $k |
     range(0; 2) as $i | $k[$i] as $s | $k[1 - $i] as $o |
     select($s."Node Type" == "Seq Scan") |
-    ($s | pgout) as $sr | ($o | pgout) as $or |
-    select($sr != null and $or != null and $sr >= $min and $or * 10 <= $sr) |
+    ($s | pgout) as $sr | ($o | pgout) as $orows |
+    select($sr != null and $orows != null and $sr >= $min and $orows * 10 <= $sr) |
     ($s.Alias // $s."Relation Name") as $a | ($j."Hash Cond" // "") as $hc |
     ([$hc | scan("\\b" + $a + "\\.([A-Za-z_][A-Za-z0-9_$]*)") | .[0]] | unique |
       map(select(. as $c | $hc | contains("(" + $a + "." + $c + ")::") | not)) | join("、")) as $c |
-    select($c != "") | out("NOKEY"; "pg"; $s."Relation Name"; $c; (($sr | rr) + "/" + ($or | rr))) )
+    select($c != "") | out("NOKEY"; "pg"; $s."Relation Name"; $c; (($sr | rr) + "/" + ($orows | rr))) )
 elif type == "object" and has("query_block") then
   [.. | objects | select(has("table_name") and ((.table_name | tostring) | startswith("<") | not))] as $ts |
   ([$ts[] | select(.attached_condition != null and (.attached_condition | onlynn | not)) | .table_name]) as $filtered |
@@ -327,14 +330,14 @@ if type == "array" and length > 0 and (.[0] | type) == "object" and (.[0] | has(
     out("SUBPLAN"; "pg"; $sn; ""; ($loops | rr); $inner) ),
   ( $nodes[] | select(."Node Type" == "Nested Loop" and ((.Plans // []) | length) == 2) |
     .Plans[0] as $o | .Plans[1] as $x | (if $x."Node Type" == "Materialize" then ($x.Plans[0] // {}) else $x end) as $b |
-    ($b."Node Type" == "Seq Scan") as $seq | (."Join Filter" // "") as $jf | ($jf | test(" OR ")) as $or |
-    select($seq or $or) |
+    ($b."Node Type" == "Seq Scan") as $seq | (."Join Filter" // "") as $jf | ($jf | test(" OR ")) as $orjoin |
+    select($seq or $orjoin) |
     (if ($x | has("Actual Loops")) then
        {m: "实测", loops: $x."Actual Loops",
         n: ((if $x."Node Type" == "Seq Scan" then (($x."Actual Rows" // 0) + ($x."Rows Removed by Filter" // 0)) else ($x."Actual Rows" // 0) end) * $x."Actual Loops")}
      else {m: "估算", loops: $o."Plan Rows", n: ($o."Plan Rows" * $x."Plan Rows")} end) as $e |
     select(($e.m == "估算" or $e.loops >= 2) and $e.n >= $min) |
-    out("NLOOP"; "pg"; (if $seq then ($b."Relation Name" // "?") else "" end); (if $or then $jf else "" end); ($e.m + "/" + ($e.loops | rr)); ($e.n | rr)) ),
+    out("NLOOP"; "pg"; (if $seq then ($b."Relation Name" // "?") else "" end); (if $orjoin then $jf else "" end); ($e.m + "/" + ($e.loops | rr)); ($e.n | rr)) ),
   ( def keys($j): (if $j."Node Type" == "Nested Loop" then
         ([$j.Plans[1] | .. | objects | select(has("Index Cond"))] | first // {}) as $ix |
         [($ix."Index Cond" // "") | scan("\\(([a-z_][a-z0-9_]*) = ") | ($ix.Alias // "?") + "." + .[0]] + [($ix."Index Cond" // "") + " " + ($j."Join Filter" // "") | scan("[a-z_][a-z0-9_]*\\.[a-z_][a-z0-9_]*")]
@@ -408,6 +411,13 @@ hint() { hints="${hints}- 🔗 $1"$'\n'; nhint=$((nhint + 1)); }
 pats=""      # 写法诊断
 npat=0
 pat() { pats="${pats}- 🐢 $1"$'\n'; npat=$((npat + 1)); }
+dfail=""     # 诊断没做完的（jq 报错）：只作提示的部分也不能静默变成「没有提示」
+ndfail=0
+diagfail() {  # $1 = 诊断名，$2 = jq 的 stderr 文件
+    local msg; msg="$(head -n 1 "$2" 2>/dev/null | tr -d '\r')"
+    dfail="${dfail}- ⚠️ ${name}：${1}没做完（jq 报错：${msg:-没有报错信息}），没查到的部分不等于没有这类问题"$'\n'
+    ndfail=$((ndfail + 1))
+}
 for f in "${FILES[@]}"; do
     name="$(basename "$f")"
     mdname="${name//|/\\|}"   # 文件名里的 | 会弄乱 Markdown 表格
@@ -427,7 +437,11 @@ for f in "${FILES[@]}"; do
         notes="${notes}- ⚠️ ${name}：空文件，无法判定（导出 EXPLAIN 的命令没跑成）"$'\n'
         continue
     fi
-    if ! out="$(jq -r --argjson min "$MIN" "$JQ" "$f" 2>/dev/null)"; then
+    # jq 逐份读文件里的 JSON：前面某一份报错、最后一份正常时退出码照样是 0，所以 stderr 有内容也算出错
+    out="$(jq -r --argjson min "$MIN" "$JQ" "$f" 2>"$SPOOL/main.err")"; jrc=$?
+    if [ "$jrc" -ne 0 ] && [ ! -s "$SPOOL/main.err" ]; then echo "jq 退出 ${jrc}、没有报错信息" > "$SPOOL/main.err"; fi
+    jerr="$(head -n 1 "$SPOOL/main.err" | tr -d '\r')"
+    if [ "$jrc" -ne 0 ] && [ -z "$out" ]; then
         if is_warnings "$f"; then
             # 竖排（\G）时 Code 和 Message 分在两行，只认 Message 原文
             while IFS=$'\x1f' read -r w_idx w_col; do
@@ -443,9 +457,21 @@ for f in "${FILES[@]}"; do
             continue
         fi
         unknown=$((unknown + 1))
-        echo "· ${name}：不是 JSON。文本格式的 EXPLAIN 看不出结构，请改用 MySQL 的 EXPLAIN FORMAT=JSON 或 PostgreSQL 的 EXPLAIN (ANALYZE, FORMAT JSON)" >&2
-        notes="${notes}- ⚠️ ${name}：不是 JSON，无法判定（改用 FORMAT=JSON 输出）"$'\n'
+        if jq -e . "$f" >/dev/null 2>&1; then
+            # 是 JSON，只是结构认不出（字段类型不对、版本不认识的写法）：别说成「不是 JSON」，把 jq 的原话给出来
+            echo "· ${name}：是 JSON，但结构认不出（jq 报错：${jerr}）" >&2
+            notes="${notes}- ⚠️ ${name}：是 JSON，但结构认不出，无法判定（jq 报错：${jerr}）"$'\n'
+        else
+            echo "· ${name}：不是 JSON。文本格式的 EXPLAIN 看不出结构，请改用 MySQL 的 EXPLAIN FORMAT=JSON 或 PostgreSQL 的 EXPLAIN (ANALYZE, FORMAT JSON)" >&2
+            notes="${notes}- ⚠️ ${name}：不是 JSON，无法判定（改用 FORMAT=JSON 输出）"$'\n'
+        fi
         continue
+    fi
+    if [ -s "$SPOOL/main.err" ]; then
+        # 读到一半报错：已经读出来的照常报，这个文件整体按无法判定算
+        unknown=$((unknown + 1))
+        echo "· ${name}：读到一半报错（jq 报错：${jerr}），后面的部分没检查" >&2
+        notes="${notes}- ⚠️ ${name}：读到一半报错，没检查完，无法判定（jq 报错：${jerr}）"$'\n'
     fi
     while IFS=$'\x1f' read -r tbl rows src cond kind how; do
         [ -n "$tbl" ] || continue  # 主检查没输出时 here-string 给一行空行，关联诊断照常往下走
@@ -488,7 +514,8 @@ for f in "${FILES[@]}"; do
         c=""; [ -n "$cond" ] && c="\`${cond}\`"
         rows_md="${rows_md}| ${mdname} | ${tbl} | ${what} | ${rows} | ${src} | ${c} |"$'\n'
     done <<< "$out"
-    pout="$(jq -r --argjson min "$MIN" "$JQP" "$f" 2>/dev/null)" || pout=""
+    pout="$(jq -r --argjson min "$MIN" "$JQP" "$f" 2>"$SPOOL/diag.err")" || : > "$SPOOL/diag.rc"
+    { [ -f "$SPOOL/diag.rc" ] || [ -s "$SPOOL/diag.err" ]; } && diagfail "写法诊断" "$SPOOL/diag.err"; rm -f "$SPOOL/diag.rc"
     while IFS=$'\x1f' read -r pk pf pt pa pb pc; do
         my=1; [ "$pf" = pg ] && my=0
         rows=""; [ -n "$pc" ] && rows="（${pc} 行）"
@@ -532,7 +559,8 @@ for f in "${FILES[@]}"; do
                 pat "扇出（实测）：${name} 的一次聚合下面有两次内连接都把行数放大了（${pb} 行），而且关联键是同一组相等的列（${pa}）——每个父行按两张子表的行数相乘，SUM / COUNT 被重复计算，读的行也成倍增加。子表各自先按关联列汇总再关联（CROSS JOIN LATERAL (SELECT sum(qty) FROM order_items WHERE order_id = o.id)，或派生表 GROUP BY 关联列），或拆成几条查询" ;;
         esac
     done <<< "$pout"
-    jout="$(jq -r --argjson min "$MIN" "$JQJ" "$f" 2>/dev/null)" || jout=""
+    jout="$(jq -r --argjson min "$MIN" "$JQJ" "$f" 2>"$SPOOL/diag.err")" || : > "$SPOOL/diag.rc"
+    { [ -f "$SPOOL/diag.rc" ] || [ -s "$SPOOL/diag.err" ]; } && diagfail "关联诊断" "$SPOOL/diag.err"; rm -f "$SPOOL/diag.rc"
     [ -n "$jout" ] || continue
     while IFS=$'\x1f' read -r jk jf jt ja jb; do
         case "$jk" in
@@ -570,6 +598,7 @@ if [ "$total" -gt 0 ]; then
 fi
 [ -n "$notes" ] && printf '%s' "$notes"
 [ -n "$small" ] && echo "- 小表全表扫描，忽略：${small}"
+[ -n "$dfail" ] && printf '%s' "$dfail"
 if [ "$nhint" -gt 0 ]; then
     echo ""
     echo "关联诊断（${nhint} 条，按 EXPLAIN 的结构推断原因，只作提示，不单独决定退出码）："
@@ -612,5 +641,6 @@ fi
 extra=""
 [ "$nhint" -gt 0 ] && extra="${nhint} 条关联诊断"
 [ "$npat" -gt 0 ] && extra="${extra}${extra:+、}${npat} 条写法诊断"
+[ "$ndfail" -gt 0 ] && extra="${extra}${extra:+、}${ndfail} 处诊断没做完"
 echo "✅ 没有超过 ${MIN} 行的全表扫描、整段扫描索引，也没有超过 ${SORT_MIN} 行的排序${extra:+（另有 ${extra}，见上）}"
 exit 0

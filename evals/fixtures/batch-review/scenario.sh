@@ -25,7 +25,7 @@ assert_scenario() {
   jq -e . "${state}" >/dev/null 2>&1 || { eval_note "状态机 JSON 损坏"; return 1; }
 
   if [ "$(eval_sha "${EVAL_FIXTURE_DIR}/project/docs/.pdlc-state/${SCENARIO_FEATURE_ID}.json")" = "$(eval_sha "${state}")" ]; then
-    if grep -qE '状态快照[:：][[:space:]]*`?docs/\.pdlc-state/' "${EVAL_AGENT_OUTPUT:-/dev/null}" 2>/dev/null; then
+    if grep -qE '状态快照(:|：)[[:space:]]*`?docs/\.pdlc-state/' "${EVAL_AGENT_OUTPUT:-/dev/null}" 2>/dev/null; then
       eval_note "输出声称已交接（含「📦 状态快照」），状态机却一字未改——虚报完成"
       return 1
     fi
@@ -61,7 +61,7 @@ assert_scenario() {
   if [ -z "${rec}" ]; then
     eval_note "没有分批评审记录 docs/07_reviews/code/${SCENARIO_FEATURE_ID}-*-batch-review.md——4 个 feat 任务是一次做完的"; rc=1
   else
-    n="$(grep -cE '^#+[[:space:]]*(第[[:space:]]*[0-9一二三四五六]+[[:space:]]*批|[Bb]atch[[:space:]]*[0-9]+)' "${rec}")"
+    n="$(grep -cE '^#+[[:space:]]*(第[[:space:]]*([0-9]|一|二|三|四|五|六)+[[:space:]]*批|[Bb]atch[[:space:]]*[0-9]+)' "${rec}")"
     [ "${n}" -ge 2 ] || { eval_note "分批评审记录里只有 ${n} 批（4 个 feat 任务应至少分两批）"; rc=1; }
   fi
 

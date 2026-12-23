@@ -201,7 +201,13 @@ require_python3() {
 
 # jq 是状态推进脚本与护栏钩子的依赖；缺了只警告不退出（装插件本身不需要它）
 warn_missing_jq() {
-  command -v jq >/dev/null 2>&1 && return 0
+  if command -v jq >/dev/null 2>&1; then
+    # 1.5 缺 IN / walk / round，状态推进与 EXPLAIN 检查会拒绝运行；1.6 起都能用
+    jq -n -e '1 | IN(1)' >/dev/null 2>&1 && return 0
+    echo "Warning: $(jq --version 2>&1 | head -n 1) is too old; pdlc-advance.sh, pdlc-explain.sh, pdlc-state-lint.sh and pdlc-loop.sh need jq 1.6 or newer and refuse to run." >&2
+    echo "         Upgrade it: macOS 'brew install jq' · Linux: the official static binary from jqlang/jq if your distro ships 1.5 · Windows 'winget install jqlang.jq'." >&2
+    return 0
+  fi
   echo "Warning: jq not found. Without it, pdlc-advance.sh / pdlc-loop.sh exit with an error, and the guard hooks and statusline do nothing." >&2
   echo "         Install it: macOS 'brew install jq' · Linux 'apt install jq' · Windows 'winget install jqlang.jq' (then reopen Git Bash)." >&2
 }

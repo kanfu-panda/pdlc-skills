@@ -121,7 +121,7 @@ shellcheck install.sh tests/*.sh bin/*.sh adapters/*.sh evals/run.sh \
   evals/fixtures/*/scenario.sh .githooks/pre-commit docs/assets/demo/*.sh
 ```
 
-**All fifteen count** — 1906 assertions at the time of writing; run them for the current number rather
+**All fifteen count** — 1934 assertions at the time of writing; run them for the current number rather
 than trusting this one. The list above once named only two, which quietly documented a 221/304 gate;
 if you add a script under `tests/`, add it here too.
 
@@ -216,6 +216,13 @@ Changing this contract requires updating both the relevant `skills/pdlc-*/SKILL.
 - In a skill body, reference templates and scripts as `` `assets/<file>` `` / `` `scripts/<file>` `` (relative to the skill folder), never as `templates/…` or `../../…` — the model can't resolve those. Use `$ARGUMENTS` exactly once, on its own `label: $ARGUMENTS` line: Claude Code substitutes every occurrence, with an empty string when there are no arguments.
 - Scripts that turn input into a pass / fail / "no problem" verdict (`pdlc-checks.sh`, `pdlc-advance.sh`, `pdlc-guard.sh`, `pdlc-explain.sh`, `pdlc-slowlog.sh`, `pdlc-locks.sh`, `pdlc-state-lint.sh`) must fail closed: list every input form the format allows (YAML, each DB version's output, log prefixes …), and either read it the way the format means it or report "cannot judge" (`null` / exit 3) — never pass something unrecognised through as clean. Write the tests from that list, compare against a reference parser or a real database where one is available (`tests/checks-check.sh` diffs against Ruby's YAML), and before a release have an agent that sees only the code — not your conclusions — try to break it. Example-based tests written by the same author share the author's blind spots; that is how `lint: >-` came to count as a passing lint.
 - New required frontmatter fields → also update `required_fields` in `tests/frontmatter-check.sh`.
+- jq 1.6 is the floor (Ubuntu 20.04 / 22.04 and Debian 11 ship it; 1.5 is refused by a capability probe in `pdlc-advance.sh`, `pdlc-explain.sh`, `pdlc-state-lint.sh` and `pdlc-loop.sh`). jq 1.6 rejects keywords as variable names (`$or`, `$and` …) — `install-smoke.sh` guards that — and lacks builtins added in 1.7 and later (e.g. `pick`, `trim`). Your local jq is probably 1.7, so after touching a jq program run the suite on Ubuntu 22.04 (jq 1.6, git 2.34, C locale):
+
+  ```bash
+  docker run --rm -v "$PWD":/src:ro ubuntu:22.04 bash -c 'apt-get update -qq >/dev/null && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq jq git python3 ruby curl ca-certificates >/dev/null 2>&1; git config --global --add safe.directory "*"; git config --global user.name t; git config --global user.email t@t; cp -a /src /w && cd /w && rm -rf .git && git init -q && git add -A && git commit -qm s && for f in tests/*.sh; do bash "$f" >/dev/null 2>&1 && echo "ok  $f" || echo "RED $f"; done'
+  ```
+
+  Keep regexes locale-independent too: a multibyte character inside a bracket expression (`[:：]`) matches a single byte under the C locale, so write alternations (`(:|：)`).
 - Run all fifteen test scripts and shellcheck before committing (see "Common commands").
 - New shared prompt fragments → put under `references/templates/prompts/`, reference via `<!-- @include templates/prompts/<name>.md -->` (path is relative to `references/`), then run the sync. Inside a fragment, don't point at another fragment by file name — after inlining, only the fragments a skill itself includes are there.
 - New sub-skill: create `skills/pdlc-<name>/SKILL.md` with the standard frontmatter (`name: pdlc-<name>`, layer/stage, produces/requires, etc.). The `pdlc-` prefix in directory and `name:` is mandatory.
