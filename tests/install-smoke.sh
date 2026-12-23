@@ -104,7 +104,7 @@ template_count=$(find references/templates -maxdepth 1 -name '*-template.md' | w
 assert_eq "14 user-facing templates"                   "14"  "$template_count"
 
 prompt_count=$(find references/templates/prompts -name '*.md' | wc -l | tr -d ' ')
-assert_eq "24 shared prompt fragments"                 "24"  "$prompt_count"
+assert_eq "25 shared prompt fragments"                 "25"  "$prompt_count"
 
 for f in iron-law handoff feature-id defect-id pdlc-trace self-audit state-update state-read loop-prevention output-language relations noninteractive test-location check-commands layout-detect artifact-lookup iron-law-tool clarify; do
     assert_exists "references/templates/prompts/$f.md exists" "references/templates/prompts/$f.md"
@@ -922,6 +922,23 @@ assert_contains "轻量模式只写四处 docs/" '不创建其它 `docs/` 子目
 assert_contains "按功能ID续跑认得轻量模式" '但 `next_step` 是 `pdlc-tdd`（轻量模式）→ 阶段三' "$fea_src"
 assert_contains "轻量模式评审跳过设计一致性" '轻量模式没有设计文档，跳过本条' "$fea_src"
 assert_contains "轻量模式遇到接口 / 表结构改动建议补设计" '建议补一份 `/pdlc-design <功能ID>`' "$fea_src"
+}
+
+# SQL 注入按语言搜拼接点：评审与安全审计都内联这一段，「用了 ORM」不再等于没有注入；
+# 应用 SQL 日志（pdlc-sqllog.sh）找 N+1：perf 与评审都带着脚本
+# shellcheck disable=SC2016  # 反引号和 ${ 是要匹配的字面文本
+{
+for s in pdlc-review pdlc-security; do
+  b="$(cat "skills/$s/SKILL.md")"
+  assert_contains "$s 内联 SQL 注入搜法" '<!-- @include templates/prompts/sql-injection.md' "$b"
+  assert_contains "$s 带 MyBatis XML 的搜法" "grep -rn --include='*.xml'" "$b"
+  assert_contains "$s 要求标识符拼接写出白名单位置" '报告里写出白名单在哪（`文件:行`）' "$b"
+done
+for s in pdlc-perf pdlc-review; do
+  assert_contains "$s 引用 pdlc-sqllog.sh" '`scripts/pdlc-sqllog.sh`' "$(src_body "skills/$s/SKILL.md")"
+  if [ -x "skills/$s/scripts/pdlc-sqllog.sh" ]; then pass=$((pass + 1)); echo "  ✓ $s 带着可执行的 pdlc-sqllog.sh"
+  else fail=$((fail + 1)); echo "  ✗ $s 缺 scripts/pdlc-sqllog.sh"; fi
+done
 }
 
 # Windows：.gitattributes 把 .sh 等文本文件固定为 LF。

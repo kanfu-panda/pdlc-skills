@@ -275,6 +275,7 @@ N+1 和缺索引总是漏掉，是因为「没有 N+1」原来是模型读完代
 - **写下来**：PRD 把性能写成数字；设计列出每条查询的条件与排序列、预计行数、用到的索引和查询条数
 - **测出来**：`/pdlc-tdd` 为列表、批量路径写 **SQL 条数断言**（N 行和 2N 行各跑一次，条数不变），N+1 会让单测变红、状态推进不了；可选的 `perf` 命令（超预算就退出非 0 的压测或基准测试）在评审和 `/pdlc-quality` 里跑
 - **查得到**：`/pdlc-adopt scan --slow-log <日志>` 把 MySQL 慢查询日志或 PostgreSQL duration 日志按总耗时排出 Top N；EXPLAIN 导成 JSON 交给评审或 `/pdlc-perf`，点名大表全表扫描、整段扫描索引、大排序，多表关联还会点名关联列缺索引、类型或字符集不一致（含 MySQL `SHOW WARNINGS` 的 1739）、扇出把 `SUM` 放大、列上套函数、前导通配 `LIKE`、深分页
+- **从应用日志里找**：`pdlc-sqllog.sh` 读 ORM 自己打的语句日志（MyBatis 的 `==> Preparing`、Hibernate、p6spy、Django、SQLAlchemy、GORM、sqlx），点名同一线程里换着参数反复执行的同一条语句（N+1，或循环里逐条写入），并把日志里的语句还原成能直接 EXPLAIN 的 SQL
 - **锁也算**：`/pdlc-adopt scan --locks <文件>` 读 InnoDB STATUS、错误日志或 PostgreSQL 日志，列出死锁双方的语句与锁、长事务和锁等待
 - **改得稳**：`/pdlc-db-migrate` 逐条对照迁移安全清单（建索引不锁写、`ALGORITHM=INSTANT`、`CONCURRENTLY`、锁等待超时、删列分两次发布），可选的 `migration_lint`（squawk、`atlas migrate lint`）在评审时跑
 

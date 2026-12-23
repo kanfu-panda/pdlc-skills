@@ -398,6 +398,985 @@ out="$(slow "$TMP/blank.log")"
 has "13. 空指纹（只剩注释）不进排名，并计入跳过" "跳过 1 条（语句为空" "$out"
 hasnt "13. 排名里没有空指纹行" '| `` |' "$out"
 
+# ───────────────────────── pdlc-sqllog.sh ─────────────────────────
+# 样本都是各 ORM 真实打出来的日志（MyBatis 3.5 / Hibernate 5.6、6.6 / p6spy 3.9 / Django 6.1 / SQLAlchemy 2.1 /
+# GORM 1.31 / sqlx 0.9），只截取了片段，GORM 标题行里的源码路径换成了 /home/dev/app/。
+# 原始的 \r 和 ANSI 颜色码写成 @CR@ / @ESC@，生成时再换回去——直接写进来会被 .gitattributes 的 eol=lf 改掉
+SQ=bin/pdlc-sqllog.sh
+sq() { "$BASH_BIN" "$SQ" "$@" 2>"$TMP/err"; }
+fx() { awk '{ gsub(/@ESC@/, "\033"); gsub(/@CR@/, "\r"); print }' > "$TMP/sq-$1.log"; }
+fx mb_n1 <<'EOF'
+2026-12-23T19:56:51.214+08:00 DEBUG 51228 --- [           main] demo.mapper.DemoMapper.selectOrders      : ==>  Preparing: select id, user_id, amount, status from t_order order by id limit 10
+2026-12-23T19:56:51.215+08:00 DEBUG 51228 --- [           main] demo.mapper.DemoMapper.selectOrders      : ==> Parameters: 
+2026-12-23T19:56:51.217+08:00 DEBUG 51228 --- [           main] demo.mapper.DemoMapper.selectOrders      : <==      Total: 10
+2026-12-23T19:56:51.217+08:00 DEBUG 51228 --- [           main] demo.mapper.DemoMapper.selectUserById    : ==>  Preparing: select id, name, email from t_user where id = ?
+2026-12-23T19:56:51.218+08:00 DEBUG 51228 --- [           main] demo.mapper.DemoMapper.selectUserById    : ==> Parameters: 1(Long)
+2026-12-23T19:56:51.218+08:00 DEBUG 51228 --- [           main] demo.mapper.DemoMapper.selectUserById    : <==      Total: 1
+2026-12-23T19:56:51.219+08:00 DEBUG 51228 --- [           main] demo.mapper.DemoMapper.selectUserById    : ==>  Preparing: select id, name, email from t_user where id = ?
+2026-12-23T19:56:51.219+08:00 DEBUG 51228 --- [           main] demo.mapper.DemoMapper.selectUserById    : ==> Parameters: 2(Long)
+2026-12-23T19:56:51.219+08:00 DEBUG 51228 --- [           main] demo.mapper.DemoMapper.selectUserById    : <==      Total: 1
+2026-12-23T19:56:51.220+08:00 DEBUG 51228 --- [           main] demo.mapper.DemoMapper.selectUserById    : ==>  Preparing: select id, name, email from t_user where id = ?
+2026-12-23T19:56:51.220+08:00 DEBUG 51228 --- [           main] demo.mapper.DemoMapper.selectUserById    : ==> Parameters: 3(Long)
+2026-12-23T19:56:51.220+08:00 DEBUG 51228 --- [           main] demo.mapper.DemoMapper.selectUserById    : <==      Total: 1
+2026-12-23T19:56:51.220+08:00 DEBUG 51228 --- [           main] demo.mapper.DemoMapper.selectUserById    : ==>  Preparing: select id, name, email from t_user where id = ?
+2026-12-23T19:56:51.221+08:00 DEBUG 51228 --- [           main] demo.mapper.DemoMapper.selectUserById    : ==> Parameters: 4(Long)
+2026-12-23T19:56:51.221+08:00 DEBUG 51228 --- [           main] demo.mapper.DemoMapper.selectUserById    : <==      Total: 1
+2026-12-23T19:56:51.221+08:00 DEBUG 51228 --- [           main] demo.mapper.DemoMapper.selectUserById    : ==>  Preparing: select id, name, email from t_user where id = ?
+2026-12-23T19:56:51.222+08:00 DEBUG 51228 --- [           main] demo.mapper.DemoMapper.selectUserById    : ==> Parameters: 5(Long)
+2026-12-23T19:56:51.222+08:00 DEBUG 51228 --- [           main] demo.mapper.DemoMapper.selectUserById    : <==      Total: 1
+2026-12-23T19:56:51.222+08:00 DEBUG 51228 --- [           main] demo.mapper.DemoMapper.selectUserById    : ==>  Preparing: select id, name, email from t_user where id = ?
+2026-12-23T19:56:51.222+08:00 DEBUG 51228 --- [           main] demo.mapper.DemoMapper.selectUserById    : ==> Parameters: 6(Long)
+2026-12-23T19:56:51.223+08:00 DEBUG 51228 --- [           main] demo.mapper.DemoMapper.selectUserById    : <==      Total: 1
+EOF
+fx mb_nested <<'EOF'
+2026-12-23T19:56:51.407+08:00 DEBUG 51228 --- [           main] d.m.DemoMapper.selectOrdersWithUser      : ==>  Preparing: select id, user_id, amount, status from t_order order by id limit 10
+2026-12-23T19:56:51.407+08:00 DEBUG 51228 --- [           main] d.m.DemoMapper.selectOrdersWithUser      : ==> Parameters: 
+2026-12-23T19:56:51.409+08:00 DEBUG 51228 --- [           main] demo.mapper.DemoMapper.selectUserById    : ====>  Preparing: select id, name, email from t_user where id = ?
+2026-12-23T19:56:51.409+08:00 DEBUG 51228 --- [           main] demo.mapper.DemoMapper.selectUserById    : ====> Parameters: 1(Long)
+2026-12-23T19:56:51.409+08:00 DEBUG 51228 --- [           main] demo.mapper.DemoMapper.selectUserById    : <====      Total: 1
+2026-12-23T19:56:51.410+08:00 DEBUG 51228 --- [           main] demo.mapper.DemoMapper.selectUserById    : ====>  Preparing: select id, name, email from t_user where id = ?
+2026-12-23T19:56:51.410+08:00 DEBUG 51228 --- [           main] demo.mapper.DemoMapper.selectUserById    : ====> Parameters: 2(Long)
+2026-12-23T19:56:51.411+08:00 DEBUG 51228 --- [           main] demo.mapper.DemoMapper.selectUserById    : <====      Total: 1
+2026-12-23T19:56:51.411+08:00 DEBUG 51228 --- [           main] demo.mapper.DemoMapper.selectUserById    : ====>  Preparing: select id, name, email from t_user where id = ?
+2026-12-23T19:56:51.411+08:00 DEBUG 51228 --- [           main] demo.mapper.DemoMapper.selectUserById    : ====> Parameters: 3(Long)
+2026-12-23T19:56:51.411+08:00 DEBUG 51228 --- [           main] demo.mapper.DemoMapper.selectUserById    : <====      Total: 1
+2026-12-23T19:56:51.412+08:00 DEBUG 51228 --- [           main] demo.mapper.DemoMapper.selectUserById    : ====>  Preparing: select id, name, email from t_user where id = ?
+2026-12-23T19:56:51.412+08:00 DEBUG 51228 --- [           main] demo.mapper.DemoMapper.selectUserById    : ====> Parameters: 4(Long)
+2026-12-23T19:56:51.412+08:00 DEBUG 51228 --- [           main] demo.mapper.DemoMapper.selectUserById    : <====      Total: 1
+2026-12-23T19:56:51.412+08:00 DEBUG 51228 --- [           main] demo.mapper.DemoMapper.selectUserById    : ====>  Preparing: select id, name, email from t_user where id = ?
+2026-12-23T19:56:51.413+08:00 DEBUG 51228 --- [           main] demo.mapper.DemoMapper.selectUserById    : ====> Parameters: 5(Long)
+2026-12-23T19:56:51.413+08:00 DEBUG 51228 --- [           main] demo.mapper.DemoMapper.selectUserById    : <====      Total: 1
+2026-12-23T19:56:51.413+08:00 DEBUG 51228 --- [           main] demo.mapper.DemoMapper.selectUserById    : ====>  Preparing: select id, name, email from t_user where id = ?
+2026-12-23T19:56:51.413+08:00 DEBUG 51228 --- [           main] demo.mapper.DemoMapper.selectUserById    : ====> Parameters: 6(Long)
+2026-12-23T19:56:51.414+08:00 DEBUG 51228 --- [           main] demo.mapper.DemoMapper.selectUserById    : <====      Total: 1
+2026-12-23T19:56:51.417+08:00 DEBUG 51228 --- [           main] d.m.DemoMapper.selectOrdersWithUser      : <==      Total: 10
+EOF
+fx mb_reuse <<'EOF'
+2026-12-23T19:56:51.436+08:00 DEBUG 51228 --- [           main] demo.mapper.DemoMapper.selectUserById    : ==>  Preparing: select id, name, email from t_user where id = ?
+2026-12-23T19:56:51.437+08:00 DEBUG 51228 --- [           main] demo.mapper.DemoMapper.selectUserById    : ==> Parameters: 1(Long)
+2026-12-23T19:56:51.437+08:00 DEBUG 51228 --- [           main] demo.mapper.DemoMapper.selectUserById    : <==      Total: 1
+2026-12-23T19:56:51.437+08:00 DEBUG 51228 --- [           main] demo.mapper.DemoMapper.selectUserById    : ==> Parameters: 2(Long)
+2026-12-23T19:56:51.437+08:00 DEBUG 51228 --- [           main] demo.mapper.DemoMapper.selectUserById    : <==      Total: 1
+2026-12-23T19:56:51.438+08:00 DEBUG 51228 --- [           main] demo.mapper.DemoMapper.selectUserById    : ==> Parameters: 3(Long)
+2026-12-23T19:56:51.438+08:00 DEBUG 51228 --- [           main] demo.mapper.DemoMapper.selectUserById    : <==      Total: 1
+2026-12-23T19:56:51.438+08:00 DEBUG 51228 --- [           main] demo.mapper.DemoMapper.selectUserById    : ==> Parameters: 4(Long)
+2026-12-23T19:56:51.439+08:00 DEBUG 51228 --- [           main] demo.mapper.DemoMapper.selectUserById    : <==      Total: 1
+2026-12-23T19:56:51.439+08:00 DEBUG 51228 --- [           main] demo.mapper.DemoMapper.selectUserById    : ==> Parameters: 5(Long)
+2026-12-23T19:56:51.439+08:00 DEBUG 51228 --- [           main] demo.mapper.DemoMapper.selectUserById    : <==      Total: 1
+EOF
+fx mb_batch <<'EOF'
+2026-12-23T19:56:51.418+08:00 DEBUG 51228 --- [           main] demo.mapper.DemoMapper.insertOrder       : ==>  Preparing: insert into t_order (user_id, amount, status) values (?, ?, ?)
+2026-12-23T19:56:51.419+08:00 DEBUG 51228 --- [           main] demo.mapper.DemoMapper.insertOrder       : ==> Parameters: 1(Long), 2.5(BigDecimal), BATCH(String)
+2026-12-23T19:56:51.434+08:00 DEBUG 51228 --- [           main] demo.mapper.DemoMapper.insertOrder       : ==> Parameters: 2(Long), 2.5(BigDecimal), BATCH(String)
+2026-12-23T19:56:51.434+08:00 DEBUG 51228 --- [           main] demo.mapper.DemoMapper.insertOrder       : ==> Parameters: 3(Long), 2.5(BigDecimal), BATCH(String)
+EOF
+fx mb_stdout <<'EOF'
+Creating a new SqlSession
+SqlSession [org.apache.ibatis.session.defaults.DefaultSqlSession@6fbb4061] was not registered for synchronization because synchronization is not active
+JDBC Connection [HikariProxyConnection@1674938191 wrapping conn0: url=jdbc:h2:mem:demo user=SA] will not be managed by Spring
+==>  Preparing: select id, user_id, amount, status from t_order order by id limit 10
+==> Parameters: 
+<==    Columns: ID, USER_ID, AMOUNT, STATUS
+<==        Row: 1, 1, 10.50, NEW
+<==        Row: 2, 2, 20.00, NEW
+<==        Row: 3, 3, 30.25, PAID
+<==        Row: 4, 4, 40.00, NEW
+<==        Row: 5, 5, 50.75, PAID
+<==        Row: 6, 6, 60.00, NEW
+<==        Row: 7, 7, 70.00, NEW
+<==        Row: 8, 8, 80.10, PAID
+<==        Row: 9, 9, 90.00, NEW
+<==        Row: 10, 1, 100.00, NEW
+<==      Total: 10
+Closing non transactional SqlSession [org.apache.ibatis.session.defaults.DefaultSqlSession@6fbb4061]
+Creating a new SqlSession
+SqlSession [org.apache.ibatis.session.defaults.DefaultSqlSession@4b4ee511] was not registered for synchronization because synchronization is not active
+JDBC Connection [HikariProxyConnection@526874139 wrapping conn0: url=jdbc:h2:mem:demo user=SA] will not be managed by Spring
+==>  Preparing: select id, name, email from t_user where id = ?
+==> Parameters: 1(Long)
+<==    Columns: ID, NAME, EMAIL
+<==        Row: 1, user1, u1@x.com
+<==      Total: 1
+Closing non transactional SqlSession [org.apache.ibatis.session.defaults.DefaultSqlSession@4b4ee511]
+Creating a new SqlSession
+SqlSession [org.apache.ibatis.session.defaults.DefaultSqlSession@5a034157] was not registered for synchronization because synchronization is not active
+JDBC Connection [HikariProxyConnection@793485742 wrapping conn0: url=jdbc:h2:mem:demo user=SA] will not be managed by Spring
+==>  Preparing: select id, name, email from t_user where id = ?
+==> Parameters: 2(Long)
+<==    Columns: ID, NAME, EMAIL
+<==        Row: 2, user2, u2@x.com
+<==      Total: 1
+Closing non transactional SqlSession [org.apache.ibatis.session.defaults.DefaultSqlSession@5a034157]
+Creating a new SqlSession
+SqlSession [org.apache.ibatis.session.defaults.DefaultSqlSession@1391af3b] was not registered for synchronization because synchronization is not active
+JDBC Connection [HikariProxyConnection@929219836 wrapping conn0: url=jdbc:h2:mem:demo user=SA] will not be managed by Spring
+==>  Preparing: select id, name, email from t_user where id = ?
+==> Parameters: 3(Long)
+<==    Columns: ID, NAME, EMAIL
+<==        Row: 3, user3, u3@x.com
+<==      Total: 1
+Closing non transactional SqlSession [org.apache.ibatis.session.defaults.DefaultSqlSession@1391af3b]
+Creating a new SqlSession
+SqlSession [org.apache.ibatis.session.defaults.DefaultSqlSession@77ab22be] was not registered for synchronization because synchronization is not active
+JDBC Connection [HikariProxyConnection@94354228 wrapping conn0: url=jdbc:h2:mem:demo user=SA] will not be managed by Spring
+==>  Preparing: select id, name, email from t_user where id = ?
+==> Parameters: 4(Long)
+<==    Columns: ID, NAME, EMAIL
+<==        Row: 4, user4, u4@x.com
+<==      Total: 1
+Closing non transactional SqlSession [org.apache.ibatis.session.defaults.DefaultSqlSession@77ab22be]
+Creating a new SqlSession
+SqlSession [org.apache.ibatis.session.defaults.DefaultSqlSession@1b6924cb] was not registered for synchronization because synchronization is not active
+JDBC Connection [HikariProxyConnection@982337150 wrapping conn0: url=jdbc:h2:mem:demo user=SA] will not be managed by Spring
+==>  Preparing: select id, name, email from t_user where id = ?
+==> Parameters: 5(Long)
+<==    Columns: ID, NAME, EMAIL
+<==        Row: 5, user5, u5@x.com
+<==      Total: 1
+Closing non transactional SqlSession [org.apache.ibatis.session.defaults.DefaultSqlSession@1b6924cb]
+Creating a new SqlSession
+SqlSession [org.apache.ibatis.session.defaults.DefaultSqlSession@141d3d43] was not registered for synchronization because synchronization is not active
+JDBC Connection [HikariProxyConnection@1822651119 wrapping conn0: url=jdbc:h2:mem:demo user=SA] will not be managed by Spring
+==>  Preparing: select id, name, email from t_user where id = ?
+==> Parameters: 6(Long)
+<==    Columns: ID, NAME, EMAIL
+<==        Row: 6, user6, u6@x.com
+<==      Total: 1
+Closing non transactional SqlSession [org.apache.ibatis.session.defaults.DefaultSqlSession@141d3d43]
+Creating a new SqlSession
+SqlSession [org.apache.ibatis.session.defaults.DefaultSqlSession@3ebe4ccc] was not registered for synchronization because synchronization is not active
+JDBC Connection [HikariProxyConnection@1859142611 wrapping conn0: url=jdbc:h2:mem:demo user=SA] will not be managed by Spring
+EOF
+fx mb_threads <<'EOF'
+2026-12-23T19:56:51.297+08:00 DEBUG 51228 --- [pool-2-thread-2] demo.mapper.DemoMapper.selectUserById    : ==>  Preparing: select id, name, email from t_user where id = ?
+2026-12-23T19:56:51.297+08:00 DEBUG 51228 --- [pool-2-thread-1] demo.mapper.DemoMapper.selectUserById    : ==>  Preparing: select id, name, email from t_user where id = ?
+2026-12-23T19:56:51.297+08:00 DEBUG 51228 --- [pool-2-thread-2] demo.mapper.DemoMapper.selectUserById    : ==> Parameters: 4(Long)
+2026-12-23T19:56:51.297+08:00 DEBUG 51228 --- [pool-2-thread-1] demo.mapper.DemoMapper.selectUserById    : ==> Parameters: 1(Long)
+2026-12-23T19:56:51.298+08:00 DEBUG 51228 --- [pool-2-thread-1] demo.mapper.DemoMapper.selectUserById    : <==      Total: 1
+2026-12-23T19:56:51.298+08:00 DEBUG 51228 --- [pool-2-thread-2] demo.mapper.DemoMapper.selectUserById    : <==      Total: 1
+2026-12-23T19:56:51.332+08:00 DEBUG 51228 --- [pool-2-thread-1] demo.mapper.DemoMapper.selectUserById    : ==>  Preparing: select id, name, email from t_user where id = ?
+2026-12-23T19:56:51.333+08:00 DEBUG 51228 --- [pool-2-thread-1] demo.mapper.DemoMapper.selectUserById    : ==> Parameters: 2(Long)
+2026-12-23T19:56:51.333+08:00 DEBUG 51228 --- [pool-2-thread-2] demo.mapper.DemoMapper.selectUserById    : ==>  Preparing: select id, name, email from t_user where id = ?
+2026-12-23T19:56:51.333+08:00 DEBUG 51228 --- [pool-2-thread-2] demo.mapper.DemoMapper.selectUserById    : ==> Parameters: 5(Long)
+2026-12-23T19:56:51.334+08:00 DEBUG 51228 --- [pool-2-thread-1] demo.mapper.DemoMapper.selectUserById    : <==      Total: 1
+2026-12-23T19:56:51.334+08:00 DEBUG 51228 --- [pool-2-thread-2] demo.mapper.DemoMapper.selectUserById    : <==      Total: 1
+2026-12-23T19:56:51.369+08:00 DEBUG 51228 --- [pool-2-thread-1] demo.mapper.DemoMapper.selectUserById    : ==>  Preparing: select id, name, email from t_user where id = ?
+2026-12-23T19:56:51.369+08:00 DEBUG 51228 --- [pool-2-thread-2] demo.mapper.DemoMapper.selectUserById    : ==>  Preparing: select id, name, email from t_user where id = ?
+2026-12-23T19:56:51.369+08:00 DEBUG 51228 --- [pool-2-thread-1] demo.mapper.DemoMapper.selectUserById    : ==> Parameters: 3(Long)
+2026-12-23T19:56:51.370+08:00 DEBUG 51228 --- [pool-2-thread-2] demo.mapper.DemoMapper.selectUserById    : ==> Parameters: 6(Long)
+2026-12-23T19:56:51.370+08:00 DEBUG 51228 --- [pool-2-thread-1] demo.mapper.DemoMapper.selectUserById    : <==      Total: 1
+2026-12-23T19:56:51.370+08:00 DEBUG 51228 --- [pool-2-thread-2] demo.mapper.DemoMapper.selectUserById    : <==      Total: 1
+EOF
+fx mb_tricky <<'EOF'
+2026-12-23T19:56:51.234+08:00 DEBUG 51228 --- [           main] demo.mapper.DemoMapper.insertSpecial     : ==>  Preparing: insert into t_special (str, nullable_str, flag, created_at, birth, amt, big) values (?, ?, ?, ?, ?, ?, ?)
+2026-12-23T19:56:51.242+08:00 DEBUG 51228 --- [           main] demo.mapper.DemoMapper.insertSpecial     : ==> Parameters: O'Brien(String), null, true(Boolean), 2026-12-23T10:11:12.345(LocalDateTime), 2026-12-23(LocalDate), 12345.6789(BigDecimal), 9223372036854775807(Long)
+2026-12-23T19:56:51.243+08:00 DEBUG 51228 --- [           main] demo.mapper.DemoMapper.insertSpecial     : <==    Updates: 1
+2026-12-23T19:56:51.245+08:00 DEBUG 51228 --- [           main] demo.mapper.DemoMapper.insertSpecial     : ==>  Preparing: insert into t_special (str, nullable_str, flag, created_at, birth, amt, big) values (?, ?, ?, ?, ?, ?, ?)
+2026-12-23T19:56:51.245+08:00 DEBUG 51228 --- [           main] demo.mapper.DemoMapper.insertSpecial     : ==> Parameters: what?(String), x1(String), false(Boolean), 2026-12-23T10:11:12.345(LocalDateTime), 2026-12-23(LocalDate), 12345.6789(BigDecimal), 9223372036854775807(Long)
+2026-12-23T19:56:51.246+08:00 DEBUG 51228 --- [           main] demo.mapper.DemoMapper.insertSpecial     : <==    Updates: 1
+2026-12-23T19:56:51.246+08:00 DEBUG 51228 --- [           main] demo.mapper.DemoMapper.insertSpecial     : ==>  Preparing: insert into t_special (str, nullable_str, flag, created_at, birth, amt, big) values (?, ?, ?, ?, ?, ?, ?)
+2026-12-23T19:56:51.247+08:00 DEBUG 51228 --- [           main] demo.mapper.DemoMapper.insertSpecial     : ==> Parameters: a, (b)(String), x2(String), true(Boolean), 2026-12-23T10:11:12.345(LocalDateTime), 2026-12-23(LocalDate), 12345.6789(BigDecimal), 9223372036854775807(Long)
+2026-12-23T19:56:51.247+08:00 DEBUG 51228 --- [           main] demo.mapper.DemoMapper.insertSpecial     : <==    Updates: 1
+2026-12-23T19:56:51.248+08:00 DEBUG 51228 --- [           main] demo.mapper.DemoMapper.insertSpecial     : ==>  Preparing: insert into t_special (str, nullable_str, flag, created_at, birth, amt, big) values (?, ?, ?, ?, ?, ?, ?)
+2026-12-23T19:56:51.249+08:00 DEBUG 51228 --- [           main] demo.mapper.DemoMapper.insertSpecial     : ==> Parameters: 张三(String), x3(String), false(Boolean), 2026-12-23T10:11:12.345(LocalDateTime), 2026-12-23(LocalDate), 12345.6789(BigDecimal), 9223372036854775807(Long)
+2026-12-23T19:56:51.249+08:00 DEBUG 51228 --- [           main] demo.mapper.DemoMapper.insertSpecial     : <==    Updates: 1
+2026-12-23T19:56:51.251+08:00 DEBUG 51228 --- [           main] demo.mapper.DemoMapper.selectSpecial     : ==>  Preparing: select id, str, nullable_str, flag, created_at, birth, amt, big from t_special where str = ? and big = ? and amt = ? and flag = ? and created_at = ?
+2026-12-23T19:56:51.253+08:00 DEBUG 51228 --- [           main] demo.mapper.DemoMapper.selectSpecial     : ==> Parameters: O'Brien(String), 9223372036854775807(Long), 12345.6789(BigDecimal), true(Boolean), 2026-12-23T10:11:12.345(LocalDateTime)
+2026-12-23T19:56:51.259+08:00 DEBUG 51228 --- [           main] demo.mapper.DemoMapper.selectSpecial     : <==      Total: 1
+EOF
+fx mb_in <<'EOF'
+Creating a new SqlSession
+SqlSession [org.apache.ibatis.session.defaults.DefaultSqlSession@6749fe50] was not registered for synchronization because synchronization is not active
+JDBC Connection [HikariProxyConnection@1388280822 wrapping conn0: url=jdbc:h2:mem:demo user=SA] will not be managed by Spring
+==>  Preparing: select id, name, email from t_user where id in ( ? , ? , ? )
+==> Parameters: 1(Long), 2(Long), 3(Long)
+<==    Columns: ID, NAME, EMAIL
+<==        Row: 1, user1, u1@x.com
+<==        Row: 2, user2, u2@x.com
+<==        Row: 3, user3, u3@x.com
+<==      Total: 3
+Closing non transactional SqlSession [org.apache.ibatis.session.defaults.DefaultSqlSession@6749fe50]
+EOF
+fx h6_n1 <<'EOF'
+2026-12-23T19:58:53.765+08:00 DEBUG 53586 --- [           main] org.hibernate.SQL                        : select o1_0.id,o1_0.amount,o1_0.status,o1_0.user_id from t_order o1_0 order by o1_0.id offset ? rows fetch first ? rows only
+2026-12-23T19:58:53.766+08:00 TRACE 53586 --- [           main] org.hibernate.orm.jdbc.bind              : binding parameter (1:INTEGER) <- [0]
+2026-12-23T19:58:53.766+08:00 TRACE 53586 --- [           main] org.hibernate.orm.jdbc.bind              : binding parameter (2:INTEGER) <- [10]
+2026-12-23T19:58:53.772+08:00 DEBUG 53586 --- [           main] org.hibernate.SQL                        : select count(o1_0.id) from t_order o1_0
+2026-12-23T19:58:53.774+08:00 DEBUG 53586 --- [           main] org.hibernate.SQL                        : select u1_0.id,u1_0.email,u1_0.name from t_user u1_0 where u1_0.id=?
+2026-12-23T19:58:53.774+08:00 TRACE 53586 --- [           main] org.hibernate.orm.jdbc.bind              : binding parameter (1:BIGINT) <- [1]
+2026-12-23T19:58:53.775+08:00 DEBUG 53586 --- [           main] org.hibernate.SQL                        : select u1_0.id,u1_0.email,u1_0.name from t_user u1_0 where u1_0.id=?
+2026-12-23T19:58:53.775+08:00 TRACE 53586 --- [           main] org.hibernate.orm.jdbc.bind              : binding parameter (1:BIGINT) <- [2]
+2026-12-23T19:58:53.776+08:00 DEBUG 53586 --- [           main] org.hibernate.SQL                        : select u1_0.id,u1_0.email,u1_0.name from t_user u1_0 where u1_0.id=?
+2026-12-23T19:58:53.776+08:00 TRACE 53586 --- [           main] org.hibernate.orm.jdbc.bind              : binding parameter (1:BIGINT) <- [3]
+2026-12-23T19:58:53.776+08:00 DEBUG 53586 --- [           main] org.hibernate.SQL                        : select u1_0.id,u1_0.email,u1_0.name from t_user u1_0 where u1_0.id=?
+2026-12-23T19:58:53.777+08:00 TRACE 53586 --- [           main] org.hibernate.orm.jdbc.bind              : binding parameter (1:BIGINT) <- [4]
+2026-12-23T19:58:53.777+08:00 DEBUG 53586 --- [           main] org.hibernate.SQL                        : select u1_0.id,u1_0.email,u1_0.name from t_user u1_0 where u1_0.id=?
+2026-12-23T19:58:53.777+08:00 TRACE 53586 --- [           main] org.hibernate.orm.jdbc.bind              : binding parameter (1:BIGINT) <- [5]
+2026-12-23T19:58:53.778+08:00 DEBUG 53586 --- [           main] org.hibernate.SQL                        : select u1_0.id,u1_0.email,u1_0.name from t_user u1_0 where u1_0.id=?
+2026-12-23T19:58:53.778+08:00 TRACE 53586 --- [           main] org.hibernate.orm.jdbc.bind              : binding parameter (1:BIGINT) <- [6]
+EOF
+fx h6_tricky <<'EOF'
+2026-12-23T19:58:53.794+08:00 DEBUG 53586 --- [           main] org.hibernate.SQL                        : insert into t_special (amt,big,birth,created_at,flag,nullable_str,str,id) values (?,?,?,?,?,?,?,default)
+2026-12-23T19:58:53.795+08:00 TRACE 53586 --- [           main] org.hibernate.orm.jdbc.bind              : binding parameter (1:NUMERIC) <- [12345.6789]
+2026-12-23T19:58:53.795+08:00 TRACE 53586 --- [           main] org.hibernate.orm.jdbc.bind              : binding parameter (2:BIGINT) <- [9223372036854775807]
+2026-12-23T19:58:53.795+08:00 TRACE 53586 --- [           main] org.hibernate.orm.jdbc.bind              : binding parameter (3:DATE) <- [2026-12-23]
+2026-12-23T19:58:53.796+08:00 TRACE 53586 --- [           main] org.hibernate.orm.jdbc.bind              : binding parameter (4:TIMESTAMP) <- [2026-12-23T10:11:12.345]
+2026-12-23T19:58:53.796+08:00 TRACE 53586 --- [           main] org.hibernate.orm.jdbc.bind              : binding parameter (5:BOOLEAN) <- [true]
+2026-12-23T19:58:53.797+08:00 TRACE 53586 --- [           main] org.hibernate.orm.jdbc.bind              : binding parameter (6:VARCHAR) <- [null]
+2026-12-23T19:58:53.797+08:00 TRACE 53586 --- [           main] org.hibernate.orm.jdbc.bind              : binding parameter (7:VARCHAR) <- [O'Brien]
+EOF
+fx h6_native <<'EOF'
+2026-12-23T19:58:53.860+08:00 DEBUG 53586 --- [           main] org.hibernate.SQL                        : select o1_0.id,o1_0.amount,o1_0.status,o1_0.user_id from t_order o1_0,t_user u1_0 where u1_0.id=o1_0.user_id and o1_0.user_id=? and o1_0.amount>? order by o1_0.id
+2026-12-23T19:58:53.861+08:00 TRACE 53586 --- [           main] org.hibernate.orm.jdbc.bind              : binding parameter (1:BIGINT) <- [1]
+2026-12-23T19:58:53.862+08:00 TRACE 53586 --- [           main] org.hibernate.orm.jdbc.bind              : binding parameter (2:NUMERIC) <- [5]
+2026-12-23T19:58:53.906+08:00 DEBUG 53586 --- [           main] org.hibernate.SQL                        : select o.id,
+       o.user_id,
+       o.amount,
+       o.status
+  from t_order o
+  join t_user u on u.id = o.user_id
+ where o.user_id = ?
+   and o.amount > ?
+ order by o.id
+
+2026-12-23T19:58:53.907+08:00 TRACE 53586 --- [           main] org.hibernate.orm.jdbc.bind              : binding parameter (1:BIGINT) <- [1]
+2026-12-23T19:58:53.908+08:00 TRACE 53586 --- [           main] org.hibernate.orm.jdbc.bind              : binding parameter (2:NUMERIC) <- [5]
+EOF
+fx h6_threads <<'EOF'
+2026-12-23T19:58:53.932+08:00 DEBUG 53586 --- [pool-2-thread-1] org.hibernate.SQL                        : select u1_0.id,u1_0.email,u1_0.name from t_user u1_0 where u1_0.id=?
+2026-12-23T19:58:53.932+08:00 DEBUG 53586 --- [pool-2-thread-2] org.hibernate.SQL                        : select u1_0.id,u1_0.email,u1_0.name from t_user u1_0 where u1_0.id=?
+2026-12-23T19:58:53.932+08:00 TRACE 53586 --- [pool-2-thread-1] org.hibernate.orm.jdbc.bind              : binding parameter (1:BIGINT) <- [1]
+2026-12-23T19:58:53.933+08:00 TRACE 53586 --- [pool-2-thread-2] org.hibernate.orm.jdbc.bind              : binding parameter (1:BIGINT) <- [4]
+2026-12-23T19:58:53.967+08:00 DEBUG 53586 --- [pool-2-thread-2] org.hibernate.SQL                        : select u1_0.id,u1_0.email,u1_0.name from t_user u1_0 where u1_0.id=?
+2026-12-23T19:58:53.967+08:00 TRACE 53586 --- [pool-2-thread-2] org.hibernate.orm.jdbc.bind              : binding parameter (1:BIGINT) <- [5]
+2026-12-23T19:58:53.968+08:00 DEBUG 53586 --- [pool-2-thread-1] org.hibernate.SQL                        : select u1_0.id,u1_0.email,u1_0.name from t_user u1_0 where u1_0.id=?
+2026-12-23T19:58:53.968+08:00 TRACE 53586 --- [pool-2-thread-1] org.hibernate.orm.jdbc.bind              : binding parameter (1:BIGINT) <- [2]
+2026-12-23T19:58:54.000+08:00 DEBUG 53586 --- [pool-2-thread-2] org.hibernate.SQL                        : select u1_0.id,u1_0.email,u1_0.name from t_user u1_0 where u1_0.id=?
+2026-12-23T19:58:54.001+08:00 TRACE 53586 --- [pool-2-thread-2] org.hibernate.orm.jdbc.bind              : binding parameter (1:BIGINT) <- [6]
+2026-12-23T19:58:54.003+08:00 DEBUG 53586 --- [pool-2-thread-1] org.hibernate.SQL                        : select u1_0.id,u1_0.email,u1_0.name from t_user u1_0 where u1_0.id=?
+2026-12-23T19:58:54.004+08:00 TRACE 53586 --- [pool-2-thread-1] org.hibernate.orm.jdbc.bind              : binding parameter (1:BIGINT) <- [3]
+EOF
+fx h5_tricky <<'EOF'
+2026-12-23 20:00:13.411 DEBUG 55404 --- [           main] org.hibernate.SQL                        : insert into t_special (id, amt, big, birth, created_at, flag, nullable_str, str) values (default, ?, ?, ?, ?, ?, ?, ?)
+2026-12-23 20:00:13.412 TRACE 55404 --- [           main] o.h.type.descriptor.sql.BasicBinder      : binding parameter [1] as [NUMERIC] - [12345.6789]
+2026-12-23 20:00:13.412 TRACE 55404 --- [           main] o.h.type.descriptor.sql.BasicBinder      : binding parameter [2] as [BIGINT] - [9223372036854775807]
+2026-12-23 20:00:13.413 TRACE 55404 --- [           main] o.h.type.descriptor.sql.BasicBinder      : binding parameter [3] as [DATE] - [2026-12-23]
+2026-12-23 20:00:13.414 TRACE 55404 --- [           main] o.h.type.descriptor.sql.BasicBinder      : binding parameter [4] as [TIMESTAMP] - [2026-12-23T10:11:12.345]
+2026-12-23 20:00:13.415 TRACE 55404 --- [           main] o.h.type.descriptor.sql.BasicBinder      : binding parameter [5] as [BOOLEAN] - [true]
+2026-12-23 20:00:13.415 TRACE 55404 --- [           main] o.h.type.descriptor.sql.BasicBinder      : binding parameter [6] as [VARCHAR] - [null]
+2026-12-23 20:00:13.415 TRACE 55404 --- [           main] o.h.type.descriptor.sql.BasicBinder      : binding parameter [7] as [VARCHAR] - [O'Brien]
+EOF
+fx show_n1 <<'EOF'
+Hibernate: select o1_0.id,o1_0.amount,o1_0.status,o1_0.user_id from t_order o1_0 order by o1_0.id offset ? rows fetch first ? rows only
+Hibernate: select count(o1_0.id) from t_order o1_0
+Hibernate: select u1_0.id,u1_0.email,u1_0.name from t_user u1_0 where u1_0.id=?
+Hibernate: select u1_0.id,u1_0.email,u1_0.name from t_user u1_0 where u1_0.id=?
+Hibernate: select u1_0.id,u1_0.email,u1_0.name from t_user u1_0 where u1_0.id=?
+Hibernate: select u1_0.id,u1_0.email,u1_0.name from t_user u1_0 where u1_0.id=?
+Hibernate: select u1_0.id,u1_0.email,u1_0.name from t_user u1_0 where u1_0.id=?
+Hibernate: select u1_0.id,u1_0.email,u1_0.name from t_user u1_0 where u1_0.id=?
+EOF
+fx showfmt_n1 <<'EOF'
+Hibernate: 
+    select
+        o1_0.id,
+        o1_0.amount,
+        o1_0.status,
+        o1_0.user_id 
+    from
+        t_order o1_0 
+    order by
+        o1_0.id 
+    offset
+        ? rows 
+    fetch
+        first ? rows only
+Hibernate: 
+    select
+        count(o1_0.id) 
+    from
+        t_order o1_0
+Hibernate: 
+    select
+        u1_0.id,
+        u1_0.email,
+        u1_0.name 
+    from
+        t_user u1_0 
+    where
+        u1_0.id=?
+Hibernate: 
+    select
+        u1_0.id,
+        u1_0.email,
+        u1_0.name 
+    from
+        t_user u1_0 
+    where
+        u1_0.id=?
+Hibernate: 
+    select
+        u1_0.id,
+        u1_0.email,
+        u1_0.name 
+    from
+        t_user u1_0 
+    where
+        u1_0.id=?
+Hibernate: 
+    select
+        u1_0.id,
+        u1_0.email,
+        u1_0.name 
+    from
+        t_user u1_0 
+    where
+        u1_0.id=?
+Hibernate: 
+    select
+        u1_0.id,
+        u1_0.email,
+        u1_0.name 
+    from
+        t_user u1_0 
+    where
+        u1_0.id=?
+Hibernate: 
+    select
+        u1_0.id,
+        u1_0.email,
+        u1_0.name 
+    from
+        t_user u1_0 
+    where
+        u1_0.id=?
+Hibernate: 
+    select
+        u1_0.id,
+        u1_0.email,
+        u1_0.name 
+    from
+        t_user u1_0 
+    where
+        u1_0.id=?
+Hibernate: 
+    select
+        u1_0.id,
+        u1_0.email,
+        u1_0.name 
+    from
+        t_user u1_0 
+    where
+        u1_0.id=?
+Hibernate: 
+    select
+        u1_0.id,
+        u1_0.email,
+        u1_0.name 
+    from
+        t_user u1_0 
+    where
+        u1_0.id=?
+Hibernate: 
+    select
+        u1_0.id,
+        u1_0.email,
+        u1_0.name 
+    from
+        t_user u1_0 
+    where
+        u1_0.id=?
+EOF
+fx p6_n1 <<'EOF'
+1798027039588|0|statement|connection 0|url jdbc:p6spy:h2:mem:demo;DB_CLOSE_DELAY=-1|select id, user_id, amount, status from t_order order by id limit 10|select id, user_id, amount, status from t_order order by id limit 10
+1798027039590|0|statement|connection 0|url jdbc:p6spy:h2:mem:demo;DB_CLOSE_DELAY=-1|select id, name, email from t_user where id = ?|select id, name, email from t_user where id = 1
+1798027039591|0|statement|connection 0|url jdbc:p6spy:h2:mem:demo;DB_CLOSE_DELAY=-1|select id, name, email from t_user where id = ?|select id, name, email from t_user where id = 2
+1798027039591|0|statement|connection 0|url jdbc:p6spy:h2:mem:demo;DB_CLOSE_DELAY=-1|select id, name, email from t_user where id = ?|select id, name, email from t_user where id = 3
+1798027039592|0|statement|connection 0|url jdbc:p6spy:h2:mem:demo;DB_CLOSE_DELAY=-1|select id, name, email from t_user where id = ?|select id, name, email from t_user where id = 4
+1798027039593|0|statement|connection 0|url jdbc:p6spy:h2:mem:demo;DB_CLOSE_DELAY=-1|select id, name, email from t_user where id = ?|select id, name, email from t_user where id = 5
+1798027039593|0|statement|connection 0|url jdbc:p6spy:h2:mem:demo;DB_CLOSE_DELAY=-1|select id, name, email from t_user where id = ?|select id, name, email from t_user where id = 6
+EOF
+fx p6_tricky <<'EOF'
+1798027039601|0|statement|connection 0|url jdbc:p6spy:h2:mem:demo;DB_CLOSE_DELAY=-1|insert into t_special (str, nullable_str, flag, created_at, birth, amt, big)     values (?, ?, ?, ?, ?, ?, ?)|insert into t_special (str, nullable_str, flag, created_at, birth, amt, big)     values ('O''Brien', NULL, true, '2026-12-23T10:11:12.345', '2026-12-23', 12345.6789, 9223372036854775807)
+EOF
+fx dj_n1 <<'EOF'
+(0.000) SELECT "orders"."id", "orders"."user_id", "orders"."total" FROM "orders" ORDER BY "orders"."id" ASC LIMIT 10; args=(); alias=default
+(0.000) SELECT "users"."id", "users"."name" FROM "users" WHERE "users"."id" = 1 LIMIT 21; args=(1,); alias=default
+(0.000) SELECT "users"."id", "users"."name" FROM "users" WHERE "users"."id" = 2 LIMIT 21; args=(2,); alias=default
+(0.000) SELECT "users"."id", "users"."name" FROM "users" WHERE "users"."id" = 3 LIMIT 21; args=(3,); alias=default
+(0.000) SELECT "users"."id", "users"."name" FROM "users" WHERE "users"."id" = 4 LIMIT 21; args=(4,); alias=default
+(0.000) SELECT "users"."id", "users"."name" FROM "users" WHERE "users"."id" = 5 LIMIT 21; args=(5,); alias=default
+(0.000) SELECT "users"."id", "users"."name" FROM "users" WHERE "users"."id" = 6 LIMIT 21; args=(6,); alias=default
+EOF
+fx dj_multi <<'EOF'
+2026-12-23 19:59:53,439 DEBUG django.db.backends (0.000) 
+SELECT o.id,
+       u.name
+  FROM orders o
+  JOIN users u ON u.id = o.user_id
+ WHERE o.total > 50
+ ORDER BY o.id
+; args=[50]; alias=default
+EOF
+fx dj_batch <<'EOF'
+(0.002) INSERT INTO "orders" ("user_id", "total") VALUES (1, '1'), (2, '2'), (3, '3') RETURNING "orders"."id"; args=(1, Decimal('1'), 2, Decimal('2'), 3, Decimal('3')); alias=default
+(0.002) INSERT INTO orders (user_id, total) VALUES (%s, %s); args=[(1, 10), (2, 20), (3, 30)]; alias=default
+(0.001) UPDATE "orders" SET "total" = '99.50' WHERE "orders"."id" = 1; args=(Decimal('99.50'), 1); alias=default
+EOF
+fx dj_pg <<'EOF'
+(0.003) INSERT INTO "tricky" ("s", "n", "b", "dt", "dec", "big") VALUES ('O''Brien', NULL, true, '2026-12-23 10:30:45.123456+00:00'::timestamptz, 1234.5600, 9223372036854775807) RETURNING "tricky"."id"; args=("O'Brien", None, True, datetime.datetime(2026, 12, 23, 10, 30, 45, 123456, tzinfo=datetime.timezone.utc), Decimal('1234.5600'), Int8(9223372036854775807)); alias=default
+EOF
+fx dj_thread <<'EOF'
+2026-12-23 19:59:55,447 DEBUG django.db.backends [Worker-A] (0.000) SELECT "users"."id", "users"."name" FROM "users" WHERE "users"."id" = 1 LIMIT 21; args=(1,); alias=default
+2026-12-23 19:59:55,463 DEBUG django.db.backends [Worker-B] (0.000) SELECT "users"."id", "users"."name" FROM "users" WHERE "users"."id" = 11 LIMIT 21; args=(11,); alias=default
+2026-12-23 19:59:55,499 DEBUG django.db.backends [Worker-A] (0.000) SELECT "users"."id", "users"."name" FROM "users" WHERE "users"."id" = 2 LIMIT 21; args=(2,); alias=default
+2026-12-23 19:59:55,516 DEBUG django.db.backends [Worker-B] (0.000) SELECT "users"."id", "users"."name" FROM "users" WHERE "users"."id" = 12 LIMIT 21; args=(12,); alias=default
+2026-12-23 19:59:55,551 DEBUG django.db.backends [Worker-A] (0.000) SELECT "users"."id", "users"."name" FROM "users" WHERE "users"."id" = 3 LIMIT 21; args=(3,); alias=default
+2026-12-23 19:59:55,571 DEBUG django.db.backends [Worker-B] (0.000) SELECT "users"."id", "users"."name" FROM "users" WHERE "users"."id" = 13 LIMIT 21; args=(13,); alias=default
+EOF
+fx sa_n1 <<'EOF'
+2026-12-23 19:59:56,795 INFO sqlalchemy.engine.Engine BEGIN (implicit)
+2026-12-23 19:59:56,797 INFO sqlalchemy.engine.Engine SELECT orders.id, orders.user_id, orders.total 
+FROM orders ORDER BY orders.id
+ LIMIT ? OFFSET ?
+2026-12-23 19:59:56,797 INFO sqlalchemy.engine.Engine [generated in 0.00014s] (10, 0)
+2026-12-23 19:59:56,799 INFO sqlalchemy.engine.Engine SELECT users.id, users.name 
+FROM users 
+WHERE users.id = ?
+2026-12-23 19:59:56,799 INFO sqlalchemy.engine.Engine [generated in 0.00009s] (1,)
+2026-12-23 19:59:56,799 INFO sqlalchemy.engine.Engine SELECT users.id, users.name 
+FROM users 
+WHERE users.id = ?
+2026-12-23 19:59:56,799 INFO sqlalchemy.engine.Engine [cached since 0.0004522s ago] (2,)
+2026-12-23 19:59:56,799 INFO sqlalchemy.engine.Engine SELECT users.id, users.name 
+FROM users 
+WHERE users.id = ?
+2026-12-23 19:59:56,799 INFO sqlalchemy.engine.Engine [cached since 0.0006733s ago] (3,)
+2026-12-23 19:59:56,799 INFO sqlalchemy.engine.Engine SELECT users.id, users.name 
+FROM users 
+WHERE users.id = ?
+2026-12-23 19:59:56,799 INFO sqlalchemy.engine.Engine [cached since 0.0008628s ago] (4,)
+2026-12-23 19:59:56,800 INFO sqlalchemy.engine.Engine SELECT users.id, users.name 
+FROM users 
+WHERE users.id = ?
+2026-12-23 19:59:56,800 INFO sqlalchemy.engine.Engine [cached since 0.001048s ago] (5,)
+2026-12-23 19:59:56,800 INFO sqlalchemy.engine.Engine SELECT users.id, users.name 
+FROM users 
+WHERE users.id = ?
+2026-12-23 19:59:56,800 INFO sqlalchemy.engine.Engine [cached since 0.001219s ago] (6,)
+EOF
+fx sa_multi <<'EOF'
+2026-12-23 20:00:03,307 INFO sqlalchemy.engine.Engine BEGIN (implicit)
+2026-12-23 20:00:03,308 INFO sqlalchemy.engine.Engine 
+SELECT o.id,
+       u.name
+  FROM orders o
+  JOIN users u ON u.id = o.user_id
+ WHERE o.total > ?
+ ORDER BY o.id
+
+2026-12-23 20:00:03,308 INFO sqlalchemy.engine.Engine [generated in 0.00040s] (50,)
+2026-12-23 20:00:03,309 INFO sqlalchemy.engine.Engine ROLLBACK
+EOF
+fx sa_batch <<'EOF'
+2026-12-23 19:59:58,445 INFO sqlalchemy.engine.Engine BEGIN (implicit)
+2026-12-23 19:59:58,446 INFO sqlalchemy.engine.Engine INSERT INTO orders (user_id, total) VALUES (?, ?) RETURNING id
+2026-12-23 19:59:58,446 INFO sqlalchemy.engine.Engine [generated in 0.00007s (insertmanyvalues) 1/3 (ordered; batch not supported)] (1, 1.0)
+2026-12-23 19:59:58,446 INFO sqlalchemy.engine.Engine INSERT INTO orders (user_id, total) VALUES (?, ?) RETURNING id
+2026-12-23 19:59:58,446 INFO sqlalchemy.engine.Engine [insertmanyvalues 2/3 (ordered; batch not supported)] (2, 2.0)
+2026-12-23 19:59:58,446 INFO sqlalchemy.engine.Engine INSERT INTO orders (user_id, total) VALUES (?, ?) RETURNING id
+2026-12-23 19:59:58,446 INFO sqlalchemy.engine.Engine [insertmanyvalues 3/3 (ordered; batch not supported)] (3, 3.0)
+2026-12-23 19:59:58,447 INFO sqlalchemy.engine.Engine INSERT INTO orders (user_id, total) VALUES (?, ?)
+2026-12-23 19:59:58,447 INFO sqlalchemy.engine.Engine [generated in 0.00006s] [(1, 10.0), (2, 20.0), (3, 30.0)]
+2026-12-23 19:59:58,447 INFO sqlalchemy.engine.Engine UPDATE orders SET total=? WHERE orders.id = ?
+2026-12-23 19:59:58,447 INFO sqlalchemy.engine.Engine [generated in 0.00005s] (99.5, 1)
+2026-12-23 19:59:58,447 INFO sqlalchemy.engine.Engine COMMIT
+EOF
+fx sa_pg <<'EOF'
+2026-12-23 20:04:43,703 INFO sqlalchemy.engine.Engine BEGIN (implicit)
+2026-12-23 20:04:43,706 INFO sqlalchemy.engine.Engine INSERT INTO tricky (s, n, b, dt, dec, big) SELECT p0::VARCHAR, p1::INTEGER, p2::BOOLEAN, p3::TIMESTAMP WITH TIME ZONE, p4::NUMERIC(12, 4), p5::BIGINT FROM (VALUES (%(s__0)s::VARCHAR, %(n__0)s::INTEGER, %(b__0)s, %(dt__0)s::TIMESTAMP WITH TIME ZONE, % ... 531 characters truncated ... en(p0, p1, p2, p3, p4, p5, sen_counter) ORDER BY sen_counter RETURNING tricky.id, tricky.id AS id__1
+2026-12-23 20:04:43,706 INFO sqlalchemy.engine.Engine [generated in 0.00018s (insertmanyvalues) 1/1 (ordered)] {'dt__0': datetime.datetime(2026, 12, 23, 10, 30, 45, 123456, tzinfo=datetime.timezone.utc), 's__0': "O'Brien", 'dec__0': Decimal('1234.5600'), 'big__0': 9223372036854775807, 'b__0': True, 'n__0': None, 'dt__1': datetime.datetime(2026, 12, 23, 10, 30, 45, 123456, tzinfo=datetime.timezone.utc), 's__1': 'what?', 'dec__1': Decimal('0.0001'), 'big__1': -9223372036854775807, 'b__1': False, 'n__1': 7, 'dt__2': datetime.datetime(2026, 12, 23, 10, 30, 45, 123456, tzinfo=datetime.timezone.utc), 's__2': 'a, (b)', 'dec__2': Decimal('0.0001'), 'big__2': -9223372036854775807, 'b__2': False, 'n__2': 7, 'dt__3': datetime.datetime(2026, 12, 23, 10, 30, 45, 123456, tzinfo=datetime.timezone.utc), 's__3': '100%', 'dec__3': Decimal('0.0001'), 'big__3': -9223372036854775807, 'b__3': False, 'n__3': 7, 'dt__4': datetime.datetime(2026, 12, 23, 10, 30, 45, 123456, tzinfo=datetime.timezone.utc), 's__4': '张三', 'dec__4': Decimal('0.0001'), 'big__4': -9223372036854775807, 'b__4': False, 'n__4': 7}
+EOF
+fx gm_n1 <<'EOF'
+@CR@
+2026/12/23 19:40:25 /home/dev/app/main.go:73
+[0.048ms] [rows:10] SELECT * FROM `orders` LIMIT 10
+@CR@
+2026/12/23 19:40:25 /home/dev/app/main.go:80
+[0.071ms] [rows:1] SELECT * FROM `users` WHERE id = 1 ORDER BY `users`.`id` LIMIT 1
+@CR@
+2026/12/23 19:40:25 /home/dev/app/main.go:80
+[0.046ms] [rows:1] SELECT * FROM `users` WHERE id = 2 ORDER BY `users`.`id` LIMIT 1
+@CR@
+2026/12/23 19:40:25 /home/dev/app/main.go:80
+[0.047ms] [rows:1] SELECT * FROM `users` WHERE id = 3 ORDER BY `users`.`id` LIMIT 1
+@CR@
+2026/12/23 19:40:25 /home/dev/app/main.go:80
+[0.044ms] [rows:1] SELECT * FROM `users` WHERE id = 4 ORDER BY `users`.`id` LIMIT 1
+@CR@
+2026/12/23 19:40:25 /home/dev/app/main.go:80
+[0.033ms] [rows:1] SELECT * FROM `users` WHERE id = 5 ORDER BY `users`.`id` LIMIT 1
+@CR@
+2026/12/23 19:40:25 /home/dev/app/main.go:80
+[0.040ms] [rows:1] SELECT * FROM `users` WHERE id = 1 ORDER BY `users`.`id` LIMIT 1
+EOF
+fx gm_ansi <<'EOF'
+@CR@
+2026/12/23 19:40:25 @ESC@[32m/home/dev/app/main.go:73
+@ESC@[0m@ESC@[33m[0.046ms] @ESC@[34;1m[rows:10]@ESC@[0m SELECT * FROM `orders` LIMIT 10
+@CR@
+2026/12/23 19:40:25 @ESC@[32m/home/dev/app/main.go:80
+@ESC@[0m@ESC@[33m[0.063ms] @ESC@[34;1m[rows:1]@ESC@[0m SELECT * FROM `users` WHERE id = 1 ORDER BY `users`.`id` LIMIT 1
+@CR@
+2026/12/23 19:40:25 @ESC@[32m/home/dev/app/main.go:80
+@ESC@[0m@ESC@[33m[0.041ms] @ESC@[34;1m[rows:1]@ESC@[0m SELECT * FROM `users` WHERE id = 2 ORDER BY `users`.`id` LIMIT 1
+@CR@
+2026/12/23 19:40:25 @ESC@[32m/home/dev/app/main.go:80
+@ESC@[0m@ESC@[33m[0.035ms] @ESC@[34;1m[rows:1]@ESC@[0m SELECT * FROM `users` WHERE id = 3 ORDER BY `users`.`id` LIMIT 1
+@CR@
+2026/12/23 19:40:25 @ESC@[32m/home/dev/app/main.go:80
+@ESC@[0m@ESC@[33m[0.033ms] @ESC@[34;1m[rows:1]@ESC@[0m SELECT * FROM `users` WHERE id = 4 ORDER BY `users`.`id` LIMIT 1
+@CR@
+2026/12/23 19:40:25 @ESC@[32m/home/dev/app/main.go:80
+@ESC@[0m@ESC@[33m[0.032ms] @ESC@[34;1m[rows:1]@ESC@[0m SELECT * FROM `users` WHERE id = 5 ORDER BY `users`.`id` LIMIT 1
+@CR@
+2026/12/23 19:40:25 @ESC@[32m/home/dev/app/main.go:80
+@ESC@[0m@ESC@[33m[0.031ms] @ESC@[34;1m[rows:1]@ESC@[0m SELECT * FROM `users` WHERE id = 1 ORDER BY `users`.`id` LIMIT 1
+EOF
+fx gm_multi <<'EOF'
+@CR@
+2026/12/23 19:40:25 /home/dev/app/main.go:106
+[0.094ms] [rows:7] 
+SELECT u.id,
+       u.name,
+       o.amount
+  FROM users u
+  JOIN orders o ON o.user_id = u.id
+ WHERE u.id > 2
+   AND o.amount < 100
+ ORDER BY u.id
+EOF
+fx gm_tricky <<'EOF'
+@CR@
+2026/12/23 19:40:25 /home/dev/app/main.go:85
+[0.053ms] [rows:1] INSERT INTO `users` (`name`,`note`,`active`,`balance`,`big`,`joined_at`) VALUES ("O'Brien","what?",true,12345.6789,9223372036854775807,"2026-12-23 10:11:12.123") RETURNING `id`
+@CR@
+2026/12/23 19:40:25 /home/dev/app/main.go:87
+[0.053ms] [rows:1] INSERT INTO `users` (`name`,`note`,`active`,`balance`,`big`,`joined_at`) VALUES ("a, (b)",NULL,false,0.1,-9223372036854775808,"2026-01-02 03:04:05") RETURNING `id`
+@CR@
+2026/12/23 19:40:25 /home/dev/app/main.go:89
+[0.050ms] [rows:1] INSERT INTO `users` (`name`,`note`,`active`,`balance`,`big`,`joined_at`) VALUES ("张三",NULL,true,0,0,"0000-00-00 00:00:00") RETURNING `id`
+@CR@
+2026/12/23 19:40:25 /home/dev/app/main.go:91
+[0.080ms] [rows:1] SELECT * FROM `users` WHERE name = "O'Brien" AND note = "what?" AND active = true AND balance > 1.5
+@CR@
+2026/12/23 19:40:25 /home/dev/app/main.go:92
+[0.051ms] [rows:1] SELECT * FROM `users` WHERE name = "a, (b)" AND note IS NULL
+@CR@
+2026/12/23 19:40:25 /home/dev/app/main.go:93
+[0.040ms] [rows:1] SELECT * FROM `users` WHERE name = "张三"
+@CR@
+2026/12/23 19:40:25 /home/dev/app/main.go:94
+[0.088ms] [rows:14] SELECT * FROM `users` WHERE joined_at < "2026-12-23 10:11:12"
+@CR@
+2026/12/23 19:40:25 /home/dev/app/main.go:95
+[0.031ms] [rows:0] SELECT * FROM `users` WHERE name = "it's ""quoted"" \ back"
+EOF
+fx gm_slow <<'EOF'
+@CR@
+2026/12/23 19:40:27 /home/dev/app/main.go:131 SLOW SQL >= 50ms
+[1758.642ms] [rows:1] WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM c WHERE x < 3000000) SELECT count(*) FROM c WHERE x > 5
+@CR@
+2026/12/23 19:40:27 /home/dev/app/main.go:132
+[0.189ms] [rows:1] SELECT * FROM `users` WHERE `users`.`id` = 1 ORDER BY `users`.`id` LIMIT 1
+EOF
+fx sx_n1 <<'EOF'
+[2026-12-23T11:42:21Z DEBUG sqlx::query] summary="PRAGMA foreign_keys = ON; …" db.statement="\n\nPRAGMA foreign_keys = ON; \n" rows_affected=0 rows_returned=0 elapsed=42.041µs elapsed_secs=4.2041e-5
+[2026-12-23T11:42:21Z DEBUG sqlx::query] summary="SELECT * FROM orders …" db.statement="\n\nSELECT * FROM orders LIMIT 10\n" rows_affected=0 rows_returned=10 elapsed=695.291µs elapsed_secs=0.000695291
+[2026-12-23T11:42:21Z DEBUG sqlx::query] summary="PRAGMA foreign_keys = ON; …" db.statement="\n\nPRAGMA foreign_keys = ON; \n" rows_affected=0 rows_returned=0 elapsed=21.875µs elapsed_secs=2.1875e-5
+[2026-12-23T11:42:21Z DEBUG sqlx::query] summary="SELECT * FROM users …" db.statement="\n\nSELECT * FROM users WHERE id = ?\n" rows_affected=0 rows_returned=1 elapsed=285.125µs elapsed_secs=0.000285125
+[2026-12-23T11:42:21Z DEBUG sqlx::query] summary="SELECT * FROM users …" db.statement="\n\nSELECT * FROM users WHERE id = ?\n" rows_affected=0 rows_returned=1 elapsed=187.583µs elapsed_secs=0.000187583
+[2026-12-23T11:42:21Z DEBUG sqlx::query] summary="SELECT * FROM users …" db.statement="\n\nSELECT * FROM users WHERE id = ?\n" rows_affected=0 rows_returned=1 elapsed=46.708µs elapsed_secs=4.6708e-5
+[2026-12-23T11:42:21Z DEBUG sqlx::query] summary="SELECT * FROM users …" db.statement="\n\nSELECT * FROM users WHERE id = ?\n" rows_affected=0 rows_returned=1 elapsed=47.875µs elapsed_secs=4.7875e-5
+[2026-12-23T11:42:21Z DEBUG sqlx::query] summary="SELECT * FROM users …" db.statement="\n\nSELECT * FROM users WHERE id = ?\n" rows_affected=0 rows_returned=1 elapsed=41.625µs elapsed_secs=4.1625e-5
+[2026-12-23T11:42:21Z DEBUG sqlx::query] summary="SELECT * FROM users …" db.statement="\n\nSELECT * FROM users WHERE id = ?\n" rows_affected=0 rows_returned=1 elapsed=41.625µs elapsed_secs=4.1625e-5
+EOF
+fx sx_tracing <<'EOF'
+@ESC@[2m2026-12-23T11:42:21.818487Z@ESC@[0m @ESC@[34mDEBUG@ESC@[0m @ESC@[2msqlx::query@ESC@[0m@ESC@[2m:@ESC@[0m @ESC@[3msummary@ESC@[0m@ESC@[2m=@ESC@[0m"PRAGMA foreign_keys = ON; …" @ESC@[3mdb.statement@ESC@[0m@ESC@[2m=@ESC@[0m"\n\nPRAGMA foreign_keys = ON; \n" @ESC@[3mrows_affected@ESC@[0m@ESC@[2m=@ESC@[0m0 @ESC@[3mrows_returned@ESC@[0m@ESC@[2m=@ESC@[0m0 @ESC@[3melapsed@ESC@[0m@ESC@[2m=@ESC@[0m37.375µs @ESC@[3melapsed_secs@ESC@[0m@ESC@[2m=@ESC@[0m3.7375e-5
+@ESC@[2m2026-12-23T11:42:21.819065Z@ESC@[0m @ESC@[34mDEBUG@ESC@[0m @ESC@[2msqlx::query@ESC@[0m@ESC@[2m:@ESC@[0m @ESC@[3msummary@ESC@[0m@ESC@[2m=@ESC@[0m"SELECT * FROM orders …" @ESC@[3mdb.statement@ESC@[0m@ESC@[2m=@ESC@[0m"\n\nSELECT * FROM orders LIMIT 10\n" @ESC@[3mrows_affected@ESC@[0m@ESC@[2m=@ESC@[0m0 @ESC@[3mrows_returned@ESC@[0m@ESC@[2m=@ESC@[0m10 @ESC@[3melapsed@ESC@[0m@ESC@[2m=@ESC@[0m309.666µs @ESC@[3melapsed_secs@ESC@[0m@ESC@[2m=@ESC@[0m0.000309666
+@ESC@[2m2026-12-23T11:42:21.819616Z@ESC@[0m @ESC@[34mDEBUG@ESC@[0m @ESC@[2msqlx::query@ESC@[0m@ESC@[2m:@ESC@[0m @ESC@[3msummary@ESC@[0m@ESC@[2m=@ESC@[0m"PRAGMA foreign_keys = ON; …" @ESC@[3mdb.statement@ESC@[0m@ESC@[2m=@ESC@[0m"\n\nPRAGMA foreign_keys = ON; \n" @ESC@[3mrows_affected@ESC@[0m@ESC@[2m=@ESC@[0m0 @ESC@[3mrows_returned@ESC@[0m@ESC@[2m=@ESC@[0m0 @ESC@[3melapsed@ESC@[0m@ESC@[2m=@ESC@[0m21.958µs @ESC@[3melapsed_secs@ESC@[0m@ESC@[2m=@ESC@[0m2.1958e-5
+@ESC@[2m2026-12-23T11:42:21.820050Z@ESC@[0m @ESC@[34mDEBUG@ESC@[0m @ESC@[2msqlx::query@ESC@[0m@ESC@[2m:@ESC@[0m @ESC@[3msummary@ESC@[0m@ESC@[2m=@ESC@[0m"SELECT * FROM users …" @ESC@[3mdb.statement@ESC@[0m@ESC@[2m=@ESC@[0m"\n\nSELECT * FROM users WHERE id = ?\n" @ESC@[3mrows_affected@ESC@[0m@ESC@[2m=@ESC@[0m0 @ESC@[3mrows_returned@ESC@[0m@ESC@[2m=@ESC@[0m1 @ESC@[3melapsed@ESC@[0m@ESC@[2m=@ESC@[0m249.75µs @ESC@[3melapsed_secs@ESC@[0m@ESC@[2m=@ESC@[0m0.00024975
+@ESC@[2m2026-12-23T11:42:21.820298Z@ESC@[0m @ESC@[34mDEBUG@ESC@[0m @ESC@[2msqlx::query@ESC@[0m@ESC@[2m:@ESC@[0m @ESC@[3msummary@ESC@[0m@ESC@[2m=@ESC@[0m"SELECT * FROM users …" @ESC@[3mdb.statement@ESC@[0m@ESC@[2m=@ESC@[0m"\n\nSELECT * FROM users WHERE id = ?\n" @ESC@[3mrows_affected@ESC@[0m@ESC@[2m=@ESC@[0m0 @ESC@[3mrows_returned@ESC@[0m@ESC@[2m=@ESC@[0m1 @ESC@[3melapsed@ESC@[0m@ESC@[2m=@ESC@[0m81.5µs @ESC@[3melapsed_secs@ESC@[0m@ESC@[2m=@ESC@[0m8.15e-5
+@ESC@[2m2026-12-23T11:42:21.820479Z@ESC@[0m @ESC@[34mDEBUG@ESC@[0m @ESC@[2msqlx::query@ESC@[0m@ESC@[2m:@ESC@[0m @ESC@[3msummary@ESC@[0m@ESC@[2m=@ESC@[0m"SELECT * FROM users …" @ESC@[3mdb.statement@ESC@[0m@ESC@[2m=@ESC@[0m"\n\nSELECT * FROM users WHERE id = ?\n" @ESC@[3mrows_affected@ESC@[0m@ESC@[2m=@ESC@[0m0 @ESC@[3mrows_returned@ESC@[0m@ESC@[2m=@ESC@[0m1 @ESC@[3melapsed@ESC@[0m@ESC@[2m=@ESC@[0m46.25µs @ESC@[3melapsed_secs@ESC@[0m@ESC@[2m=@ESC@[0m4.625e-5
+@ESC@[2m2026-12-23T11:42:21.820763Z@ESC@[0m @ESC@[34mDEBUG@ESC@[0m @ESC@[2msqlx::query@ESC@[0m@ESC@[2m:@ESC@[0m @ESC@[3msummary@ESC@[0m@ESC@[2m=@ESC@[0m"SELECT * FROM users …" @ESC@[3mdb.statement@ESC@[0m@ESC@[2m=@ESC@[0m"\n\nSELECT * FROM users WHERE id = ?\n" @ESC@[3mrows_affected@ESC@[0m@ESC@[2m=@ESC@[0m0 @ESC@[3mrows_returned@ESC@[0m@ESC@[2m=@ESC@[0m1 @ESC@[3melapsed@ESC@[0m@ESC@[2m=@ESC@[0m60.167µs @ESC@[3melapsed_secs@ESC@[0m@ESC@[2m=@ESC@[0m6.0167e-5
+@ESC@[2m2026-12-23T11:42:21.821070Z@ESC@[0m @ESC@[34mDEBUG@ESC@[0m @ESC@[2msqlx::query@ESC@[0m@ESC@[2m:@ESC@[0m @ESC@[3msummary@ESC@[0m@ESC@[2m=@ESC@[0m"SELECT * FROM users …" @ESC@[3mdb.statement@ESC@[0m@ESC@[2m=@ESC@[0m"\n\nSELECT * FROM users WHERE id = ?\n" @ESC@[3mrows_affected@ESC@[0m@ESC@[2m=@ESC@[0m0 @ESC@[3mrows_returned@ESC@[0m@ESC@[2m=@ESC@[0m1 @ESC@[3melapsed@ESC@[0m@ESC@[2m=@ESC@[0m43.75µs @ESC@[3melapsed_secs@ESC@[0m@ESC@[2m=@ESC@[0m4.375e-5
+@ESC@[2m2026-12-23T11:42:21.821468Z@ESC@[0m @ESC@[34mDEBUG@ESC@[0m @ESC@[2msqlx::query@ESC@[0m@ESC@[2m:@ESC@[0m @ESC@[3msummary@ESC@[0m@ESC@[2m=@ESC@[0m"SELECT * FROM users …" @ESC@[3mdb.statement@ESC@[0m@ESC@[2m=@ESC@[0m"\n\nSELECT * FROM users WHERE id = ?\n" @ESC@[3mrows_affected@ESC@[0m@ESC@[2m=@ESC@[0m0 @ESC@[3mrows_returned@ESC@[0m@ESC@[2m=@ESC@[0m1 @ESC@[3melapsed@ESC@[0m@ESC@[2m=@ESC@[0m49.875µs @ESC@[3melapsed_secs@ESC@[0m@ESC@[2m=@ESC@[0m4.9875e-5
+EOF
+fx sx_multi <<'EOF'
+[2026-12-23T11:42:21Z DEBUG sqlx::query] summary="PRAGMA foreign_keys = ON; …" db.statement="\n\nPRAGMA foreign_keys = ON; \n" rows_affected=0 rows_returned=0 elapsed=32.417µs elapsed_secs=3.2417e-5
+[2026-12-23T11:42:21Z DEBUG sqlx::query] summary="SELECT u.id, u.name, o.amount …" db.statement="\n\n\nSELECT u.id,\n       u.name,\n       o.amount\n  FROM users u\n  JOIN orders o ON o.user_id = u.id\n WHERE u.id > ?\n   AND o.amount < ?\n ORDER BY u.id\n" rows_affected=0 rows_returned=7 elapsed=392.625µs elapsed_secs=0.000392625
+EOF
+f() { echo "$TMP/sq-$1.log"; }
+
+echo ""
+echo "Test: pdlc-sqllog.sh · MyBatis"
+out="$(sq "$(f mb_n1)")"; rc=$?
+eq "MyBatis N+1 退出 1" 1 "$rc"
+has "认出 MyBatis 格式与执行次数" "（mybatis 格式）：共 7 次执行，归并为 2 种语句" "$out"
+has "N+1 嫌疑点名线程、次数、参数组数" "N+1 嫌疑：排名 1 在线程 main 里连续执行了 6 次，参数 6 组" "$out"
+has "表里有指纹" '`select id, name, email from t_user where id = ?`' "$out"
+out="$(sq "$(f mb_nested)")"; rc=$?
+eq "嵌套查询（====>）的 N+1 退出 1" 1 "$rc"
+has "嵌套查询按层配对 Preparing / Parameters" "共 7 次执行，归并为 2 种语句" "$out"
+out="$(sq "$(f mb_reuse)")"; rc=$?
+eq "REUSE 执行器只打一次 Preparing，后面的 Parameters 也算执行" 1 "$rc"
+has "REUSE：5 次都算上" "共 5 次执行" "$out"
+out="$(sq "$(f mb_batch)")"; rc=$?
+eq "BATCH 执行器（只有 Parameters、没有 Updates）不算逐条" 0 "$rc"
+has "BATCH：注明批量" "排名 1 有 3 次是批量" "$out"
+out="$(sq "$(f mb_stdout)")"; rc=$?
+eq "StdOutImpl 格式（无前缀、夹着 Columns / Row 与 SqlSession 行）也认" 1 "$rc"
+has "StdOutImpl：执行次数" "共 7 次执行，归并为 2 种语句" "$out"
+has "没有线程名时注明可能漏报" "日志里没有线程名" "$out"
+out="$(sq "$(f mb_threads)")"; rc=$?
+eq "两个线程交错、各查 3 次：按线程分开算，不报" 0 "$rc"
+hasnt "有线程名时不提示没有线程名" "日志里没有线程名" "$out"
+out="$(sq --sample 1 "$(f mb_tricky)")"
+eq "--sample：单引号转义、null、布尔、日期、BigDecimal、Long 按类型代回" "insert into t_special (str, nullable_str, flag, created_at, birth, amt, big) values ('O''Brien', NULL, true, '2026-12-23T10:11:12.345', '2026-12-23', 12345.6789, 9223372036854775807);" "$out"
+out="$(sq --sample 1 "$(f mb_in)")"
+eq "--sample：IN 列表" "select id, name, email from t_user where id in ( 1 , 2 , 3 );" "$out"
+if grep -q 'Parameters: a, (b)' "$(f mb_tricky)"; then ok "样本里有值含「, (」的参数"; else bad "样本里应有值含「, (」的参数"; fi
+# 参数个数和 ? 对不上（值里恰好有「(String), 」）：不硬代，退回带 ? 的原句并说明
+printf '%s\n' '==>  Preparing: select * from t where a = ?' '==> Parameters: x(String), y(String)' '<==      Total: 0' > "$TMP/sq-mismatch.log"
+out="$(sq --sample 1 "$TMP/sq-mismatch.log")"
+eq "参数切不准时 --sample 退回带 ? 的原句" "select * from t where a = ?;" "$out"
+has "并说明要自己换值" "参数没记在日志里（或认不出）" "$(cat "$TMP/err")"
+printf '%s\n' '==> Parameters: 1(Long)' '<==      Total: 1' > "$TMP/sq-orphan.log"
+sq "$TMP/sq-orphan.log" > /dev/null; eq "只有参数没有语句：一次都没认出，无法判定" 3 "$?"
+{ printf '%s\n' '==>  Preparing: select 1' '==> Parameters: ' '<==      Total: 1'; printf '%s\n' '==> Parameters: 1(Long)' '<==      Total: 1' | sed 's/^/[t2] x : /'; } > "$TMP/sq-part.log"
+out="$(sq "$TMP/sq-part.log")"; rc=$?
+eq "没发现嫌疑、但有读不懂的记录：无法判定" 3 "$rc"
+has "无法判定时写明原因" "只有参数没有语句 1 条" "$out"
+
+echo ""
+echo "Test: pdlc-sqllog.sh · Hibernate"
+out="$(sq "$(f h6_n1)")"; rc=$?
+eq "Hibernate 6 N+1 退出 1" 1 "$rc"
+has "Hibernate 6：执行次数与语句种数" "（hibernate 格式）：共 8 次执行，归并为 3 种语句" "$out"
+out="$(sq --sample 1 "$(f h6_tricky)")"
+eq "Hibernate 6 绑定行（(1:NUMERIC) <- [x]）代回" "insert into t_special (amt,big,birth,created_at,flag,nullable_str,str,id) values (12345.6789,9223372036854775807,'2026-12-23','2026-12-23T10:11:12.345',true,NULL,'O''Brien',default);" "$out"
+out="$(sq --sample 1 "$(f h5_tricky)")"
+eq "Hibernate 5 绑定行（[1] as [NUMERIC] - [x]）代回" "insert into t_special (id, amt, big, birth, created_at, flag, nullable_str, str) values (default, 12345.6789, 9223372036854775807, '2026-12-23', '2026-12-23T10:11:12.345', true, NULL, 'O''Brien');" "$out"
+out="$(sq "$(f h6_native)")"
+has "native query 的多行语句接在一起" "共 2 次执行，归并为 2 种语句" "$out"
+out="$(sq --sample 1 "$(f h6_native)"; sq --sample 2 "$(f h6_native)")"
+has "多行语句代回参数后保留换行" " where o.user_id = 1" "$out"
+sq "$(f h6_threads)" > /dev/null; eq "Hibernate 两个线程各查 3 次：不报" 0 "$?"
+out="$(sq "$(f show_n1)")"; rc=$?
+eq "只开 show-sql（没有参数）也能报 N+1" 1 "$rc"
+has "show-sql：注明日志没记参数" "日志没记参数" "$out"
+out="$(sq "$(f showfmt_n1)")"; rc=$?
+eq "show-sql + format_sql 的多行语句" 1 "$rc"
+has "format_sql：多行语句归成一行指纹" '`select u1_0.id, u1_0.email, u1_0.name from t_user u1_0 where u1_0.id=?`' "$out"
+sq --sample 1 "$(f show_n1)" > /dev/null
+has "没有参数时 --sample 提示自己换值" "把 ? / %s 换成真实值" "$(cat "$TMP/err")"
+
+echo ""
+echo "Test: pdlc-sqllog.sh · p6spy"
+out="$(sq "$(f p6_n1)")"; rc=$?
+eq "p6spy N+1 退出 1" 1 "$rc"
+has "p6spy：执行次数" "（p6spy 格式）：共 7 次执行，归并为 2 种语句" "$out"
+out="$(sq --sample 1 "$(f p6_tricky)")"
+has "p6spy：--sample 用代好参数的那一半" "values ('O''Brien', NULL, true," "$out"
+# 语句里有 ||（PostgreSQL 字符串拼接）时，按两半指纹相同来切
+printf '%s\n' "1798027039590|2|statement|connection 0|url jdbc:p6spy:postgresql://db/app|select a || ? from t where id = ?|select a || 'x' from t where id = 7" > "$TMP/sq-p6pipe.log"
+out="$(sq --sample 1 "$TMP/sq-p6pipe.log")"
+eq "p6spy：语句里有 || 也切得开" "select a || 'x' from t where id = 7;" "$out"
+out="$(sq "$TMP/sq-p6pipe.log")"
+has "p6spy：耗时列取第二段" "| 1 | 1 | 1 | 1 | 2.000 |" "$out"
+
+echo ""
+echo "Test: pdlc-sqllog.sh · Django"
+out="$(sq "$(f dj_n1)")"; rc=$?
+eq "Django N+1 退出 1" 1 "$rc"
+has "Django：执行次数" "（django 格式）：共 7 次执行，归并为 2 种语句" "$out"
+out="$(sq --sample 1 "$(f dj_multi)")"
+eq "Django 多行语句（; args= 在最后一行）" "SELECT o.id,
+       u.name
+  FROM orders o
+  JOIN users u ON u.id = o.user_id
+ WHERE o.total > 50
+ ORDER BY o.id;" "$out"
+out="$(sq "$(f dj_batch)")"
+has "Django executemany 算批量" "有 1 次是批量" "$out"
+out="$(sq --sample 1 "$(f dj_pg)")"
+has "Django（PostgreSQL）参数已内联，原句照用" "VALUES ('O''Brien', NULL, true, '2026-12-23 10:30:45.123456+00:00'::timestamptz" "$out"
+sq "$(f dj_thread)" > /dev/null; eq "Django 带线程名的格式：按线程分开" 0 "$?"
+
+echo ""
+echo "Test: pdlc-sqllog.sh · SQLAlchemy"
+out="$(sq "$(f sa_n1)")"; rc=$?
+eq "SQLAlchemy N+1 退出 1" 1 "$rc"
+has "SQLAlchemy：BEGIN (implicit) 不算语句" "（sqlalchemy 格式）：共 7 次执行，归并为 2 种语句" "$out"
+out="$(sq --sample 1 "$(f sa_multi)")"
+has "SQLAlchemy 多行语句 + 元组参数代回" " WHERE o.total > 50" "$out"
+out="$(sq "$(f sa_batch)")"
+has "SQLAlchemy executemany（参数是列表）与 insertmanyvalues 算批量" "批量执行：排名 1 有 3 次" "$out"
+sq --sample 1 "$(f sa_pg)" > /dev/null
+has "SQLAlchemy 截断的长语句：说明没法还原" "在日志里就被截断了" "$(cat "$TMP/err")"
+printf '%s\n' "2026-12-23 20:04:43,723 INFO sqlalchemy.engine.Engine SELECT users.id FROM users WHERE users.id = %(pk_1)s::INTEGER AND users.name = %(n)s" \
+    "2026-12-23 20:04:43,723 INFO sqlalchemy.engine.Engine [generated in 0.00011s] {'pk_1': 7, 'n': \"O'Brien\"}" > "$TMP/sq-sadict.log"
+out="$(sq --sample 1 "$TMP/sq-sadict.log")"
+eq "SQLAlchemy + psycopg 的字典参数按键代回" "SELECT users.id FROM users WHERE users.id = 7::INTEGER AND users.name = 'O''Brien';" "$out"
+
+echo ""
+echo "Test: pdlc-sqllog.sh · GORM"
+out="$(sq "$(f gm_n1)")"; rc=$?
+eq "GORM N+1 退出 1" 1 "$rc"
+has "GORM：参数内联时按 SQL 原文区分参数组（样本里 id=1 查了两次）" "连续执行了 6 次，参数 5 组" "$out"
+out="$(sq "$(f gm_ansi)")"; rc=$?
+eq "GORM 默认彩色输出（ANSI）也认" 1 "$rc"
+has "GORM 彩色：执行次数" "（gorm 格式）：共 7 次执行" "$out"
+out="$(sq --sample 1 "$(f gm_multi)")"
+has "GORM 多行 Raw SQL 接在一起" " WHERE u.id > 2" "$out"
+out="$(sq "$(f gm_tricky)")"
+has "GORM 双引号字符串（含单引号、\"\" 转义）归成同一指纹" '`select * from `users` where name = ?`' "$out"
+out="$(sq "$(f gm_slow)")"
+has "GORM SLOW SQL 标题行：耗时取内容行" "1758.642" "$out"
+
+echo ""
+echo "Test: pdlc-sqllog.sh · sqlx"
+out="$(sq "$(f sx_n1)")"; rc=$?
+eq "sqlx N+1 退出 1（中间夹着新连接的 PRAGMA 也连得上）" 1 "$rc"
+has "sqlx：不记参数" "日志没记参数" "$out"
+out="$(sq "$(f sx_tracing)")"; rc=$?
+eq "sqlx 的 tracing 格式（ANSI）也认" 1 "$rc"
+out="$(sq --sample 2 "$(f sx_multi)" 2>/dev/null)"
+eq "sqlx：db.statement 的转义还原成多行" "SELECT u.id,
+       u.name,
+       o.amount
+  FROM users u
+  JOIN orders o ON o.user_id = u.id
+ WHERE u.id > ?
+   AND o.amount < ?
+ ORDER BY u.id;" "$out"
+
+echo ""
+echo "Test: pdlc-sqllog.sh · 门槛、认不出与用错"
+sq --min 7 "$(f mb_n1)" > /dev/null; eq "--min 7：连续 6 次不算" 0 "$?"
+sq --min 1 "$(f mb_n1)" > /dev/null; eq "--min 1 拒绝" 2 "$?"
+sq --sample 9 "$(f mb_n1)" > /dev/null; eq "--sample 超出语句种数退出 1" 1 "$?"
+printf 'hello\nworld\n' > "$TMP/sq-none.log"
+sq "$TMP/sq-none.log" > /dev/null; eq "认不出的日志：无法判定" 3 "$?"
+: > "$TMP/sq-empty.log"
+sq "$TMP/sq-empty.log" > /dev/null; eq "空文件：无法判定" 3 "$?"
+sq "$(f mb_n1)" "$(f dj_n1)" > /dev/null; eq "不同格式的文件混着给退出 2" 2 "$?"
+cat "$(f mb_n1)" "$(f p6_n1)" > "$TMP/sq-two.log"
+sq "$TMP/sq-two.log" > /dev/null; eq "同一个文件里有两种格式：要求 --format" 2 "$?"
+out="$(sq --format mybatis "$TMP/sq-two.log")"
+has "--format 指定后只按那种读" "（mybatis 格式）：共 7 次执行" "$out"
+sq --format nope "$(f mb_n1)" > /dev/null; eq "--format 不认识的值退出 2" 2 "$?"
+before="$(cksum "$(f mb_n1)")"; sq "$(f mb_n1)" > /dev/null
+eq "只读：日志文件不变" "$before" "$(cksum "$(f mb_n1)")"
+# 指纹规则要和 pdlc-slowlog.sh 一致：fp() 及其辅助函数是拷过去的，改一处要两处一起改
+fpdef() { awk '/^    # 标识符字符/{p=1} p{print} p && /^        return s$/{getline; print; exit}' "$1"; }
+eq "指纹函数与 pdlc-slowlog.sh 逐字一致" "$(fpdef "$SL")" "$(fpdef "$SQ")"
+
+echo ""
+echo "Test: pdlc-sqllog.sh · 日志没记参数、续行吞日志、多线程交错"
+# 只开 org.hibernate.SQL、没开参数绑定 TRACE（最常见的配置）：是「没记参数」，不是「参数都相同」
+grep -v 'binding parameter' "$(f h6_n1)" > "$TMP/sq-h6nobind.log"
+out="$(sq "$TMP/sq-h6nobind.log")"; rc=$?
+eq "Hibernate 没开参数绑定日志：照样报 N+1" 1 "$rc"
+has "Hibernate 没开参数绑定日志：注明日志没记参数" "日志没记参数" "$out"
+# logback 默认格式以时刻开头（不是日期），每条 SQL 后面跟一行应用日志：不能拼进语句
+cat > "$TMP/sq-hhmm.log" <<'EOF'
+20:42:56.137 [main] DEBUG org.hibernate.SQL - select p1_0.id,p1_0.name from t_pet p1_0 where p1_0.name=?
+20:42:56.164 [main] INFO  demo.Runner - checked pet of alice
+20:42:56.165 [main] DEBUG org.hibernate.SQL - select p1_0.id,p1_0.name from t_pet p1_0 where p1_0.name=?
+20:42:56.165 [main] INFO  demo.Runner - checked pet of bob
+20:42:56.166 [main] DEBUG org.hibernate.SQL - select p1_0.id,p1_0.name from t_pet p1_0 where p1_0.name=?
+20:42:56.166 [main] INFO  demo.Runner - checked pet of carol
+20:42:56.167 [main] DEBUG org.hibernate.SQL - select p1_0.id,p1_0.name from t_pet p1_0 where p1_0.name=?
+	at demo.Runner.check(Runner.java:42)
+20:42:56.167 [main] DEBUG org.hibernate.SQL - select p1_0.id,p1_0.name from t_pet p1_0 where p1_0.name=?
+{"level":"info","msg":"checked pet of erin"}
+EOF
+out="$(sq "$TMP/sq-hhmm.log")"; rc=$?
+eq "以时刻开头的日志、语句后面夹着应用日志 / 堆栈 / JSON：不拼进语句" 1 "$rc"
+has "夹着应用日志时仍归成一种语句" "共 5 次执行，归并为 1 种语句" "$out"
+out="$(sq --sample 1 "$TMP/sq-hhmm.log" 2>/dev/null)"
+eq "--sample 不带应用日志" "select p1_0.id,p1_0.name from t_pet p1_0 where p1_0.name=?;" "$out"
+head -1 "$TMP/sq-hhmm.log" > "$TMP/sq-one.log"     # 文件最后一行就是语句：下一个文件的分隔符不能接到它后面
+if sq --sample 1 "$TMP/sq-one.log" "$TMP/sq-one.log" 2>/dev/null | od -c | grep -q '035'; then bad "文件分隔符不应进到语句里"; else ok "文件分隔符不进语句"; fi
+# GORM 开了 ParameterizedQueries：语句里是 ?、不带参数
+sed 's/WHERE id = [0-9]*/WHERE id = ?/' "$(f gm_n1)" > "$TMP/sq-gmpq.log"
+sq "$TMP/sq-gmpq.log" > /dev/null; eq "GORM 参数化日志（不带参数）：照样报 N+1" 1 "$?"
+# GORM 后面接 logrus 的日志行：不拼进语句
+awk '{ print } /^\[[0-9.]+ms\]/ { print "time=\"2026-12-23T19:40:25+08:00\" level=info msg=\"loaded\" user=u" NR }' "$(f gm_n1)" > "$TMP/sq-gmlogrus.log"
+out="$(sq "$TMP/sq-gmlogrus.log")"; rc=$?
+eq "GORM 后面夹着 logrus 日志：照样报 N+1" 1 "$rc"
+has "GORM 夹着 logrus 日志：语句种数不变" "共 7 次执行，归并为 2 种语句" "$out"
+# SQLAlchemy hide_parameters=True
+sed -E 's/(\[generated in [^]]*\]|\[cached since [^]]*\]) .*/\1 [SQL parameters hidden due to hide_parameters=True]/' "$(f sa_n1)" > "$TMP/sq-sahide.log"
+if grep -q 'parameters hidden' "$TMP/sq-sahide.log"; then ok "造出了 hide_parameters 的日志"; else bad "应造出 hide_parameters 的日志"; fi
+out="$(sq "$TMP/sq-sahide.log")"; rc=$?
+eq "SQLAlchemy hide_parameters：照样报 N+1，不当成批量" 1 "$rc"
+hasnt "SQLAlchemy hide_parameters：不算批量" "批量执行" "$out"
+# SQLAlchemy echo="debug"：Row / Col 是结果行，不是语句
+{ echo "2026-12-23 20:47:45,694 INFO sqlalchemy.engine.Engine select id, uid from o"
+  echo "2026-12-23 20:47:45,694 INFO sqlalchemy.engine.Engine [generated in 0.00009s] ()"
+  for i in 1 2 3 4 5 6; do
+    echo "2026-12-23 20:47:45,695 INFO sqlalchemy.engine.Engine select id from o where uid = ?"
+    echo "2026-12-23 20:47:45,695 INFO sqlalchemy.engine.Engine [cached since 0.0004s ago] ($i,)"
+    echo "2026-12-23 20:47:45,695 DEBUG sqlalchemy.engine.Engine Col ('id',)"
+    echo "2026-12-23 20:47:45,695 DEBUG sqlalchemy.engine.Engine Row ($i,)"
+    echo "2026-12-23 20:47:45,695 DEBUG sqlalchemy.engine.Engine Row ($((i + 10)),)"
+  done; } > "$TMP/sq-sadebug.log"
+out="$(sq "$TMP/sq-sadebug.log")"; rc=$?
+eq "SQLAlchemy echo=debug：结果行不算语句，N+1 照报" 1 "$rc"
+has "SQLAlchemy echo=debug：只有两种语句" "共 7 次执行，归并为 2 种语句" "$out"
+# 没有线程名、两个线程交错：配对不可信，判无法判定；带线程名就各配各的
+{ for i in 1 2 3 4 5 6; do
+    echo "==>  Preparing: select id from t_user where id = ?"; echo "==> Parameters: $i(Long)"
+    echo "==>  Preparing: select id from t_order where uid = ?"; echo "<==      Total: 1"
+    echo "==> Parameters: $((i + 100))(Long)"; echo "<==      Total: 1"; done; } > "$TMP/sq-mbstag.log"
+out="$(sq "$TMP/sq-mbstag.log")"; rc=$?
+eq "MyBatis 没有线程名、两线程交错：无法判定" 3 "$rc"
+has "交错时要求加上线程名" "加上线程名" "$out"
+sq --sample 1 "$TMP/sq-mbstag.log" > /dev/null; eq "交错时 --sample 也不给可能配错的原句" 3 "$?"
+awk '/t_user/ { t = "[A] " } /t_order/ { t = "[B] " } /Parameters: [0-9](\(|$)/ { t = "[A] " } /Parameters: 1[0-9][0-9]/ { t = "[B] " }
+     /Total/ { n++; t = (n % 2) ? "[A] " : "[B] " } { print t $0 }' "$TMP/sq-mbstag.log" > "$TMP/sq-mbstagth.log"
+out="$(sq "$TMP/sq-mbstagth.log")"; rc=$?
+eq "带线程名的交错：各配各的，两条都报" 1 "$rc"
+has "带线程名的交错：t_user 6 次连续" "在线程 A 里连续执行了 6 次，参数 6 组" "$out"
+has "带线程名的交错：t_order 6 次连续" "在线程 B 里连续执行了 6 次，参数 6 组" "$out"
+printf '%s\n' "2026-12-23 20:00:00,001 INFO sqlalchemy.engine.Engine select * from u where name = ?" \
+    "2026-12-23 20:00:00,001 INFO sqlalchemy.engine.Engine select * from o where st = ?" \
+    "2026-12-23 20:00:00,002 INFO sqlalchemy.engine.Engine [generated in 0.0001s] ('S0',)" \
+    "2026-12-23 20:00:00,002 INFO sqlalchemy.engine.Engine [generated in 0.0001s] (2,)" > "$TMP/sq-sathr.log"
+sq "$TMP/sq-sathr.log" > /dev/null; eq "SQLAlchemy 没有线程名、语句和参数交错：无法判定" 3 "$?"
+sed -e '1s/INFO /INFO [T1] /' -e '3s/INFO /INFO [T1] /' -e '2s/INFO /INFO [T2] /' -e '4s/INFO /INFO [T2] /' "$TMP/sq-sathr.log" > "$TMP/sq-sathr2.log"
+out="$(sq --sample 1 "$TMP/sq-sathr2.log"; sq --sample 2 "$TMP/sq-sathr2.log")"
+has "SQLAlchemy 带线程名：参数配回自己的语句（字符串）" "select * from u where name = 'S0';" "$out"
+has "SQLAlchemy 带线程名：参数配回自己的语句（数字）" "select * from o where st = 2;" "$out"
+# p6spy 的 connection N 不能当线程：P6DataSource 包在连接池外层时每取一次连接换一个编号
+{ for i in 1 2 3 4 5 6; do
+    echo "1798027039588|0|statement|connection $i|url jdbc:p6spy:h2:mem:demo|select * from t_user where id = ?|select * from t_user where id = $i"; done; } > "$TMP/sq-p6conn.log"
+sq "$TMP/sq-p6conn.log" > /dev/null; eq "p6spy 每条语句换一个 connection 编号：照样报 N+1" 1 "$?"
+# sqlx 短语句（不超过 4 个词）的 db.statement 是空的，完整语句在 summary 里
+for i in 1 2 3 4 5 6; do echo '[2026-12-23T11:42:21Z DEBUG sqlx::query] summary="INSERT INTO t VALUES($1,$2)" db.statement="" rows_affected=1 rows_returned=0 elapsed=42.041µs elapsed_secs=4.2041e-5'; done > "$TMP/sq-sxshort.log"
+out="$(sq "$TMP/sq-sxshort.log")"; rc=$?
+eq "sqlx 短语句：从 summary 取语句，循环插入照报" 1 "$rc"
+has "sqlx 短语句：报成循环逐条写入" "循环逐条写入" "$out"
+
+# Hibernate 没有线程名、native query 跨多行、没开参数绑定：续行要接上，参数记「没记」
+for i in 1 2 3 4 5 6; do printf '%s\n' "2026-12-23 20:00:0$i.001 DEBUG org.hibernate.SQL - select u.id," "       u.name" "  from t_user u" " where u.id=?"; done > "$TMP/sq-h6ml.log"
+out="$(sq "$TMP/sq-h6ml.log")"; rc=$?
+eq "Hibernate 没有线程名的多行语句：续行接上、照样报 N+1" 1 "$rc"
+has "Hibernate 没有线程名的多行语句：指纹是整条语句" '`select u.id, u.name from t_user u where u.id=?`' "$out"
+# PostgreSQL 的 '\'（不是转义）让按 MySQL 规则数出的 ? 个数为 0：没有绑定行时照样记「没记参数」
+for i in 1 2 3 4 5 6; do printf '%s\n' "2026-12-23T20:00:00.001+08:00 DEBUG 1 --- [main] org.hibernate.SQL : select replace(f.path, '\\', '/') from t_file f where f.owner_id = ?" \
+    "2026-12-23T20:00:00.001+08:00 TRACE 1 --- [main] org.hibernate.orm.jdbc.bind : binding parameter (1:BIGINT) <- [$i]"; done > "$TMP/sq-pgbs.log"
+sq "$TMP/sq-pgbs.log" > /dev/null; eq "语句里有 PostgreSQL 的 '\\'（数出的 ? 个数和绑定行对不上）：按绑定的值区分参数" 1 "$?"
+sq --sample 1 "$TMP/sq-pgbs.log" > /dev/null
+has "个数对不上时不代回、提示自己换值" "参数没记在日志里（或认不出）" "$(cat "$TMP/err")"
+# MyBatis 没有线程名：另一个线程的 Preparing 插在 Preparing 和 Parameters 之间
+{ for i in 1 2 3 4 5 6; do printf '%s\n' "==>  Preparing: select id from t_user where id = ?" "==>  Preparing: select v from t_config where k = ?" \
+    "==> Parameters: $i(Long)" "<==      Total: 1" "==> Parameters: k$i(String)" "<==      Total: 1"; done; } > "$TMP/sq-mbprep2.log"
+sq "$TMP/sq-mbprep2.log" > /dev/null; eq "MyBatis 两条 Preparing 紧挨着（没有线程名）：无法判定" 3 "$?"
+# MyBatis 中途截取的日志：开头的孤儿结果行不当成交错
+{ echo "<==      Total: 1"; cat "$(f mb_stdout)"; } > "$TMP/sq-mbcut.log"
+sq "$TMP/sq-mbcut.log" > /dev/null; eq "日志从中间截取、开头有孤儿结果行：照样报 N+1" 1 "$?"
+# REUSE 执行器交替执行两条语句：第二轮起不再打 Preparing，按占位符个数和参数类型找回是哪一条
+{ printf '%s\n' "==>  Preparing: select id from t_user where id = ?" "==> Parameters: 1(Long)" "<==      Total: 1" \
+    "==>  Preparing: select v from t_config where k = ?" "==> Parameters: a(String)" "<==      Total: 1"
+  for i in 2 3 4 5 6; do printf '%s\n' "==> Parameters: $i(Long)" "<==      Total: 1" "==> Parameters: a(String)" "<==      Total: 1"; done; } > "$TMP/sq-mbreuse2.log"
+out="$(sq "$TMP/sq-mbreuse2.log")"; rc=$?
+eq "REUSE 交替执行：按参数类型配回，N+1 照报" 1 "$rc"
+has "REUSE 交替执行：t_user 6 次 6 组参数" "连续执行了 6 次，参数 6 组（\`select id from t_user where id = ?\`）" "$out"
+out="$(sq --sample 2 "$TMP/sq-mbreuse2.log")"
+eq "REUSE 交替执行：t_config 的原句代的是字符串" "select v from t_config where k = 'a';" "$out"
+sed 's/where k = ?/where uid = ?/; s/a(String)/7(Long)/' "$TMP/sq-mbreuse2.log" > "$TMP/sq-mbreuse3.log"
+out="$(sq "$TMP/sq-mbreuse3.log")"; rc=$?
+eq "REUSE 交替执行、两条语句参数类型一样：分不清，无法判定" 3 "$rc"
+has "REUSE 分不清时写明原因" "REUSE 执行器交替执行几条语句" "$out"
+# GORM + PostgreSQL 开 ParameterizedQueries：占位符是 $1
+for i in 1 2 3 4 5 6; do printf '\n%s\n%s\n' "2026/12/23 19:40:25 /home/dev/app/main.go:80" '[0.071ms] [rows:1] SELECT * FROM "users" WHERE id = $1'; done > "$TMP/sq-gmpg.log"
+sq "$TMP/sq-gmpg.log" > /dev/null; eq "GORM 的 \$1 占位符：没记参数，照样报 N+1" 1 "$?"
+# GORM 后面跟着程序自己的普通输出（不像日志，也不像 SQL）：不拼进语句
+awk 'BEGIN { split("alice bob carol dave erin frank grace", nm, " ") } { print } /^\[[0-9.]+ms\]/ { print "loaded order of " nm[++i] }' "$(f gm_n1)" > "$TMP/sq-gmprint.log"
+sq "$TMP/sq-gmprint.log" > /dev/null; eq "GORM 后面跟着程序的普通输出：照样报 N+1" 1 "$?"
+# GORM 的 Raw SQL 里有空行：后半段接不上，要说出来
+for i in 1 2 3 4 5 6; do printf '\n%s\n%s\n%s\n\n%s\n' "2026/12/23 19:40:25 /home/dev/app/main.go:91" "[0.040ms] [rows:1] SELECT u.id, u.name" "FROM users u" "WHERE u.id = $i"; done > "$TMP/sq-gmblank.log"
+out="$(sq "$TMP/sq-gmblank.log")"; rc=$?
+eq "GORM 语句中间有空行：无法判定" 3 "$rc"
+has "GORM 语句中间有空行：写明原因" "GORM 语句中间有空行" "$out"
+# Hibernate 日志格式「[%thread] %-5level …」：应用日志行也要认出来
+for n in alice bob carol dave erin frank; do printf '%s\n' "[main] DEBUG org.hibernate.SQL - select u.id from t_user u where u.id=?" "[main] INFO  com.example.Svc - loaded $n"; done > "$TMP/sq-h6lvl.log"
+out="$(sq "$TMP/sq-h6lvl.log")"; rc=$?
+eq "「[线程] 级别」开头的应用日志不拼进语句" 1 "$rc"
+has "「[线程] 级别」格式：只有一种语句" "共 6 次执行，归并为 1 种语句" "$out"
+# show-sql 与 org.hibernate.SQL 同时开着：同一次执行记两遍，只认一路
+# Hibernate 先写 org.hibernate.SQL 日志、再往 stdout 打「Hibernate: 」
+awk '{ print } /org\.hibernate\.SQL/ { s = $0; sub(/.*org\.hibernate\.SQL[^:]*: /, "", s); print "Hibernate: " s }' "$(f h6_n1)" > "$TMP/sq-h6both.log"
+out="$(sq "$TMP/sq-h6both.log")"
+has "show-sql 与 org.hibernate.SQL 同时开：次数不翻倍" "共 8 次执行，归并为 3 种语句" "$out"
+sq --sample 1 "$TMP/sq-h6both.log" > "$TMP/sq-h6both.out" 2>&1
+hasnt "show-sql 与 org.hibernate.SQL 同时开：参数照样代回" "参数没记在日志里" "$(cat "$TMP/sq-h6both.out")"
+# SQLAlchemy：长参数只显示首尾，显示出来的部分一样：不能当成参数相同
+for i in 1 2 3 4 5 6; do printf '%s\n' "2026-12-23 19:59:56,797 INFO sqlalchemy.engine.Engine INSERT INTO mail (body) VALUES (?)" \
+    "2026-12-23 19:59:56,797 INFO sqlalchemy.engine.Engine [cached since 0.001s ago] ('<html><p>Dear ... (431 characters truncated) ... reply.</p></html>',)"; done > "$TMP/sq-satrunc.log"
+out="$(sq "$TMP/sq-satrunc.log")"; rc=$?
+eq "SQLAlchemy 截断的长参数：按没记参数算，循环插入照报" 1 "$rc"
+# SQLAlchemy AUTOCOMMIT 的 BEGIN / COMMIT 写法不是语句；logging.basicConfig 的默认格式也认
+printf '%s\n' "INFO:sqlalchemy.engine.Engine:BEGIN (implicit; DBAPI should not BEGIN due to autocommit mode)" \
+    "INFO:sqlalchemy.engine.Engine:select 1" "INFO:sqlalchemy.engine.Engine:[raw sql] ()" \
+    "INFO:sqlalchemy.engine.Engine:COMMIT using DBAPI connection.commit(), has no effect due to autocommit mode" > "$TMP/sq-saauto.log"
+out="$(sq "$TMP/sq-saauto.log")"; rc=$?
+eq "AUTOCOMMIT 的 BEGIN / COMMIT 不算语句、basicConfig 格式也认" 0 "$rc"
+has "AUTOCOMMIT：只有 1 次执行" "共 1 次执行，归并为 1 种语句" "$out"
+echo ""
+echo "Test: pdlc-sqllog.sh · 代回参数的边角"
+printf '%s\n' "2026-12-23T20:42:30.580+08:00 DEBUG 1 --- [main] org.hibernate.SQL : select p1_0.id from t_pet p1_0 where p1_0.kind=? and p1_0.age=?" \
+    "2026-12-23T20:42:30.583+08:00 TRACE 1 --- [main] org.hibernate.orm.jdbc.bind : binding parameter (1:TINYINT) <- [DOG]" \
+    "2026-12-23T20:42:30.583+08:00 TRACE 1 --- [main] org.hibernate.orm.jdbc.bind : binding parameter (2:INTEGER) <- [3]" > "$TMP/sq-enum.log"
+out="$(sq --sample 1 "$TMP/sq-enum.log")"
+eq "类型是数字、值却是名字（枚举）：加引号" "select p1_0.id from t_pet p1_0 where p1_0.kind='DOG' and p1_0.age=3;" "$out"
+printf '%s\n' "==>  Preparing: select * from t where a = 'it\\'s ?' and b = ?" '==> Parameters: 5(Integer)' '<==      Total: 1' > "$TMP/sq-bsq.log"
+out="$(sq --sample 1 "$TMP/sq-bsq.log")"
+eq "引号里反斜杠转义的 ? 不算占位符" "select * from t where a = 'it\\'s ?' and b = 5;" "$out"
+printf '%s\n' '==>  Preparing: select * from t where p = ?' '==> Parameters: C:\temp(String)' '<==      Total: 1' > "$TMP/sq-bsv.log"
+out="$(sq --sample 1 "$TMP/sq-bsv.log" 2>/dev/null)"
+eq "值里有反斜杠（MySQL / PostgreSQL 读法不同）：不代回" "select * from t where p = ?;" "$out"
+printf '%s\n' "2026-12-23 20:39:26,775 INFO sqlalchemy.engine.Engine select * from u where name = ?" \
+    "2026-12-23 20:39:26,775 INFO sqlalchemy.engine.Engine [generated in 0.00004s] ('xxxxxxxxxx ... (103 characters truncated) ... xx1',)" > "$TMP/sq-salong.log"
+out="$(sq --sample 1 "$TMP/sq-salong.log" 2>/dev/null)"
+eq "SQLAlchemy 截断的长参数：不代回" "select * from u where name = ?;" "$out"
+printf '%s\n' "2026-12-23 20:05:15,641 INFO sqlalchemy.engine.Engine SELECT '100%%', %(p)s, %(a)s, %(b)s, %(c)s" \
+    "2026-12-23 20:05:15,641 INFO sqlalchemy.engine.Engine [generated in 0.00261s] {'p': 1, 'a': datetime.datetime(2026, 12, 23, 10, 30, 45, tzinfo=datetime.timezone(datetime.timedelta(seconds=28800))), 'b': datetime.datetime(2026, 12, 23, 10, 30, 45, 5, tzinfo=datetime.timezone(datetime.timedelta(days=-1, seconds=68400))), 'c': datetime.datetime(2026, 12, 23, 1, 2, 3, tzinfo=datetime.timezone.utc)}" > "$TMP/sq-satz.log"
+out="$(sq --sample 1 "$TMP/sq-satz.log")"
+eq "pyformat 的 %% 还原、时区写成 ±HH:MM" "SELECT '100%', 1, '2026-12-23 10:30:45+08:00', '2026-12-23 10:30:45.000005-05:00', '2026-12-23 01:02:03+00:00';" "$out"
+printf '%s\n' "2026-12-23 20:05:15,641 INFO sqlalchemy.engine.Engine SELECT %(a)s" \
+    "2026-12-23 20:05:15,641 INFO sqlalchemy.engine.Engine [generated in 0.00261s] {'a': datetime.datetime(2026, 12, 23, 10, 30, 45, tzinfo=zoneinfo.ZoneInfo(key='Asia/Shanghai'))}" > "$TMP/sq-sazone.log"
+out="$(sq --sample 1 "$TMP/sq-sazone.log" 2>/dev/null)"
+eq "认不出的时区（ZoneInfo）：不代回" "SELECT %(a)s;" "$out"
+printf '%s\n' "2026-12-23T19:58:53.860+08:00 DEBUG 1 --- [main] org.hibernate.SQL : update t_note set body=? where id=?" \
+    "2026-12-23T19:58:53.861+08:00 TRACE 1 --- [main] org.hibernate.orm.jdbc.bind : binding parameter (1:VARCHAR) <- [first line" "second line]" \
+    "2026-12-23T19:58:53.861+08:00 TRACE 1 --- [main] org.hibernate.orm.jdbc.bind : binding parameter (2:BIGINT) <- [7]" > "$TMP/sq-h6mlv.log"
+out="$(sq --sample 1 "$TMP/sq-h6mlv.log" 2>/dev/null)"
+eq "绑定值里有换行（只看得到第一行）：不代回" "update t_note set body=? where id=?;" "$out"
+printf '%s\n' "2026-12-23 19:59:56,797 INFO sqlalchemy.engine.Engine SELECT users.id FROM users WHERE users.id = :id_1" \
+    "2026-12-23 19:59:56,797 INFO sqlalchemy.engine.Engine [cached since 0.001s ago] {'id_1': 1}" > "$TMP/sq-sanamed.log"
+sq --sample 1 "$TMP/sq-sanamed.log" > /dev/null
+has ":name 风格的占位符代不回去：提示自己换值" "参数没记在日志里（或认不出）" "$(cat "$TMP/err")"
+# 大 IN 列表：代回是线性的（以前 4 万个参数要一分多钟）
+awk 'BEGIN { n = 20000; q = ""; p = ""; for (i = 1; i <= n; i++) { q = q (i > 1 ? "," : "") "?"; p = p (i > 1 ? ", " : "") i "(Long)" }
+             print "==>  Preparing: select * from t where id in (" q ")"; print "==> Parameters: " p; print "<==      Total: 0" }' > "$TMP/sq-bigin.log"
+t0=$SECONDS; out="$(sq --sample 1 "$TMP/sq-bigin.log" | tail -c 14)"; dt=$((SECONDS - t0))
+eq "2 万个参数的 IN 列表照样代回" "19999,20000);" "$out"
+if [ "$dt" -le 30 ]; then ok "2 万个参数的 IN 列表 30 秒内跑完（${dt}s）"; else bad "2 万个参数的 IN 列表跑了 ${dt}s"; fi
+
 # ───────────────────────── pdlc-explain.sh ─────────────────────────
 EX=bin/pdlc-explain.sh
 explain() { "$BASH_BIN" "$EX" "$@" 2>"$TMP/err"; }

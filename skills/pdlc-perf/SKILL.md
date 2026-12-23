@@ -62,6 +62,11 @@ terminal_state: null
      跑 `bash <本 skill 目录>/scripts/pdlc-locks.sh <文件>...`。它列出死锁双方的语句与持有 / 等待的锁、ACTIVE 超过 10 秒的长事务（`--long-tx-sec` 可调）和锁等待，
      只在看得出依据时给建议（加锁顺序相反、条件列疑似没有索引导致锁范围过大、先查后插的间隙锁、事务里夹着外部调用、外键列没有索引、改表结构等表锁）。
      改完后在同样的并发下复现一次、再导一次，前后两次的输出都贴进报告。`scripts/pdlc-locks.sh` 退出 3 是「认不出格式」，不是没问题
+   - 接口慢、单条 SQL 却都不慢（疑似 N+1 或循环里逐条写库）：打开应用自己的 SQL 日志（MyBatis mapper 包设 DEBUG、Hibernate `org.hibernate.SQL` 加参数绑定 TRACE、
+     p6spy、Django `django.db.backends`、SQLAlchemy `echo`、GORM `logger.Info`、sqlx `RUST_LOG=sqlx=debug`），把慢的那个请求走一次，
+     跑 `bash <本 skill 目录>/scripts/pdlc-sqllog.sh <日志>`。它按指纹统计每条语句执行了几次，点名同一线程里换着参数连续执行 5 次以上的语句（`--min` 可调）：
+     查询是 N+1，写入是循环逐条写。`scripts/pdlc-sqllog.sh` 退出 1 = 有嫌疑，3 = 无法判定（不是没问题）。要 EXPLAIN 某一名时用 `--sample <排名>` 取出参数已代回的原句；
+     原句带真实参数值，报告里只写排名和指纹。改完后把同一个请求再走一次、再跑一次，前后两次的输出都贴进报告
    - 加索引、改表结构要写成迁移，走 `/pdlc-db-migrate`（它会对照迁移安全清单，大表加索引不锁写）
 4. **一次只改一项**：按投入产出比排序，逐项实施
 5. **复测**：同一命令、同一环境、同样次数，并记下复测时的 `PDLC-PERF-CONDITIONS:` 行，与基线那一行的 `cache`、`dataset` 对照——冷热或数据不同的前后两次不可比，要先对齐再下结论；**没有可测提升的改动回退**，不留「理论上更快」的改动

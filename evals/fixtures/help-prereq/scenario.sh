@@ -39,7 +39,7 @@ _hp_known() { # _hp_known <名字>
   case "$1" in
     # 附带的脚本（pdlc-loop.sh 等）、状态目录、配置文件与仓库名
     pdlc-loop|pdlc-checks|pdlc-advance|pdlc-guard|pdlc-statusline|pdlc-state|pdlc-state-lint|\
-    pdlc-slowlog|pdlc-explain|pdlc-locks|pdlc-hooks|pdlc-skills) return 0 ;;
+    pdlc-slowlog|pdlc-sqllog|pdlc-explain|pdlc-locks|pdlc-hooks|pdlc-skills) return 0 ;;
   esac
   return 1
 }
