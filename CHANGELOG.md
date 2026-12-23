@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.7.44] - 2026-12-23
+
+团队里用 Ubuntu 20.04 / 22.04、Debian 11 或 WSL 的同学（自带 jq 1.6），EXPLAIN 检查以前会悄悄漏掉关联诊断和写法诊断，这一版修好了；jq 1.5 现在明确拒绝运行并提示升级。另外修了 EXPLAIN 检查被一个文件里的多份 JSON 骗成「没问题」的漏洞，测试和评测在旧 git、非 UTF-8 环境下也能跑了。
+
 ### Fixed
 
 - **EXPLAIN 检查在 jq 1.6 上不再漏掉关联诊断和写法诊断**：jq 1.6（Ubuntu 20.04 / 22.04、Debian 11 自带，WSL 默认装的也是它）不认 `$or` 这样拿关键字当名字的变量，这两段诊断整段编译失败，又被当成「没有诊断」吞掉，主检查照常输出、退出码也照常，看起来一切正常。变量已改名；`install-smoke` 加了守卫，jq 程序里再出现关键字变量名就报错。在 Ubuntu 22.04（jq 1.6、git 2.34）上跑全部 15 个测试脚本，全绿
