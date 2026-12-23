@@ -63,6 +63,7 @@ Restart Claude Code, then:
 /pdlc-feature add a captcha to login        # build a feature
 /pdlc-fix pagination crashes on empty lists  # fix a bug
 /pdlc-status                                 # where each feature stands
+/pdlc-status --branches                      # what teammates have on other branches (git fetch first)
 /pdlc-loop-run <feature-id>                  # once requirements and design exist, let the AI run tests → implementation → review
 /pdlc-help intermittent API timeouts         # when you're not sure which command fits
 ```
@@ -460,7 +461,7 @@ For private security concerns, see [SECURITY.md](./SECURITY.md).
 Run the tests locally:
 
 ```bash
-for f in tests/*.sh; do echo "== $f"; bash "$f" || break; done   # all 15 scripts, stop at the first red one
+for f in tests/*.sh; do echo "== $f"; bash "$f" || break; done   # all 16 scripts, stop at the first red one
 python3 adapters/sync_skills.py --check                         # skills in sync with their shared sources
 shellcheck install.sh tests/*.sh bin/*.sh adapters/*.sh evals/run.sh \
   evals/fixtures/*/scenario.sh .githooks/pre-commit

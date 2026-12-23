@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`/pdlc-status --branches`：看同事在别的分支上的进度**。状态文件跟着分支走，以前只看得到当前分支的。现在汇总本地分支和已 fetch 的远程分支：每个功能最新进度在哪个分支、到哪一步、谁最后提交的、当前分支落后还是没有；同一功能被两个分支各自推进过的标「分叉」，合并前就能看见。只读，不切分支、不联网。新旧按 git 提交历史比，不看时间；squash / rebase 合并断了历史时再看状态机的 history，拿不准的一律标分叉，不替人挑一边；单分支克隆、浅克隆会提示哪里可能不全；有分支的状态文件读不了时明说汇总不全（退出 3）。脚本是 `pdlc-branches.sh`
+- **使用手册加「团队一起用」一节**：提交什么、怎么分工、怎么看全队进度、同一个功能被两头推进了怎么处理
+
+### Fixed
+
+- `sql-tools-check` 的大语句用例改按 CPU 时间判断：以前按墙上时间，机器忙的时候会误报「疑似二次方」
+
+### Added
+
 - **`pdlc-sqllog.sh`：从应用自己的 SQL 日志里找 N+1 和循环逐条写入**。接口慢、单条 SQL 却都不慢时，多半是同一条语句被执行了几十上百次，慢查询日志里看不出来。打开 ORM 的语句日志、把那个请求走一次，脚本按指纹统计每条语句执行了几次，点名同一线程里换着参数连续执行 5 次以上的（`--min` 可调）：查询是 N+1，写入是循环逐条写；批量执行（JDBC addBatch、executemany）不算。认 MyBatis（Spring Boot 格式和 `StdOutImpl`，含嵌套查询的 `====>`、REUSE / BATCH 执行器）、Hibernate 5 / 6（参数绑定行，或只开 `show-sql`、`format_sql`）、p6spy、Django、SQLAlchemy、GORM、sqlx。`--sample <排名>` 把参数按类型代回（字符串转义、NULL、布尔、数字不加引号），得到能直接 EXPLAIN 的原句。日志没记参数（只开 `org.hibernate.SQL`、GORM 参数化、SQLAlchemy `hide_parameters`）照样能报；没有线程名、又交错到语句和参数配不上时判无法判定，不给可能配错的结果。MyBatis REUSE 执行器只在第一次打 Preparing，交替执行几条语句时按占位符个数和参数类型找回是哪一条，找不出唯一的一条就不算；show-sql 与 `org.hibernate.SQL` 同时开着时只认一路，次数不翻倍。退出 1 有嫌疑，3 无法判定（一条都没认出、语句和参数配不准，或没发现嫌疑但有读不懂的记录）。`/pdlc-perf` 用它找瓶颈，评审拿它给 N+1 作旁证。测试用的是各 ORM 真实打出来的日志
 - **评审和安全审计按语言搜拼接 SQL**：以前只有一句「无字符串拼接 SQL」，模型看到用了 ORM 就勾掉。现在 `/pdlc-review`、`/pdlc-security` 列出每种技术栈原样拼进 SQL 的写法和可以直接跑的 grep——MyBatis XML 与注解的 `${}`、MyBatis-Plus 的 `last` / `apply` / `inSql` / `orderBy`、JPA 与 JDBC 拼字符串、Python f-string 与 `%`、Django `raw` / `extra`、Go `fmt.Sprintf` 与 GORM `Where` / `Order`、Rust `format!`、Node 模板字符串与 Prisma `$queryRawUnsafe`。每个命中写判定：值改成参数化；排序列、表名这类标识符没法参数化，必须对照白名单，报告里写出白名单在哪，找不到就按注入处理
 

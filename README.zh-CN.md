@@ -63,6 +63,7 @@ curl -fsSL https://raw.githubusercontent.com/kanfu-panda/pdlc-skills/main/instal
 /pdlc-feature 给登录加验证码     # 做一个功能
 /pdlc-fix 分页器在 0 条时崩溃     # 修一个 bug
 /pdlc-status                     # 看每个功能走到哪一步
+/pdlc-status --branches          # 看同事在别的分支上推到哪一步（先 git fetch）
 /pdlc-loop-run <功能ID>          # 需求和设计写好后，让 AI 自己跑完测试 → 实现 → 评审
 /pdlc-help 接口偶发超时           # 不知道用哪个命令时
 ```
@@ -447,7 +448,7 @@ docs/.pdlc-state/<feature-id>.json   ← 每个功能一个状态机文件（如
 本地跑测试：
 
 ```bash
-for f in tests/*.sh; do echo "== $f"; bash "$f" || break; done   # 全部 15 个脚本，遇红即停
+for f in tests/*.sh; do echo "== $f"; bash "$f" || break; done   # 全部 16 个脚本，遇红即停
 python3 adapters/sync_skills.py --check                         # 各 skill 与共享源头是否一致
 shellcheck install.sh tests/*.sh bin/*.sh adapters/*.sh evals/run.sh \
   evals/fixtures/*/scenario.sh .githooks/pre-commit
