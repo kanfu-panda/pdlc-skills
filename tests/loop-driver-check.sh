@@ -133,7 +133,7 @@ mkstate() {
         next_step: (if $nx == "null" then null else $nx end) }' > "$proj/docs/.pdlc-state/$id.json"
 }
 mkgit() {  # 把目录变成 git 仓库并提交全部内容
-    git -C "$1" init -q -b main && git -C "$1" config user.name t && git -C "$1" config user.email t@t \
+    git -C "$1" init -q && git -C "$1" symbolic-ref HEAD refs/heads/main && git -C "$1" config user.name t && git -C "$1" config user.email t@t \
       && git -C "$1" add -A && git -C "$1" commit -q -m init
 }
 stage_of() { jq -r '.current_stage' "$1/docs/.pdlc-state/$2.json"; }
@@ -626,6 +626,17 @@ grep -qF "没有逐步记录" <<< "$OUT" && bad "--since 之后不该再提旧�
 run_driver "$P" --report --since 2026-13-45
 expect_rc "--since 日期非法 → 64" 64
 [[ "$(calls)" == "3" ]] && ok "--report 不调用模型" || bad "--report 调用了模型（共 $(calls) 次）"
+
+echo "Test: jq 1.5 拒绝运行"
+# 包住真 jq 的假 jq，装成 1.5：IN 探测报错、--version 回 jq-1.5，其余照常转给真 jq
+mkoldjq() { mkdir -p "$1"; printf '#!/bin/bash\ncase "$*" in *"IN(1)"*) echo "jq: error: IN/1 is not defined" >&2; exit 3 ;; --version) echo jq-1.5; exit 0 ;; esac\nexec "%s" "$@"\n' "$(command -v jq)" > "$1/jq"; chmod +x "$1/jq"; }
+mkoldjq "$ROOT/jq-old"
+P="$ROOT/oldjq"; mkstate "$P" F20260924-100000 tdd pdlc-implement
+STUB_LOG="$ROOT/oldjq.log"
+PATH="$ROOT/jq-old:$PATH" run_driver "$P" --platform codex F20260924-100000
+expect_rc "jq 1.5 → 用法错 64，不调模型" 64
+expect_out "jq 1.5 点名版本、要 1.6 以上" "jq 版本太老（jq-1.5），需要 1.6 及以上"
+[[ "$(calls)" == "0" ]] && ok "jq 1.5 下没调用模型" || bad "jq 1.5 下仍调用了模型（$(calls) 次）"
 
 echo ""
 echo "Final: $pass passed, $fail failed"

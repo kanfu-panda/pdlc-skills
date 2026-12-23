@@ -93,6 +93,9 @@ command -v jq >/dev/null 2>&1 || die "需要 jq"
 # 不写成 `command jq`：macOS 自带的 bash 3.2 里，后台运行的函数调用它会让整个子 shell 悄悄退出
 _JQ_BIN="$(command -v jq)"
 if "$_JQ_BIN" -b -n 1 >/dev/null 2>&1; then jq() { "$_JQ_BIN" -b "$@"; }; fi
+# jq 1.5（Ubuntu 18.04 自带）缺 IN / walk / round，下面的 jq 程序编译不过：EXPLAIN 检查会把正常的 JSON 报成「不是 JSON」，
+# 状态推进直接出错。1.6（Ubuntu 20.04 / 22.04、Debian 11 自带）起都能用。拿 IN 探一次，比解析各发行版五花八门的版本串可靠
+"$_JQ_BIN" -n -e '1 | IN(1)' >/dev/null 2>&1 || die "jq 版本太老（$("$_JQ_BIN" --version 2>&1 | head -n 1)），需要 1.6 及以上（版本已是 1.6 以上的，检查 ~/.jq 有没有语法错误）：升级 jq（macOS: brew install jq · Linux 发行版自带的太老就装 jqlang/jq 的官方静态包 · Windows: winget install jqlang.jq）"
 
 # 下一步映射的唯一实现（--next 直接打印它；/pdlc-loop-next 与 /pdlc-loop-run 都调 --next）：以 next_step 为主键，blocked_reason / 终态优先。
 # next_step 缺失或为 null → blocked：收敛段里没有阶段会合法写出 null，那只可能是状态残缺。

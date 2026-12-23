@@ -347,6 +347,15 @@ else
     echo "  - 跳过「缺 jq」用例：本机 /usr/bin 下就有 jq，构造不出缺失环境"
 fi
 
+echo "Test: jq 1.5 拒绝体检"
+# 包住真 jq 的假 jq，装成 1.5：IN 探测报错、--version 回 jq-1.5，其余照常转给真 jq
+mkoldjq() { mkdir -p "$1"; printf '#!/bin/bash\ncase "$*" in *"IN(1)"*) echo "jq: error: IN/1 is not defined" >&2; exit 3 ;; --version) echo jq-1.5; exit 0 ;; esac\nexec "%s" "$@"\n' "$(command -v jq)" > "$1/jq"; chmod +x "$1/jq"; }
+mkoldjq "$TMP/jq-old"
+P="$(new_proj)"; put "$P" F20260728-101500.json "$CLEAN_A"
+OUT="$(PATH="$TMP/jq-old:$PATH" "$LINT_BASH" "$LINT" "$P" 2>&1)"; RC=$?
+assert_rc "jq 1.5 → 退出 2（无法体检），不是 0" 2
+assert_grep "jq 1.5 点名版本、要 1.6 以上" "jq 版本太老（jq-1.5），需要 1.6 及以上"
+
 echo ""
 echo "Final: $pass passed, $fail failed"
 [[ "$fail" -eq 0 ]]

@@ -269,6 +269,14 @@ PATH="$B3" HOME="$H5" "$(command -v bash)" install.sh --target agents > "$ROOT/j
 assert_eq "缺 jq 只警告不退出" "0" "$rc"
 grep -q "winget install jqlang.jq" "$ROOT/jq.out" && ok "缺 jq 的警告写明 winget 安装命令" || bad "缺 jq 没有 winget 提示" "$(head -3 "$ROOT/jq.out")"
 grep -q "pdlc-advance.sh" "$ROOT/jq.out" && ok "缺 jq 的警告写明受影响的功能" || bad "缺 jq 的警告没说影响" ""
+# 4) jq 是 1.5（缺 IN / walk / round）：警告版本太老、要 1.6，但不退出
+B4="$ROOT/bin-oldjq"; mkpath "$B4"; ln -sf "$REALPY" "$B4/python3"
+printf '#!/bin/sh\ncase "$*" in *"IN(1)"*) echo "jq: error: IN/1 is not defined" >&2; exit 3 ;; --version) echo jq-1.5; exit 0 ;; esac\nexec "%s" "$@"\n' "$(command -v jq)" > "$B4/jq"; chmod +x "$B4/jq"
+H6="$ROOT/home6"; mkdir -p "$H6"
+PATH="$B4" HOME="$H6" "$(command -v bash)" install.sh --target agents > "$ROOT/oldjq.out" 2>&1; rc=$?
+assert_eq "jq 1.5 只警告不退出" "0" "$rc"
+grep -q "jq-1.5 is too old" "$ROOT/oldjq.out" && grep -q "jq 1.6 or newer" "$ROOT/oldjq.out" \
+    && ok "jq 1.5 的警告点名版本、要 1.6 以上" || bad "jq 1.5 没有版本太老的警告" "$(grep -i jq "$ROOT/oldjq.out" | head -3)"
 
 echo ""
 echo "Final: $pass passed, $fail failed"

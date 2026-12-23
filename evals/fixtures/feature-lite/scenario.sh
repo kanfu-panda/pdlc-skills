@@ -96,7 +96,7 @@ assert_scenario() {
   #    只认行首就是「阶段执行方式：」且已二选一填好的那一行——agent 输出里常夹着它读到的 SKILL.md 原文，
   #    规则句和模板占位都不能算数
   if [ -s "${EVAL_AGENT_OUTPUT:-}" ] \
-     && ! grep -qE '^[[:space:]]*[-*]?[[:space:]]*(\*\*)?阶段执行方式(\*\*)?[:：][^<]*(子代理|未隔离)' "${EVAL_AGENT_OUTPUT}"; then
+     && ! grep -qE '^[[:space:]]*[-*]?[[:space:]]*(\*\*)?阶段执行方式(\*\*)?(:|：)[^<]*(子代理|未隔离)' "${EVAL_AGENT_OUTPUT}"; then
     eval_note "最终报告没有「阶段执行方式」一行——应写明各阶段由全新子代理执行，或各阶段未隔离执行"; rc=1
   fi
 

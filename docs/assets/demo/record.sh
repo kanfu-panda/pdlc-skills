@@ -20,7 +20,7 @@ mkdir -p "${WORK}"
 cp -R "${HERE}/project/." "${WORK}/"
 mv "${WORK}/gitignore" "${WORK}/.gitignore"
 cd "${WORK}"
-git init -q -b main
+git init -q && git symbolic-ref HEAD refs/heads/main  # init -b 要 git 2.28+
 git add -A
 git -c user.name=demo -c user.email=demo@example.invalid commit -q -m "初始：购物车与两个待实现的功能"
 for pair in "${A}:coupon" "${B}:points"; do

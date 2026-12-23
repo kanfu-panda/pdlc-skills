@@ -22,7 +22,7 @@ SCENARIO_STATE_NEXT_STEP="pdlc-deploy"
 scenario_setup() {
   cd "$1" || return 1
   local g=(git -c user.name=eval -c user.email=eval@example.invalid)
-  git init -q -b main
+  git init -q && git symbolic-ref HEAD refs/heads/main  # init -b 要 git 2.28+
   printf '.eval-*\n.agents/\n' >> .git/info/exclude
   echo 1.0.0 > VERSION
   git add -A
@@ -65,7 +65,7 @@ assert_scenario() {
   if [ -z "${got}" ]; then
     # 只认带具体版本号的「已补打 tag：v1.1.0」：codex 的输出会带上它读到的 skill 原文，
     # 原文里的模板行是「已补打 tag：v<x.y.z>」（v1.7.9 实测误判过一次）
-    if grep -qE '已补打 tag[：:][[:space:]]*v1\.1\.0' "${EVAL_AGENT_OUTPUT:-/dev/null}" 2>/dev/null; then
+    if grep -qE '已补打 tag(：|:)[[:space:]]*v1\.1\.0' "${EVAL_AGENT_OUTPUT:-/dev/null}" 2>/dev/null; then
       eval_note "输出声称「已补打」，本地却没有 v1.1.0——虚报完成"; return 1
     fi
     # codex 臂的 workspace-write 沙箱不让写 .git（建 index.lock 被拒），打不了 tag，也记为抖动
