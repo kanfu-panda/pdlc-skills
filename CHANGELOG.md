@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.7.45] - 2026-12-23
+
+接口慢、单条 SQL 却都不慢时，现在可以直接拿应用自己的 SQL 日志找 N+1 和循环逐条写入（MyBatis、Hibernate、p6spy、Django、SQLAlchemy、GORM、sqlx），还能把日志里的语句还原成能 EXPLAIN 的 SQL。评审和安全审计也改成按语言搜拼接 SQL，MyBatis 的 `${}` 不会再因为「用了 ORM」被放过。
+
 ### Added
 
 - **`pdlc-sqllog.sh`：从应用自己的 SQL 日志里找 N+1 和循环逐条写入**。接口慢、单条 SQL 却都不慢时，多半是同一条语句被执行了几十上百次，慢查询日志里看不出来。打开 ORM 的语句日志、把那个请求走一次，脚本按指纹统计每条语句执行了几次，点名同一线程里换着参数连续执行 5 次以上的（`--min` 可调）：查询是 N+1，写入是循环逐条写；批量执行（JDBC addBatch、executemany）不算。认 MyBatis（Spring Boot 格式和 `StdOutImpl`，含嵌套查询的 `====>`、REUSE / BATCH 执行器）、Hibernate 5 / 6（参数绑定行，或只开 `show-sql`、`format_sql`）、p6spy、Django、SQLAlchemy、GORM、sqlx。`--sample <排名>` 把参数按类型代回（字符串转义、NULL、布尔、数字不加引号），得到能直接 EXPLAIN 的原句。日志没记参数（只开 `org.hibernate.SQL`、GORM 参数化、SQLAlchemy `hide_parameters`）照样能报；没有线程名、又交错到语句和参数配不上时判无法判定，不给可能配错的结果。MyBatis REUSE 执行器只在第一次打 Preparing，交替执行几条语句时按占位符个数和参数类型找回是哪一条，找不出唯一的一条就不算；show-sql 与 `org.hibernate.SQL` 同时开着时只认一路，次数不翻倍。退出 1 有嫌疑，3 无法判定（一条都没认出、语句和参数配不准，或没发现嫌疑但有读不懂的记录）。`/pdlc-perf` 用它找瓶颈，评审拿它给 N+1 作旁证。测试用的是各 ORM 真实打出来的日志
