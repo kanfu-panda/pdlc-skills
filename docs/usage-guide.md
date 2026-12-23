@@ -66,6 +66,7 @@ pdlc-skills 是一个 Claude Code plugin，给 Claude 加上完整的 PDLC（Pro
 | 补端到端测试 | `/pdlc-e2e <功能ID>` | 按 PRD 验收标准写 E2E 用例并真跑 |
 | 把功能拆成任务跟踪 | `/pdlc-task <功能ID>` | `docs/06_tasks/` 下的任务清单 |
 | 看进度、谁卡住了 | `/pdlc-status` | 每个功能在哪一步、卡在哪、下一步该跑什么 |
+| 看同事在别的分支上的进度 | `/pdlc-status --branches` | 先 `git fetch`；每个功能最新进度在哪个分支、谁提交的，当前分支落后没有，有没有两个人各推各的 |
 | 多个功能无人值守推到待发布 | 一个：`/pdlc-loop-run <功能ID>`；多个并行：外部驱动 `pdlc-loop.sh`（随 `/pdlc-loop-run` 附带，用法见使用手册场景 G） | 每步全新进程，失败、卡住、超预算即停，绝不自动发布 |
 
 ### 性能与数据库
@@ -457,6 +458,7 @@ bin/pdlc-loop.sh <功能ID>... --platform custom \
 - `/pdlc-status F20260502-090000` → 单功能完整 history
 - `/pdlc-status --stale 3` → 列出停 3 天以上的功能
 - `/pdlc-status --loop` → 只看最近一次循环驱动运行的进度（用 `bin/pdlc-loop.sh` 跑过才有）
+- `/pdlc-status --branches` → 各分支上的功能进度，见「场景 I：团队一起用」
 - `/pdlc-retro --range 30d` → 月度复盘趋势报告
 
 > **读状态机之前先体检**：`/pdlc-status`、`/pdlc-retro`、`/pdlc-relate` 会先对 `docs/.pdlc-state/`
@@ -723,6 +725,35 @@ PostgreSQL 锁等待超过 20 次时按「等待的锁 + 表 + 语句」归并�
 建索引不锁写（MySQL `ALGORITHM=INPLACE, LOCK=NONE`，PostgreSQL `CONCURRENTLY`）、加列用 `INSTANT`、加 NOT NULL 与外键分两步、
 删列和改名分几次发布、回填分批、设锁等待超时——结果写进迁移文件头的「安全评估」。项目已经在用迁移检查工具的（squawk、`atlas migrate lint`），
 填进 `test-commands.yml` 的 `migration_lint`，评审会跑它，结果写成 `migration_safe`。
+
+### 场景 I：团队一起用
+
+PDLC 没有服务端，团队共享的就是 git 仓库里的文件。几条约定：
+
+**提交什么**：`docs/`（含 `docs/.pdlc-state/`）全部提交，和代码放同一个 PR——评审的人能同时看到需求、设计、测试计划和检查结果。
+`docs/00_standards/test-commands.yml` 是全队共用的检查命令，改它等于改「通过」的定义，单独评审。
+
+**怎么分工**：一个功能一个分支、同一时间一个人推进。功能 ID 按创建时间生成，几个人同时开新功能不会撞号。换人接手时先把那个分支拉下来，再从 `next_step` 接着跑。
+
+**看全队进度**：
+
+```
+git fetch
+/pdlc-status --branches
+```
+
+它读本地分支和已 fetch 的远程分支里的状态文件，加上本机其它 worktree 里没提交的，每个功能一行：最新进度在哪个分支、到哪一步、谁最后提交的、和当前分支比是落后还是没有。
+不切分支、不联网、不写文件；同事没推送的进度看不到。终端里可以直接跑仓库的 `bin/pdlc-branches.sh`（退出码：0 汇总完了 · 1 有功能分叉 · 3 有状态文件读不了，汇总不全 · 2 没法汇总）。
+
+**同一个功能被两头推进了**：表里标「分叉」，合并时状态文件会冲突。不要手工把两边的 `history` 拼到一起——拼出来的记录对不上真实跑过的检查。
+先商量留哪一边：整份采用那一边的状态文件（合并冲突时用 `git checkout --ours` 或 `--theirs <文件>`），代码合好以后，从那一边的下一步重新跑，检查结果由脚本重新跑出来。
+两边都没推进成功、各自记了阻塞，也算分叉：状态文件一样会冲突。
+
+**发版走公司自己的流程**：发完用 `/pdlc-ship --record <版本号>` 登记，不然功能一直显示待发布（见场景 D）。
+
+**减少跑偏**：`/pdlc-adopt note` 往 `CLAUDE.md` / `AGENTS.md` 写一段用法说明，同事换工具、换会话，AI 都知道按 PDLC 走；
+`/pdlc-settings hooks on` 打开护栏，拦住直接改状态文件（只在 Claude Code 里生效）。两样都写在仓库里，提交后全队生效。
+各人的插件版本尽量一致：新版本写的内容，旧版本不一定认识。
 
 ---
 

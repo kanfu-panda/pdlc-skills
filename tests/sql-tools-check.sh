@@ -345,12 +345,14 @@ has "8. 块注释里的 -- 不截掉同行后半句" '`select a from t where x =
 
 # 9. 超大单条语句线性：约 1.5 MB 的批量插入要在几秒内跑完（改前是二次方，2 MB 要近一分钟）
 { mkhdr 2.0 0; awk 'BEGIN { printf "insert into t values (0,0,\047n0\047)"; for (i = 1; i < 60000; i++) printf ",(%d,%d,\047name%d\047)", i, i * 2, i; print ";" }'; } > "$TMP/big.log"
-start=$SECONDS
-out="$(slow "$TMP/big.log")"; rc=$?
-took=$((SECONDS - start))
+# 按 CPU 时间量，不按墙上时间：机器忙（几个测试脚本一起跑）时墙上时间会翻几倍
+TIMEFORMAT='%U'
+{ time { slow "$TMP/big.log" > "$TMP/big.out"; echo $? > "$TMP/big.rc"; }; } 2> "$TMP/big.sec"
+out="$(cat "$TMP/big.out")"; rc="$(cat "$TMP/big.rc")"
+took="$(tail -n 1 "$TMP/big.sec")"; took="${took%%[.,]*}"
 eq "9. 超大语句 → 退出 0" 0 "$rc"
 has "9. 批量 VALUES 折成一组" '`insert into t values (?,?,?)`' "$out"
-if [ "$took" -le 15 ]; then ok "9. 1.5 MB 单条语句 ${took} 秒内跑完（线性，上限 15 秒）"; else bad "9. 1.5 MB 单条语句用了 ${took} 秒（上限 15 秒，疑似二次方）"; fi
+if [ "$took" -le 15 ]; then ok "9. 1.5 MB 单条语句用了 ${took} 秒 CPU（线性，上限 15 秒）"; else bad "9. 1.5 MB 单条语句用了 ${took} 秒 CPU（上限 15 秒，疑似二次方）"; fi
 
 # 10. 十六进制 / 科学计数 / 点开头小数；MySQL 双引号字符串；PostgreSQL 的 $$…$$（双引号是标识符，不能换）
 { mkhdr 1.0; printf 'SELECT 0x1F, 1e5, .5, "abc", 2.5E-3 FROM t WHERE a = 0xDEADbeef AND b = -7;\n'; } > "$TMP/lits.log"

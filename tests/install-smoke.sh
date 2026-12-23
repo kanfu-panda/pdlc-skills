@@ -730,6 +730,11 @@ assert_contains "status 读循环运行记录" '`scripts/pdlc-loop.sh`' "$(cat s
 assert_contains "status 用 --status 取循环进度" 'pdlc-loop.sh --status' "$(cat skills/pdlc-status/SKILL.md)"
 }
 assert_exists "pdlc-status 自带驱动副本" "skills/pdlc-status/scripts/pdlc-loop.sh"
+# 各分支进度：同样随 pdlc-status 分发；读不了的分支不能当成没进度
+assert_exists "pdlc-status 自带分支汇总脚本" "skills/pdlc-status/scripts/pdlc-branches.sh"
+# shellcheck disable=SC2016  # 反引号是要匹配的字面文本
+assert_contains "status 引用分支汇总脚本" '`scripts/pdlc-branches.sh`' "$(cat skills/pdlc-status/SKILL.md)"
+assert_contains "status 写明分支读不了不当成没有进度" '**不得当成没有进度**' "$(cat skills/pdlc-status/SKILL.md)"
 assert_exists "pdlc-loop-run 自带驱动副本" "skills/pdlc-loop-run/scripts/pdlc-loop.sh"
 assert_contains "Codex 驱动委托给同一个驱动" 'bin/pdlc-loop.sh' "$(cat adapters/codex-loop-run.sh)"
 

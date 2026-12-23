@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`/pdlc-status --branches`：看同事在别的分支上的进度**。状态文件跟着分支走，以前只看得到当前分支的。现在汇总本地分支和已 fetch 的远程分支：每个功能最新进度在哪个分支、到哪一步、谁最后提交的、当前分支落后还是没有；同一功能被两个分支各自推进过的标「分叉」，合并前就能看见。只读，不切分支、不联网。新旧按 git 提交历史比，不看时间；squash / rebase 合并断了历史时再看状态机的 history，拿不准的一律标分叉，不替人挑一边；单分支克隆、浅克隆会提示哪里可能不全；有分支的状态文件读不了时明说汇总不全（退出 3）。脚本是 `pdlc-branches.sh`
+- **使用手册加「团队一起用」一节**：提交什么、怎么分工、怎么看全队进度、同一个功能被两头推进了怎么处理
+
+### Fixed
+
+- `sql-tools-check` 的大语句用例改按 CPU 时间判断：以前按墙上时间，机器忙的时候会误报「疑似二次方」
+
 ## [1.7.45] - 2026-12-23
 
 接口慢、单条 SQL 却都不慢时，现在可以直接拿应用自己的 SQL 日志找 N+1 和循环逐条写入（MyBatis、Hibernate、p6spy、Django、SQLAlchemy、GORM、sqlx），还能把日志里的语句还原成能 EXPLAIN 的 SQL。评审和安全审计也改成按语言搜拼接 SQL，MyBatis 的 `${}` 不会再因为「用了 ORM」被放过。
