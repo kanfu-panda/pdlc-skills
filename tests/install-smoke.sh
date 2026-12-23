@@ -395,7 +395,8 @@ echo "Test: repo hygiene"
 # ——正常路径跑不到，一旦真出错连报错本身都崩。本仓已被它坑过 4 次，故设此闸。
 # 修法：加花括号 `${var}中文`。
 # 用 awk + C locale 按字节匹配（macOS 的 grep 没有 -P，无法用 \x 类）。
-mb_hits="$(LC_ALL=C find . -name '*.sh' -not -path './.git/*' -exec \
+# 跳过 dist/：那是 git 忽略的投影构建产物，源文件已经扫过；本地留着旧构建时会误报。
+mb_hits="$(LC_ALL=C find . -name '*.sh' -not -path './.git/*' -not -path './dist/*' -exec \
     awk '/\$[A-Za-z_][A-Za-z0-9_]*[^ -~]/ {print FILENAME":"FNR}' {} + 2>/dev/null || true)"
 if [[ -z "$mb_hits" ]]; then
     echo "  ✓ no \$var directly adjacent to multibyte text (use \${var} instead)"
@@ -411,7 +412,7 @@ fi
 # pdlc-explain.sh 用过 `$or`，在 1.6 上关联诊断和写法诊断整段报错、被吞成「没有诊断」，主检查照常输出——
 # 本机是 1.7 时全部测试都绿，只有在 1.6 上跑才看得见。按绑定处找：`as $kw`、`as [$kw]` / `as {k: $kw}`、`def f($kw)`。
 jq_kw='(as|def|if|then|elif|else|end|and|or|reduce|foreach|try|catch|label|import|include)'
-jq_kw_hits="$(LC_ALL=C find . -name '*.sh' -not -path './.git/*' -exec awk \
+jq_kw_hits="$(LC_ALL=C find . -name '*.sh' -not -path './.git/*' -not -path './dist/*' -exec awk \
     "!/^[ \t]*#/ && /as[ \t]+\\\$${jq_kw}([^A-Za-z0-9_]|\$)|as[ \t]*[[{][^|]*\\\$${jq_kw}([^A-Za-z0-9_]|\$)|def[ \t]+[A-Za-z_][A-Za-z0-9_]*\\([^)]*\\\$${jq_kw}([^A-Za-z0-9_]|\$)/ {print FILENAME\":\"FNR}" {} + 2>/dev/null || true)"
 if [[ -z "$jq_kw_hits" ]]; then
     echo "  ✓ no jq variable named after a keyword (\$or, \$and … break jq 1.6)"
