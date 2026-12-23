@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `pdlc-sqllog.sh`（`/pdlc-perf`、`/pdlc-review` 找 N+1 用的脚本）不再把带双引号的表名、列名当成字符串。以前 PostgreSQL 这类库的日志里，查几张不同的表会被并成一条语句，误报成 N+1；现在逐条语句判断双引号是标识符还是字符串，MySQL 和 GORM + SQLite 日志里的双引号字符串照旧归一。
+- 同一个脚本不再把嵌套事务的 `SAVEPOINT` / `RELEASE SAVEPOINT` 算成语句。以前 Django 在循环里开嵌套事务，会被误报成「循环逐条写入」。
+
 ## [1.7.46] - 2026-12-23
 
 团队几个人各在自己分支上推进时，现在用 `/pdlc-status --branches` 就能看到全队进度：每个功能最新推到哪一步、在哪个分支、谁提交的，同一个功能被两头推进了也会提前标出来。使用手册加了「团队一起用」一节。

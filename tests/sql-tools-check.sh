@@ -1339,6 +1339,87 @@ out="$(sq "$TMP/sq-saauto.log")"; rc=$?
 eq "AUTOCOMMIT 的 BEGIN / COMMIT 不算语句、basicConfig 格式也认" 0 "$rc"
 has "AUTOCOMMIT：只有 1 次执行" "共 1 次执行，归并为 1 种语句" "$out"
 echo ""
+echo "Test: pdlc-sqllog.sh · 双引号是标识符还是字符串"
+# dq <名字>：从 stdin 读语句（一行一条），包成 Django 的日志行；gdq 包成 GORM 的（SQLite 日志里字符串用双引号）
+dq() { awk '{ printf "(0.001) %s; args=(); alias=default\n", $0 }' > "$TMP/dq-$1.log"; }
+gdq() { awk '{ printf "\n2026/12/24 10:00:00 /home/dev/app/main.go:10\n[0.048ms] [rows:1] %s\n", $0 }' > "$TMP/dq-$1.log"; }
+# dqis <说明> <名字> <期望退出码> <期望归并成几种>
+dqis() {
+    out="$(sq "$TMP/dq-$2.log")"; rc=$?
+    eq "$1：退出码" "$3" "$rc"
+    has "$1：归并为 $4 种" "归并为 $4 种语句" "$out"
+}
+for t in a b c d e f; do echo "SELECT \"t_$t\".\"id\", \"t_$t\".\"name\" FROM \"t_$t\" WHERE \"t_$t\".\"id\" = 1 LIMIT 21"; done | dq tables
+dqis "6 张不同的表各查一次，不是 N+1" tables 0 6
+has "指纹里保留双引号表名" 'from "t_a" where "t_a"."id" = ?' "$out"
+for t in a b c d e f; do echo "SELECT \"id\" FROM \"t_$t\" WHERE \"id\" = 1"; done | dq bare
+dqis "列名不带表前缀" bare 0 6
+for t in a b c d e f; do echo "SELECT \"$t\" FROM \"t\" WHERE \"$t\" = 1"; done | dq cols
+dqis "同一张表按不同的列查" cols 0 6
+for t in a b c d e f; do echo "INSERT INTO \"t_$t\" (\"x\") VALUES (1) RETURNING \"t_$t\".\"id\""; done | dq ins
+dqis "往不同的表各插一行" ins 0 6
+for t in a b c d e f; do echo "UPDATE \"t_$t\" SET \"x\" = 1 WHERE \"id\" = 2"; done | dq upd
+dqis "更新不同的表" upd 0 6
+for t in a b c d e f; do echo "DELETE FROM \"t_$t\" WHERE \"id\" = 2"; done | dq del
+dqis "删不同的表" del 0 6
+for t in a b c d e f; do echo "SELECT o.id FROM orders o JOIN \"t_$t\" x ON x.id = o.xid"; done | dq join
+dqis "只有 join 的表带双引号" join 0 6
+for t in a b c d e f; do echo "SELECT \"t\".\"data\" #>> '{k}' FROM \"t\" JOIN \"t_$t\" ON true"; done | dq json
+dqis "PostgreSQL 的 #>> 不当成 MySQL 的 # 注释" json 0 6
+for t in a b c d e f; do printf '%s\n' "SELECT \"t\".\"id\" FROM \"t\" WHERE \"t\".\"p\" = 'C:\\' AND \"t\".\"$t\" = 'x'"; done | dq bs
+dqis "PostgreSQL 字符串以反斜杠结尾，后面的列名不被吞掉" bs 0 6
+for i in 1 2 3 4 5 6; do echo "SELECT \"u\".\"id\" FROM \"u\" WHERE \"u\".\"id\" = $i"; done | dq n1
+dqis "带双引号标识符的真 N+1 照样报" n1 1 1
+
+# 反方向：双引号是字符串时仍要归一，否则每个值各算一种语句，漏报
+for v in a b c d e f; do echo "SELECT id FROM u WHERE name = \"$v\""; done | dq mystr
+dqis "MySQL 的双引号字符串" mystr 1 1
+for v in a b c d e f; do echo "SELECT TRIM(BOTH \"$v\" FROM \"x$v\"), EXTRACT(YEAR FROM \"202$v\") FROM u WHERE id = 1"; done | dq trim
+dqis "trim / extract 里的 from 后面是字符串，不算标识符的证据" trim 1 1
+for v in a b c d e f; do echo "SELECT id FROM u WHERE name = \"it\\\"s from $v\" AND x = \"$v\""; done | dq myesc
+dqis "MySQL 双引号字符串里有转义的双引号" myesc 1 1
+for v in a b c d e f; do echo "SELECT id FROM u WHERE s = 'select 1 from \"$v\"'"; done | dq insq
+dqis "单引号字符串里的双引号不算证据" insq 1 1
+for v in a b c d e f; do echo "SELECT id FROM u /* from \"$v\" */ WHERE s = \"$v\""; done | dq incmt
+dqis "注释里的双引号不算证据" incmt 1 1
+for v in a b c d e f; do echo "SELECT * FROM \"users\" WHERE name = \"$v\""; done | gdq gm
+dqis "GORM + SQLite：表名和字符串都是双引号" gm 1 1
+has "表名保留、字符串归一" 'from "users" where name = ?' "$out"
+for v in a b c d e f; do echo "SELECT * FROM \"users\" WHERE name IN (\"$v\",\"x$v\") AND k BETWEEN \"$v\" AND \"z$v\" AND n LIKE \"$v%\""; done | gdq gmin
+dqis "GORM + SQLite：in、between、like 里的字符串" gmin 1 1
+for v in a b c d e f; do echo "INSERT INTO \"users\" (\"name\",\"at\") VALUES (\"$v\",\"2$v\"),(\"y$v\",\"3$v\") RETURNING \"id\""; done | gdq gmins
+dqis "GORM + SQLite：values 里的字符串" gmins 1 1
+has "values 外的列名保留" '("name","at") values' "$out"
+# 对抗审查找出的
+for v in a b c d e f; do printf '%s\n' "SELECT id FROM t WHERE a = \"edit the \\\".env$v\\\" file\""; done | dq mydot
+dqis "MySQL 字符串里转义引号后面紧跟点，不算证据" mydot 1 1
+for v in a b c d e f; do printf '%s\n' "SELECT id FROM t WHERE a = \"$v\\\"\" AND b = \".com\""; done | dq mydot2
+dqis "MySQL 字符串以转义引号结尾，后面另一个串以点开头" mydot2 1 1
+for t in a b c d e f; do echo "CREATE TABLE \"t_$t\" (\"id\" integer)"; done | dq ddl
+dqis "建不同的表" ddl 0 6
+for t in a b c d e f; do echo "CREATE INDEX \"i_$t\" ON \"t_$t\" (\"x\")"; done | dq idx
+dqis "建不同的索引" idx 0 6
+for t in a b c d e f; do echo "DROP TABLE IF EXISTS \"t_$t\" CASCADE"; done | dq drop
+dqis "删不同的表（IF EXISTS）" drop 0 6
+for t in a b c d e f; do echo "TRUNCATE \"t_$t\""; done | dq trunc
+dqis "清空不同的表" trunc 0 6
+for t in a b c d e f; do echo "UPDATE u SET x = 1 FROM \"t_$t\" WHERE u.id = 1"; done | dq updfrom
+dqis "UPDATE … FROM 不同的表" updfrom 0 6
+for t in a b c d e f; do echo "SELECT \"fn_$t\"(1)"; done | dq func
+dqis "带双引号的函数名" func 0 6
+{ for t in a b c d e f; do echo "SAVEPOINT \"s1_x$t\""; echo "INSERT INTO \"t_$t\" (\"x\") VALUES (1)"; echo "RELEASE SAVEPOINT \"s1_x$t\""; done; } | dq sp
+dqis "嵌套事务的 SAVEPOINT 不计入" sp 0 6
+{ printf '(0.001) INSERT INTO t (a, b) VALUES ("x", 0x'; awk 'BEGIN { for (i = 0; i < 25000; i++) printf "ABCDEF0123456789" }'; echo '); args=(); alias=default'; } > "$TMP/dq-hex.log"
+times > "$TMP/hex-t0"
+out="$(sq "$TMP/dq-hex.log")"; rc=$?
+times > "$TMP/hex-t1"
+eq "400KB 的十六进制字面量：能读完" 0 "$rc"
+cpu="$(cat "$TMP/hex-t0" "$TMP/hex-t1" | awk 'NR % 2 == 0 { gsub(/[ms]/, " "); c = $1 * 60 + $2 + $3 * 60 + $4; if (NR == 2) a = c; else printf "%.1f", c - a }')"
+eq "400KB 的十六进制字面量：不是二次方（CPU 秒数大于 0、小于 6）" yes "$(awk -v c="$cpu" 'BEGIN { print (c > 0 && c < 6) ? "yes" : "no，用了 " c " 秒" }')"
+{ for t in a b c d e f; do echo "SELECT \"t_$t\".\"id\" FROM \"t_$t\""; done; for v in a b c d e f; do echo "SELECT id FROM u WHERE name = \"$v\""; done; } | dq mix
+dqis "一份日志里两种库都有：逐条判断，只报 MySQL 那条" mix 1 7
+
+echo ""
 echo "Test: pdlc-sqllog.sh · 代回参数的边角"
 printf '%s\n' "2026-12-23T20:42:30.580+08:00 DEBUG 1 --- [main] org.hibernate.SQL : select p1_0.id from t_pet p1_0 where p1_0.kind=? and p1_0.age=?" \
     "2026-12-23T20:42:30.583+08:00 TRACE 1 --- [main] org.hibernate.orm.jdbc.bind : binding parameter (1:TINYINT) <- [DOG]" \
