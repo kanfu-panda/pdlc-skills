@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`/pdlc-fix` 可以直接贴线上报错堆栈，或给日志文件路径**。新脚本 `pdlc-stacktrace.sh`（只读、不联网）把同一处的同一种异常合并计数，找到根因异常，对到项目里最先该看的那一行，并给出经过的项目代码和那一行最后是哪次提交改的。认 Java / Kotlin（含 `Caused by`、`Suppressed`、logback 根因在前的格式）、Python（含异常链、异常组）、Go、Rust、Node.js；日志可以带 docker / Kubernetes 前缀，也可以是一行一条的 JSON。`--rev` 按线上版本对行号；没给版本就标明「行号没核实」（Python 的堆栈自带源码，逐字对得上就算核实）。行号对不上、同名文件分不清、只有异常头没有堆栈、堆栈里没有本项目代码的都明说，退出 3。要查是哪次提交引入的，拿回归测试到旧版本上跑，这次红、上一次绿才下结论
+
 ## [1.7.47] - 2026-12-24
 
 从应用 SQL 日志找 N+1 时，PostgreSQL 项目不再被误报：以前查几张不同的带双引号的表，会被当成同一条语句重复执行。Django 在循环里开嵌套事务也不再被报成「循环逐条写入」。
