@@ -33,6 +33,7 @@
 | 从慢查询日志找最耗时的 SQL | `/pdlc-adopt scan --slow-log <日志>` | MySQL 慢日志或 PostgreSQL duration 日志按总耗时排出 Top N，只读、不连库 |
 | 弄清一条 SQL 为什么慢（多表关联、全表扫描） | EXPLAIN 导成 JSON，交给 `/pdlc-perf` 或 `/pdlc-review` | 点名全表扫描、关联列缺索引、类型转换、扇出、列上套函数、深分页等，给 MySQL / PostgreSQL 各自的改法 |
 | 偶发超时、日志里有死锁 | `/pdlc-adopt scan --locks <文件>`，或 `/pdlc-perf` | 读 InnoDB STATUS、错误日志或 PostgreSQL 日志，列出死锁双方、长事务和锁等待，看得出原因时给改法 |
+| 索引太多、写入变慢，想清理没用的索引 | `/pdlc-adopt scan --indexes <文件>`，或 `/pdlc-perf` | 点名重复、被覆盖、长期没用到的索引，给出先设为不可见再删的语句；导出用的只读查询由脚本打印 |
 | 设计表结构和索引 | `/pdlc-db-design <功能ID>` | 表结构、索引、ER 图 |
 | 生成迁移脚本 | `/pdlc-db-migrate <描述>` | 沿用项目的迁移工具，逐条对照迁移安全清单（大表加索引不锁写） |
 

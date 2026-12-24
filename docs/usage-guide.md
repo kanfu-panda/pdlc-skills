@@ -77,6 +77,7 @@ pdlc-skills 是一个 Claude Code plugin，给 Claude 加上完整的 PDLC（Pro
 | 从慢查询日志找最耗时的 SQL | `/pdlc-adopt scan --slow-log <日志>` | MySQL 慢日志或 PostgreSQL duration 日志按总耗时排出 Top N，只读、不连库 |
 | 弄清一条 SQL 为什么慢（多表关联、全表扫描） | EXPLAIN 导成 JSON，交给 `/pdlc-perf` 或 `/pdlc-review` | 点名全表扫描、关联列缺索引、类型转换、扇出、列上套函数、深分页等，给 MySQL / PostgreSQL 各自的改法 |
 | 偶发超时、日志里有死锁 | `/pdlc-adopt scan --locks <文件>`，或 `/pdlc-perf` | 读 InnoDB STATUS、错误日志或 PostgreSQL 日志，列出死锁双方、长事务和锁等待，看得出原因时给改法 |
+| 索引太多、写入变慢，想清理没用的索引 | `/pdlc-adopt scan --indexes <文件>`，或 `/pdlc-perf` | 点名重复、被覆盖、长期没用到的索引，给出先设为不可见再删的语句；导出用的只读查询由脚本打印 |
 | 设计表结构和索引 | `/pdlc-db-design <功能ID>` | 表结构、索引、ER 图 |
 | 生成迁移脚本 | `/pdlc-db-migrate <描述>` | 沿用项目的迁移工具，逐条对照迁移安全清单（大表加索引不锁写） |
 
@@ -709,6 +710,18 @@ Hibernate 5 / 6（`org.hibernate.SQL` 加参数绑定行，或只开 `show-sql`�
 
 **SQL 注入**：评审和 `/pdlc-security` 按技术栈搜原样拼进 SQL 的写法——MyBatis 的 `${}`、MyBatis-Plus 的 `last` / `apply`、JPA 拼字符串、
 Python f-string、Go `fmt.Sprintf`、Rust `format!`、Node 模板字符串——每个命中写判定：值要改成参数化；排序列、表名这类标识符没法参数化，必须对照白名单，报告里写出白名单在哪。
+
+**重复、被覆盖、没用到的索引**：`pdlc-indexes.sh` 只读、不连库。先用 `--sql mysql` 或 `--sql pg` 打印一段只读查询（只查索引定义和使用次数，不碰业务数据），自己拿去库上执行：
+
+```bash
+bash pdlc-indexes.sh --sql mysql > q.sql
+mysql -N -B -r -h <主机> -u <用户> -p <库名> < q.sql > idx.json      # PostgreSQL：psql -XAtq -d <库名> -f q.sql > idx.json
+/pdlc-adopt scan --indexes idx.json                                  # 或交给 /pdlc-perf；有从库就每个从库也导一份，一起传
+```
+
+支持 MySQL 5.7+、MariaDB 10.5+、PostgreSQL 12+。它列出三类：完全重复或是别人最左前缀的；统计满 30 天（`--min-days` 可调）使用次数仍是 0 的；PostgreSQL 里 `CONCURRENTLY` 中途失败留下的失效索引。
+主键、唯一索引、外键列上的索引不算「没用到」。几种容易误删的情况会判「无法判定」或单独说明：MySQL 加删索引会把那张表的统计清零（不能按实例启动时间算）、全文索引数据库不计数、
+从库上的查询不计入主库的次数、账号没有 `performance_schema` 权限。退出码 3 是「无法判定」，不是没问题。脚本只给建议和语句，不会去删。
 
 **死锁、长事务与锁等待**：接口偶发超时、日志里有死锁，单跑 SQL 却很快时，多半卡在锁上。`pdlc-locks.sh` 只读、不连库，认三种现场：
 MySQL 的 `SHOW ENGINE INNODB STATUS\G`（最近一次死锁 + ACTIVE 超过 10 秒的事务与锁等待，`--long-tx-sec` 可调）、`innodb_print_all_deadlocks`
