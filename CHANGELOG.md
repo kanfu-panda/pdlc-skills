@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **行为评测补六个场景**，覆盖近几版新增的流程：`fix-stacktrace`（只给日志路径，从堆栈找到根因再修）、`review-breaking-api`（测试全绿也要比出接口破坏）、`review-sql-concat`（搜出并修掉拼接 SQL）、`perf-sqllog`（从应用 SQL 日志找 N+1）、`status-branches`（汇总各分支进度且只读）、`ship-record`（只登记点名且待发布的功能）。六个场景在 Claude 上各跑一轮，全部通过；其它平台没跑
+
 ## [1.7.49] - 2026-12-25
 
 老项目的索引往往只加不删，现在可以查出哪些能清理：`/pdlc-adopt scan --indexes` 列出重复的、被别的索引覆盖的、长期没用到的，支持 MySQL、MariaDB、PostgreSQL。脚本自己不连库、不删索引，只给建议和语句。
