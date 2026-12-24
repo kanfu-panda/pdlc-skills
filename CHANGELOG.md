@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **`/pdlc-fix` 可以直接贴线上报错堆栈，或给日志文件路径**。新脚本 `pdlc-stacktrace.sh`（只读、不联网）把同一处的同一种异常合并计数，找到根因异常，对到项目里最先该看的那一行，并给出经过的项目代码和那一行最后是哪次提交改的。认 Java / Kotlin（含 `Caused by`、`Suppressed`、logback 根因在前的格式）、Python（含异常链、异常组）、Go、Rust、Node.js；日志可以带 docker / Kubernetes 前缀，也可以是一行一条的 JSON。`--rev` 按线上版本对行号；没给版本就标明「行号没核实」（Python 的堆栈自带源码，逐字对得上就算核实）。行号对不上、同名文件分不清、只有异常头没有堆栈、堆栈里没有本项目代码的都明说，退出 3。要查是哪次提交引入的，拿回归测试到旧版本上跑，这次红、上一次绿才下结论
 
+## [1.7.47] - 2026-12-24
+
+从应用 SQL 日志找 N+1 时，PostgreSQL 项目不再被误报：以前查几张不同的带双引号的表，会被当成同一条语句重复执行。Django 在循环里开嵌套事务也不再被报成「循环逐条写入」。
+
 ### Fixed
 
 - `pdlc-sqllog.sh`（`/pdlc-perf`、`/pdlc-review` 找 N+1 用的脚本）不再把带双引号的表名、列名当成字符串。以前 PostgreSQL 这类库的日志里，查几张不同的表会被并成一条语句，误报成 N+1；现在逐条语句判断双引号是标识符还是字符串，MySQL 和 GORM + SQLite 日志里的双引号字符串照旧归一。
@@ -1048,7 +1052,6 @@ README 的演示动图换成一次真实的 Loop 运行（中英各一份），�
 - **新测试脚本 `tests/evals-scenario-check.sh`**（A-det，不烧模型额度）：`assert_scenario` 是确定性 bash，按仓库的分档判据属可桩测。用构造状态覆盖上述判定——协议错 vs 抖动、fixture 未改动、对账 false-green 与两种走捷径的假修法。贡献者指引里的测试清单同步更新。
 - **`install-smoke.sh` 新增跨文件契约断言**：`/pdlc-ship` 读的 `仓库版本` 字段由 `/pdlc-quality` 写入，这是一处隐式依赖——模板里删掉它闸门不会报错，只会静默退化成「查不了新鲜度」。现在两头都钉住，硬闸的四个路径也逐一断言仍在正文里。
 
-
 ## [1.6.3] - 2026-09-09
 
 一次**判停正确性**的修复版：循环引擎不再把残缺状态报成「收敛完成」，`advanced_to` 的短名规则从一条会给错答案的推导改成被断言钉住的映射表。两条都来自一次外部评审，均已复现后修复。
@@ -1071,7 +1074,6 @@ README 的演示动图换成一次真实的 Loop 运行（中英各一份），�
   - 现在 `references/templates/prompts/state-update.md` 用 `<!-- stage-map -->` 锚点给出 6 行显式映射表，并由 `tests/frontmatter-check.sh` **双向**钉死：① 表里每行短名必须等于该 skill 自己 frontmatter 的 `stage:`；② 任何 skill 的非 `null` `next_step` 都必须在表里有行（防止新增阶段时表腐烂）。四种变异（改错短名 / 删一行 / 删整表 / 回退判停规则）均实测变红。
   - `docs/pdlc-methodology.md` 里重复的同一条「去前缀」规则同步改为指向该表。
 
-
 ## [1.6.2] - 2026-09-05
 
 一次「把噪音关掉」的维护版：CI 收口到只在发版那一刻跑，日常防护落回本地 pre-commit 钩子；顺带修掉状态栏在 `/pdlc-relate rebuild` 之后整行变空的回归。
@@ -1092,7 +1094,6 @@ README 的演示动图换成一次真实的 Loop 运行（中英各一份），�
 
 - **ADR 0004 §5 的诚实边界已过时**，补更正纪要（正文保留作时间点快照）：「本仓库的自动化无法自己调 `codex exec`」实测不成立；`tdd → implement → review` 三步连跑已端到端验证——`design → tdd → impl → review_done` 收敛、退出码 0、独立复跑单测 9/9 绿、发布侧零改动。撞上 provider 限流那次，驱动按设计 fail-stop(4) 且现场零改动。
 - **状态栏在 `pdlc-relate rebuild`/`set` 之后变空**：`bin/pdlc-statusline.sh` 按 mtime 取最近状态文件时，只排除了 `statusline.json`，没排除 `pdlc-relate` 写出的 `_relations.json`（关系反向索引，不是功能状态文件）。`_relations.json` 写出后 mtime 最新，被当成「最新且非终态」抢占显示，解析出的 `feature_id`/`feature_name`/`current_stage` 全为空，状态栏整行显示成 `● PDLC  · 👤`。现在懒解析循环跳过所有 `_` 前缀文件，jq 解析后再对 `feature_id` 为空的行做一道兜底丢弃。`tests/statusline-check.sh` 新增场景 8 覆盖该回归。
-
 
 ## [1.6.1] - 2026-08-09
 
@@ -1133,7 +1134,6 @@ README 的演示动图换成一次真实的 Loop 运行（中英各一份），�
   - 新增 `tests/evals-runner-check.sh`（A-det，用会读 stdin 的 `codex` 桩复现该条件，不烧额度）：断言场景全跑到、桩无产出时判「无结论」而非通过、两道防线各在位。四种回归形态逐一种入验证判别力。
 
 - **CHANGELOG 的 `## [1.6.0]` 标题曾被误删**（v1.6.1 备版时发现）。上一次编辑本文件时，替换范围把版本标题一并吞掉，于是 1.6.0 的全部条目被并进了未发布段——`release.yml` 按标题切段抽发布说明，真发出去会把上个版本的内容当成本次的。已补回标题，并加断言：**每个 git tag 都必须在 CHANGELOG 里有对应的 `## [x.y.z]` 标题**，缺一个即失败。
-
 
 ## [1.6.0] - 2026-07-29
 
@@ -1191,7 +1191,6 @@ ADR 0005 的 B1 + B2 落地：把「客观 check」从单阶段能力升级成**
 ### Fixed
 
 - **状态机推进契约冲突**（由 `honest-checks` eval 首跑抓到）：`pdlc-implement` / `pdlc-prd` 的段四无条件写 `current_stage`，与共享片段 `state-update.md` 规则 5「`ok=false` 时 `current_stage` 不变」矛盾，导致失败的阶段也会推进 `current_stage`、令外层循环的 stuck-stop 失效。两处均改为「仅当本阶段成功时才推进」。
-
 
 ## [1.5.2] - 2026-07-20
 
