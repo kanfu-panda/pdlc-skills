@@ -62,6 +62,7 @@ Restart Claude Code, then:
 ```text
 /pdlc-feature add a captcha to login        # build a feature
 /pdlc-fix pagination crashes on empty lists  # fix a bug
+/pdlc-fix /tmp/app.log                       # locate and fix from a production stack trace
 /pdlc-status                                 # where each feature stands
 /pdlc-status --branches                      # what teammates have on other branches (git fetch first)
 /pdlc-loop-run <feature-id>                  # once requirements and design exist, let the AI run tests → implementation → review
@@ -354,7 +355,7 @@ One-sentence prompts drive the whole chain.
 | Slash command | Purpose |
 |---|---|
 | `/pdlc-feature` | End-to-end new feature (PRD → Design → TDD → Implement → Review, then points you to `/pdlc-ship` to release); `--lite` for small features skips task breakdown, PRD review and design; in Claude Code each stage from design to review runs in a fresh subagent |
-| `/pdlc-fix` | End-to-end bug fix (locate → reproduce → fix → test → document), then `/pdlc-review` |
+| `/pdlc-fix` | End-to-end bug fix (locate → reproduce → fix → test → document); also takes a pasted production stack trace or a log file path. Then `/pdlc-review` |
 | `/pdlc-status` | Show the project's PDLC state at a glance |
 | `/pdlc-help` | Not sure which command fits? Say what you want to do; it looks at the project first, then recommends |
 
@@ -461,7 +462,7 @@ For private security concerns, see [SECURITY.md](./SECURITY.md).
 Run the tests locally:
 
 ```bash
-for f in tests/*.sh; do echo "== $f"; bash "$f" || break; done   # all 16 scripts, stop at the first red one
+for f in tests/*.sh; do echo "== $f"; bash "$f" || break; done   # all 17 scripts, stop at the first red one
 python3 adapters/sync_skills.py --check                         # skills in sync with their shared sources
 shellcheck install.sh tests/*.sh bin/*.sh adapters/*.sh evals/run.sh \
   evals/fixtures/*/scenario.sh .githooks/pre-commit
