@@ -62,6 +62,7 @@ Restart Claude Code, then:
 ```text
 /pdlc-feature add a captcha to login        # build a feature
 /pdlc-fix pagination crashes on empty lists  # fix a bug
+/pdlc-fix /tmp/app.log                       # locate and fix from a production stack trace
 /pdlc-status                                 # where each feature stands
 /pdlc-status --branches                      # what teammates have on other branches (git fetch first)
 /pdlc-loop-run <feature-id>                  # once requirements and design exist, let the AI run tests → implementation → review
@@ -279,6 +280,7 @@ N+1 queries and missing indexes slip through because "no N+1" used to be somethi
 - **From the app's own SQL log:** `pdlc-sqllog.sh` reads the statement log your ORM already prints (MyBatis `==> Preparing`, Hibernate, p6spy, Django, SQLAlchemy, GORM, sqlx), flags the same statement run over and over with different parameters in one thread (an N+1, or row-by-row writes in a loop), and turns a logged statement back into SQL you can EXPLAIN
 - **Indexes nobody needs:** `/pdlc-adopt scan --indexes <file>` names duplicate indexes, ones covered by a longer index, and ones unused for 30+ days (MySQL / MariaDB / PostgreSQL), with hide-first-then-drop statements
 - **Locks too:** `/pdlc-adopt scan --locks <file>` reads InnoDB STATUS, the error log or a PostgreSQL log and lists both sides of a deadlock with their statements and locks, long transactions and lock waits
+- **Safe calls and contracts:** `/pdlc-review` compares changed endpoints, RPC methods and messages with the released version and flags breaking changes; it also checks timeouts, retries, idempotency and transaction boundaries in the changed code
 - **Safe changes:** `/pdlc-db-migrate` checks every migration against a safety list (non-blocking index builds, `ALGORITHM=INSTANT`, `CONCURRENTLY`, lock timeouts, dropping a column across two releases); an optional `migration_lint` (squawk, `atlas migrate lint`) runs at review
 
 All read-only, no database connection. Any query counter works: Hibernate Statistics, datasource-proxy, Django `assertNumQueries`, SQLAlchemy events, sqlx tracing or the statement log. Design: [ADR 0010](./docs/decisions/0010-performance-evidence-contract.md).
@@ -355,7 +357,7 @@ One-sentence prompts drive the whole chain.
 | Slash command | Purpose |
 |---|---|
 | `/pdlc-feature` | End-to-end new feature (PRD → Design → TDD → Implement → Review, then points you to `/pdlc-ship` to release); `--lite` for small features skips task breakdown, PRD review and design; in Claude Code each stage from design to review runs in a fresh subagent |
-| `/pdlc-fix` | End-to-end bug fix (locate → reproduce → fix → test → document), then `/pdlc-review` |
+| `/pdlc-fix` | End-to-end bug fix (locate → reproduce → fix → test → document); also takes a pasted production stack trace or a log file path. Then `/pdlc-review` |
 | `/pdlc-status` | Show the project's PDLC state at a glance |
 | `/pdlc-help` | Not sure which command fits? Say what you want to do; it looks at the project first, then recommends |
 
@@ -462,7 +464,7 @@ For private security concerns, see [SECURITY.md](./SECURITY.md).
 Run the tests locally:
 
 ```bash
-for f in tests/*.sh; do echo "== $f"; bash "$f" || break; done   # all 17 scripts, stop at the first red one
+for f in tests/*.sh; do echo "== $f"; bash "$f" || break; done   # all 18 scripts, stop at the first red one
 python3 adapters/sync_skills.py --check                         # skills in sync with their shared sources
 shellcheck install.sh tests/*.sh bin/*.sh adapters/*.sh evals/run.sh \
   evals/fixtures/*/scenario.sh .githooks/pre-commit

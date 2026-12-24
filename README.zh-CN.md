@@ -62,6 +62,7 @@ curl -fsSL https://raw.githubusercontent.com/kanfu-panda/pdlc-skills/main/instal
 ```text
 /pdlc-feature 给登录加验证码     # 做一个功能
 /pdlc-fix 分页器在 0 条时崩溃     # 修一个 bug
+/pdlc-fix /tmp/app.log             # 从线上日志里的报错堆栈定位再修
 /pdlc-status                     # 看每个功能走到哪一步
 /pdlc-status --branches          # 看同事在别的分支上推到哪一步（先 git fetch）
 /pdlc-loop-run <功能ID>          # 需求和设计写好后，让 AI 自己跑完测试 → 实现 → 评审
@@ -279,6 +280,7 @@ N+1 和缺索引总是漏掉，是因为「没有 N+1」原来是模型读完代
 - **从应用日志里找**：`pdlc-sqllog.sh` 读 ORM 自己打的语句日志（MyBatis 的 `==> Preparing`、Hibernate、p6spy、Django、SQLAlchemy、GORM、sqlx），点名同一线程里换着参数反复执行的同一条语句（N+1，或循环里逐条写入），并把日志里的语句还原成能直接 EXPLAIN 的 SQL
 - **多余的索引**：`/pdlc-adopt scan --indexes <文件>` 点名重复、被更长的索引覆盖、30 天以上没用到的索引（MySQL / MariaDB / PostgreSQL），给出先设为不可见再删的语句
 - **锁也算**：`/pdlc-adopt scan --locks <文件>` 读 InnoDB STATUS、错误日志或 PostgreSQL 日志，列出死锁双方的语句与锁、长事务和锁等待
+- **接口和调用稳**：`/pdlc-review` 拿改动的接口、RPC 方法和消息体与线上版本比，点名破坏性变更；并检查改动里的超时、重试、幂等和事务边界
 - **改得稳**：`/pdlc-db-migrate` 逐条对照迁移安全清单（建索引不锁写、`ALGORITHM=INSTANT`、`CONCURRENTLY`、锁等待超时、删列分两次发布），可选的 `migration_lint`（squawk、`atlas migrate lint`）在评审时跑
 
 全部只读、不连库。查询条数怎么取不限工具：Hibernate Statistics、datasource-proxy、Django `assertNumQueries`、SQLAlchemy 事件、sqlx tracing、语句日志都行。设计：[ADR 0010](./docs/decisions/0010-performance-evidence-contract.md)。
@@ -355,7 +357,7 @@ skill 按描述触发：用自然语言驱动（`用 pdlc 写个 PRD：<一句�
 | 斜杠命令 | 用途 |
 |---|---|
 | `/pdlc-feature` | 全自动新功能（PRD → 设计 → TDD → 实现 → 评审，做完提示用 `/pdlc-ship` 发布）；小功能加 `--lite`，跳过任务拆解、PRD 评审和技术设计；Claude Code 里设计到评审各阶段各用一个全新子代理 |
-| `/pdlc-fix` | 全自动 Bug 修复（定位 → 复现 → 修复 → 测试 → 文档），下一步 `/pdlc-review` |
+| `/pdlc-fix` | 全自动 Bug 修复（定位 → 复现 → 修复 → 测试 → 文档），可以直接贴线上报错堆栈或给日志路径，下一步 `/pdlc-review` |
 | `/pdlc-status` | 项目 PDLC 状态总览 |
 | `/pdlc-help` | 不知道用哪个命令时，说一句想做的事，看过项目现状再推荐 |
 
@@ -449,7 +451,7 @@ docs/.pdlc-state/<feature-id>.json   ← 每个功能一个状态机文件（如
 本地跑测试：
 
 ```bash
-for f in tests/*.sh; do echo "== $f"; bash "$f" || break; done   # 全部 17 个脚本，遇红即停
+for f in tests/*.sh; do echo "== $f"; bash "$f" || break; done   # 全部 18 个脚本，遇红即停
 python3 adapters/sync_skills.py --check                         # 各 skill 与共享源头是否一致
 shellcheck install.sh tests/*.sh bin/*.sh adapters/*.sh evals/run.sh \
   evals/fixtures/*/scenario.sh .githooks/pre-commit
