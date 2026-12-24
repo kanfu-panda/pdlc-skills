@@ -1,7 +1,7 @@
 ---
 name: pdlc-adopt
 description: 已有代码、还没有 PDLC 文档的老项目接入——只读扫描后逆向生成基线文档并做健康检查，不改代码；note 往 CLAUDE.md / AGENTS.md 写一段本项目的 PDLC 用法说明；空目录新项目用 /pdlc-bootstrap
-argument-hint: "<scan | init | note [off]> [项目目录] [--slow-log <慢查询日志>...] [--locks <锁现场文件>...]"
+argument-hint: "<scan | init | note [off]> [项目目录] [--slow-log <慢查询日志>...] [--locks <锁现场文件>...] [--indexes <索引导出文件>...]"
 allowed-tools: Read, Write, Edit, Glob, Grep, Bash
 layer: 3
 stage: lifecycle
@@ -190,6 +190,23 @@ PostgreSQL 锁等待超过 20 次时按「等待的锁 + 表 + 语句」归并�
 没给文件时，在报告里提示怎么取：MySQL 出问题时在库上执行 `SHOW ENGINE INNODB STATUS\G` 存成文件（它只留最近一次死锁，长期排查开 `innodb_print_all_deadlocks` 并把 `log_error_verbosity` 设为 3）；
 PostgreSQL 开 `log_lock_waits`，把服务器日志里 `deadlock detected` 前后的几十行交过来。
 
+### 第八步：重复、被覆盖、没用到的索引（给了 `--indexes` 时）
+
+老项目的索引往往只加不删，每多一个，写入就多维护一份。用户用 `--indexes <文件>` 给了导出结果时，运行：
+
+```bash
+bash <本 skill 目录>/scripts/pdlc-indexes.sh <文件>...
+```
+
+`scripts/pdlc-indexes.sh` 只读给定的文件，不连数据库。多个文件表示同一个库的主库和各个从库，使用次数会合并。它列出：完全重复的索引、是别人最左前缀的索引、统计满 30 天（`--min-days` 可调）
+使用次数仍是 0 的索引、建到一半失效的索引（PostgreSQL），并给出先设为不可见再删的语句。唯一索引、主键、外键列上的索引不会列进「没用到」。
+退出码 `0` 没发现，`1` 有发现，`3` = 无法判定（导出不完整、统计没开或天数不够）——如实写「无法判定」，不要写成「索引没问题」。
+
+拿到输出后，写进报告的「六、索引」：每个可以删的索引，先在代码里搜它的名字（`FORCE INDEX` 写死了名字的，删掉后语句会报错；ORM 声明和迁移文件里的也要列出来），
+被最左前缀顶替的，再搜有没有「只按这几列查、又按主键排序」的查询，有就标「建议保留」。结果补一列「代码里的引用」（`文件:行` 或「无」）。记进健康检查的 🔵 建议级；**本命令不删索引**，要删走 `/pdlc-db-migrate`。
+
+没给文件时，在报告里提示怎么取：`bash <本 skill 目录>/scripts/pdlc-indexes.sh --sql mysql`（或 `pg`）会打印一段只读查询，用户自己拿去库上执行、把输出存成文件交回来；有从库的每个从库也各导一份。
+
 ### 输出格式
 
 ```
@@ -241,6 +258,9 @@ PostgreSQL 开 `log_lock_waits`，把服务器日志里 `deadlock detected` 前�
 
 ## 五、死锁与长事务
 （给了 --locks 时按 scripts/pdlc-locks.sh 的输出列出语句、代码位置与建议；没给写「未提供」并附取现场的方法）
+
+## 六、索引
+（给了 --indexes 时按 scripts/pdlc-indexes.sh 的输出补「代码里的引用」；没给写「未提供」并附导出方法）
 
 💡 建议：先修复 🔴 阻断级问题，再运行 /pdlc-adopt init 生成基线文档。
 ```
@@ -322,7 +342,7 @@ PostgreSQL 开 `log_lock_waits`，把服务器日志里 `deadlock detected` 前�
 #### 扫描报告
 
 - 路径：`docs/07_reviews/code/ADOPTED-<项目名>-scan-report.md`（已存在就覆盖：它是这次扫描的结果，不是累积的记录）
-- 内容：与 `scan` 在终端输出的报告相同——项目概况、健康检查、给了 `--slow-log` / `--locks` 时的「四、慢查询 Top N」「五、死锁与长事务」
+- 内容：与 `scan` 在终端输出的报告相同——项目概况、健康检查、给了 `--slow-log` / `--locks` / `--indexes` 时的「四、慢查询 Top N」「五、死锁与长事务」「六、索引」
 - 慢查询只写排名和指纹，不贴带真实参数值的原句（与 scan 同一条规则）
 - 下面接入状态文件的「健康检查问题跟踪」表只列问题，细节与依据在这份报告里，表前写一行指向它
 
