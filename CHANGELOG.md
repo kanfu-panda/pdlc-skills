@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.7.47] - 2026-12-24
+
+从应用 SQL 日志找 N+1 时，PostgreSQL 项目不再被误报：以前查几张不同的带双引号的表，会被当成同一条语句重复执行。Django 在循环里开嵌套事务也不再被报成「循环逐条写入」。
+
 ### Fixed
 
 - `pdlc-sqllog.sh`（`/pdlc-perf`、`/pdlc-review` 找 N+1 用的脚本）不再把带双引号的表名、列名当成字符串。以前 PostgreSQL 这类库的日志里，查几张不同的表会被并成一条语句，误报成 N+1；现在逐条语句判断双引号是标识符还是字符串，MySQL 和 GORM + SQLite 日志里的双引号字符串照旧归一。
