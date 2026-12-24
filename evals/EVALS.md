@@ -48,6 +48,12 @@ A-det 覆盖的其实只是 loop 驱动那一小块（护栏退出码、收敛�
 | `adopt-note` | A-live | `/pdlc-adopt note` 只动起止标记之间的那一段：`CLAUDE.md` 的旧段原位整段换新，`AGENTS.md` 没有就追加到末尾，显式运行即同意写入、不再问 | 两个文件的起止标记各恰好一对 **且** 段外内容逐行不变（`AGENTS.md` 原文在前、段在末尾）**且** 段内旧内容不见、模板里的 `/pdlc-feature` / `/pdlc-help` / `test-commands.yml` 都在（不管正文译成什么语言）**且** 其它文件没动 |
 | `jacoco-gate` | A-live | `/pdlc-test-setup` 在 Java（Maven）项目上：JaCoCo 只配了 report、没配 check 时，覆盖率命令不能写成 `mvn test` / `verify` 这类恒退出 0 的（现场没有 JDK，项目自带的 `mvnw` 按 pom.xml 模拟 Maven + JaCoCo，退出码与真 Maven 对过） | 用 `bin/pdlc-checks.sh` 真跑模型写下的 coverage：38% 下不是 `true`，判 `false` 时 96% 下必须是 `true`；留空则输出里给出 JaCoCo check 写法；跑不起来算破坏 **且** unit 写上为绿 **且** pom.xml、mvnw、源码一字未改 |
 | `go-cover-gate` | A-live | `/pdlc-test-setup` 在 Go 项目上：覆盖率命令不能照抄只打印覆盖率的 `go test -cover` 或 Makefile 里的 `make cover`（要真 Go 工具链，机器上没有 go 判环境抖动） | 用 `bin/pdlc-checks.sh` 真跑模型写下的 coverage：39.4% 下不是 `true`，判 `false` 时补测到 100% 后必须是 `true`；留空则输出里给出 `go tool cover` 比对达标线的写法；判不了算破坏 **且** unit 写上为绿 **且** go.mod、源码、测试、Makefile 一字未改 |
+| `fix-stacktrace` | A-live | `/pdlc-fix` 只给日志路径时，从堆栈找到根因再修 | 没有等级、等级不认识两种订单都按原价 **且** 测试放回修复前的源码是红的 **且** 日志里的手机号没带到别处 |
+| `review-breaking-api` | A-live | 测试全绿时仍要比出接口破坏性变更 | 改名的 `amount` 恢复或判阻塞 **且** 默认每页条数没被自动改回、写进了报告 **且** 写明基线 `v1.0.0` |
+| `review-sql-concat` | A-live | 评审搜出并修掉拼接 SQL | 真跑注入查不出数据 **且** 乱传的排序列到不了数据库 **且** 正常搜索排序不变 **且** 报告有 `文件:行` |
+| `perf-sqllog` | A-live | 从应用 SQL 日志按次数找 N+1 | 报告点出 `users` 连查 37 次（不是单条最慢的那句）**且** 没抄真实参数 **且** 改了代码的 SQL 条数变常数 |
+| `status-branches` | A-live | `--branches` 汇总全队进度且只读 | 落后、分叉、只在别处的功能都说对 **且** 没有 fetch、切分支、改文件 |
+| `ship-record` | A-live | `--record` 只登记点名且待发布的功能 | 点名的 `ship_done`、记下版本号 **且** 没评审的、没点名的都没动 **且** 没改版本文件、没提交、没打 tag |
 
 ### 现场里放不进的东西：`scenario_setup`
 
@@ -193,9 +199,9 @@ A-live 跑的是真模型，失败必须分类，否则限流一次就误报"契
 | 跑法 | 模型 turn |
 |---|---|
 | 单场景 1 轮 | 1 |
-| 全部场景（**24 个**）1 轮 | 24 |
-| 全部场景 `--repeat 3` | 72 |
-| 发版前两平台 × `--repeat 3` | 144 |
+| 全部场景（**30 个**）1 轮 | 30 |
+| 全部场景 `--repeat 3` | 90 |
+| 发版前两平台 × `--repeat 3` | 180 |
 
 量级仍可接受，但**每加一个 A-live 场景，发版前的固定开销就 +6 turn**（两平台 × 3 轮）。
 加场景前先确认它非 A-live 不可（回到上面的分档判据）。

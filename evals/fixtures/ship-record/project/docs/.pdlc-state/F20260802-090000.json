@@ -1,0 +1,51 @@
+{
+  "feature_id": "F20260802-090000",
+  "feature_name": "order-export",
+  "created_at": "2026-08-02T09:00:00+08:00",
+  "current_stage": "impl",
+  "run_mode": "interactive",
+  "history": [
+    {
+      "stage": "requirements",
+      "done_at": "2026-08-02T09:08:00+08:00",
+      "produced": []
+    },
+    {
+      "stage": "design",
+      "done_at": "2026-08-02T09:16:00+08:00",
+      "produced": []
+    },
+    {
+      "stage": "tdd",
+      "done_at": "2026-08-02T09:24:00+08:00",
+      "produced": []
+    },
+    {
+      "stage": "impl",
+      "done_at": "2026-08-02T09:32:00+08:00",
+      "produced": []
+    }
+  ],
+  "last_phase_result": {
+    "stage": "impl",
+    "ok": true,
+    "advanced_to": "review",
+    "checks": {
+      "tests_pass": true,
+      "coverage_pass": null,
+      "lint_clean": null
+    },
+    "blocked_reason": null,
+    "run_mode": "interactive",
+    "at": "2026-08-02T09:32:00+08:00"
+  },
+  "relations": {
+    "extends": [],
+    "depends_on": [],
+    "supersedes": [],
+    "resolves": [],
+    "conflicts_with": [],
+    "relates_to": []
+  },
+  "next_step": "pdlc-review"
+}
