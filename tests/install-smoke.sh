@@ -104,7 +104,7 @@ template_count=$(find references/templates -maxdepth 1 -name '*-template.md' | w
 assert_eq "14 user-facing templates"                   "14"  "$template_count"
 
 prompt_count=$(find references/templates/prompts -name '*.md' | wc -l | tr -d ' ')
-assert_eq "25 shared prompt fragments"                 "25"  "$prompt_count"
+assert_eq "27 shared prompt fragments"                 "27"  "$prompt_count"
 
 for f in iron-law handoff feature-id defect-id pdlc-trace self-audit state-update state-read loop-prevention output-language relations noninteractive test-location check-commands layout-detect artifact-lookup iron-law-tool clarify; do
     assert_exists "references/templates/prompts/$f.md exists" "references/templates/prompts/$f.md"
@@ -945,6 +945,74 @@ for s in pdlc-perf pdlc-review; do
   if [ -x "skills/$s/scripts/pdlc-sqllog.sh" ]; then pass=$((pass + 1)); echo "  ✓ $s 带着可执行的 pdlc-sqllog.sh"
   else fail=$((fail + 1)); echo "  ✗ $s 缺 scripts/pdlc-sqllog.sh"; fi
 done
+}
+
+# 接口兼容 + 调用可靠性：评审内联两份清单；清单里的搜法逐条在样本上真跑，保证每条都找得到该找的写法
+# shellcheck disable=SC2016  # 反引号和 $ 是要匹配的字面文本
+{
+echo "Test: 接口兼容与调用可靠性"
+b="$(cat skills/pdlc-review/SKILL.md)"
+assert_contains "评审内联接口兼容清单" '<!-- @include templates/prompts/api-compat.md' "$b"
+assert_contains "评审内联调用可靠性清单" '<!-- @include templates/prompts/call-reliability.md' "$b"
+assert_contains "找不到基线不算通过" '**不能写成兼容**' "$b"
+assert_contains "权限、校验等行为变化不自动改回" '**不自动改回**，列进需人工处理' "$b"
+assert_contains "外部调用挪出事务交给人" '**需人工处理**：把事务里的外部调用挪出去' "$b"
+assert_contains "MySQL 与 PostgreSQL 超时单位不同" 'MySQL 是毫秒，PostgreSQL 是秒' "$b"
+assert_contains "先查再插不算幂等" '先查有没有再插入（两个请求会同时查到没有）' "$b"
+assert_contains "feature 的评审阶段也查这几项" '**接口兼容与调用可靠性**' "$(cat skills/pdlc-feature/SKILL.md)"
+rel="$(mktemp -d)"
+cat > "$rel/A.java" <<'SAMPLE'
+RestTemplate a = new RestTemplate();
+WebClient b = WebClient.create(url);
+HttpClient c = HttpClient.newHttpClient();
+CloseableHttpClient d = HttpClients.createDefault();
+@FeignClient(name = "pay")
+@DubboReference(timeout = 500)
+@Retryable(maxAttempts = 3)
+@PostMapping("/orders")
+@KafkaListener(topics = "paid")
+@Scheduled(cron = "0 * * * * *")
+@Transactional
+RestTemplate e = restTemplateBuilder.build();
+WebClient f = webClientBuilder.baseUrl(url).build();
+CloseableHttpClient h = HttpClientBuilder.create().build();
+HttpURLConnection i = (HttpURLConnection) u.openConnection();
+ManagedChannel j = ManagedChannelBuilder.forAddress(host, 1).build();
+@PutMapping("/orders/{id}")
+@RequestMapping(value = "/orders", method = RequestMethod.POST)
+@org.springframework.web.bind.annotation.PostMapping("/x")
+class L implements RocketMQListener<Paid> {
+consumer.registerMessageListener(handler);
+@GlobalTransactional
+TransactionStatus k = tm.getTransaction(def);
+conn.setAutoCommit(false);
+SAMPLE
+printf '%s\n' 'url: jdbc:mysql://db/app' 'url: ${DB_URL}' 'url: jdbc:p6spy:mysql://db/app' > "$rel/application.yml"
+printf '%s\n' 'r = requests.post(url)' 'c = httpx.Client()' '@app.post("/orders")' '@shared_task' 'with transaction.atomic():' '@retry(stop=3)' 's = requests.session()' 'from requests import post' 'async with ClientSession() as s:' 'c = boto3.client("s3")' '@app.route("/orders", methods=["POST"])' '@api_view(["POST"])' '    def post(self, request):' '    def create(self, request):' '@celery_app.task' 'for msg in consumer:' 'with atomic():' '@atomic' 'session.commit()' > "$rel/a.py"
+printf '%s\n' 'resp, err := http.Get(url)' 'c := &http.Client{}' 'r.POST("/orders", create)' 'tx, err := db.BeginTx(ctx, nil)' 'db.Transaction(func(tx *gorm.DB) error {' 'resp, err := client.Do(req)' 'c := new(http.Client)' 'conn, err := grpc.NewClient(addr)' 'r.DELETE("/orders/:id", del)' 'r.Post("/orders", create)' 'mux.HandleFunc("POST /orders", create)' 'm, err := reader.ReadMessage(ctx)' 'c.AddFunc("@daily", run)' 'tx := db.MustBegin()' > "$rel/a.go"
+printf '%s\n' 'let c = reqwest::Client::new();' 'let mut tx = pool.begin().await?;' 'let c = Client::default();' 'let r = Router::new().route("/o", post(create));' '#[post("/o")]' '.route(web::post().to(create))' > "$rel/a.rs"
+printf '%s\n' 'fetch(url)' 'const r = await fetch(url)' 'axios.post(url, body)' 'await prisma.$transaction(async (tx) => {' "router.post('/orders', create)" 'window.fetch(url)' 'https.get(url, cb)' "app.put('/orders/:id', update)" "@Post('orders')" "@Cron('0 * * * *')" "cron.schedule('* * * * *', run)" 'await channel.consume(q, handle)' 'await consumer.run({ eachMessage: handle })' 'await runner.startTransaction()' "await client.query('BEGIN')" > "$rel/a.ts"
+printf '%s\n' 'this.prefetch(url)' > "$rel/none.ts"
+printf '%s\n' 'fetch(jsx)' > "$rel/b.jsx"
+hits="$rel.hits"; : > "$hits"; n=0; silent=""
+while IFS= read -r cmd; do
+  n=$((n + 1))
+  # 清单里写给人看的占位符换成样本目录，其余原样执行
+  out="$(cd "$rel" && eval "${cmd//<目录>/.}" 2>&1)" || true
+  [ -n "$out" ] || silent="$silent|$cmd"
+  printf '%s\n' "$out" >> "$hits"
+done < <(grep '^grep ' references/templates/prompts/call-reliability.md)
+assert_eq "清单里有 13 条搜法" "13" "$n"
+assert_eq "每条搜法都有命中" "" "$silent"
+missed=""
+for f in A.java application.yml a.py a.go a.rs a.ts b.jsx; do
+  while IFS= read -r line; do
+    grep -qF -- "$line" "$hits" || missed="$missed|$line"
+  done < "$rel/$f"
+done
+assert_eq "样本里每一行都被某条搜法找到" "" "$missed"
+assert_eq "prefetch( 不当成 fetch(" "" "$(grep -F 'none.ts' "$hits" || true)"
+rm -rf "$rel" "$hits"
 }
 
 # Windows：.gitattributes 把 .sh 等文本文件固定为 LF。
