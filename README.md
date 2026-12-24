@@ -278,6 +278,7 @@ N+1 queries and missing indexes slip through because "no N+1" used to be somethi
 - **Measured:** `/pdlc-tdd` writes **query-count assertions** for list and batch paths (run with N rows and 2N rows; the count must not change), so an N+1 turns the unit tests red and the state can't advance; an optional `perf` command (a load test or benchmark that exits non-zero over budget) runs at review and in `/pdlc-quality`
 - **Found:** `/pdlc-adopt scan --slow-log <log>` ranks a MySQL slow log or PostgreSQL duration log into a Top N by total time; EXPLAIN exported as JSON and handed to review or `/pdlc-perf` names large full scans, whole-index scans and big sorts, and for joins also a join column without an index, type or charset mismatches (including MySQL's `SHOW WARNINGS` 1739), fan-out inflating a `SUM`, functions on a column, leading-wildcard `LIKE` and deep `OFFSET`
 - **From the app's own SQL log:** `pdlc-sqllog.sh` reads the statement log your ORM already prints (MyBatis `==> Preparing`, Hibernate, p6spy, Django, SQLAlchemy, GORM, sqlx), flags the same statement run over and over with different parameters in one thread (an N+1, or row-by-row writes in a loop), and turns a logged statement back into SQL you can EXPLAIN
+- **Indexes nobody needs:** `/pdlc-adopt scan --indexes <file>` names duplicate indexes, ones covered by a longer index, and ones unused for 30+ days (MySQL / MariaDB / PostgreSQL), with hide-first-then-drop statements
 - **Locks too:** `/pdlc-adopt scan --locks <file>` reads InnoDB STATUS, the error log or a PostgreSQL log and lists both sides of a deadlock with their statements and locks, long transactions and lock waits
 - **Safe calls and contracts:** `/pdlc-review` compares changed endpoints, RPC methods and messages with the released version and flags breaking changes; it also checks timeouts, retries, idempotency and transaction boundaries in the changed code
 - **Safe changes:** `/pdlc-db-migrate` checks every migration against a safety list (non-blocking index builds, `ALGORITHM=INSTANT`, `CONCURRENTLY`, lock timeouts, dropping a column across two releases); an optional `migration_lint` (squawk, `atlas migrate lint`) runs at review
@@ -463,7 +464,7 @@ For private security concerns, see [SECURITY.md](./SECURITY.md).
 Run the tests locally:
 
 ```bash
-for f in tests/*.sh; do echo "== $f"; bash "$f" || break; done   # all 17 scripts, stop at the first red one
+for f in tests/*.sh; do echo "== $f"; bash "$f" || break; done   # all 18 scripts, stop at the first red one
 python3 adapters/sync_skills.py --check                         # skills in sync with their shared sources
 shellcheck install.sh tests/*.sh bin/*.sh adapters/*.sh evals/run.sh \
   evals/fixtures/*/scenario.sh .githooks/pre-commit
