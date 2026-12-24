@@ -85,6 +85,7 @@ pdlc-skills 是一个 Claude Code plugin，给 Claude 加上完整的 PDLC（Pro
 | 我想… | 用这个 | 会得到什么 |
 |---|---|---|
 | 出一份能签字放行的质量报告 | `/pdlc-quality`（第一次加 `--init`） | 覆盖率、核心流程 E2E、lint、性能预算逐项红绿；Markdown 真源 + 可打印的 HTML |
+| 改了已有接口，怕影响调用方；调外部服务、收消息，怕超时或重复执行 | `/pdlc-review <功能ID>` | 与线上版本逐项比接口，点名破坏性变更；查超时、重试、幂等、事务边界，每条写到 `文件:行` |
 | 安全审计 | `/pdlc-security <模块>` | 先跑依赖漏洞与密钥扫描，再按语言搜拼接 SQL（MyBatis `${}` 等），审鉴权与敏感数据 |
 | 跑 lint 并自动修 | `/pdlc-lint` | 按项目的 lint 配置检查、修复 |
 
@@ -709,6 +710,13 @@ Hibernate 5 / 6（`org.hibernate.SQL` 加参数绑定行，或只开 `show-sql`�
 
 **SQL 注入**：评审和 `/pdlc-security` 按技术栈搜原样拼进 SQL 的写法——MyBatis 的 `${}`、MyBatis-Plus 的 `last` / `apply`、JPA 拼字符串、
 Python f-string、Go `fmt.Sprintf`、Rust `format!`、Node 模板字符串——每个命中写判定：值要改成参数化；排序列、表名这类标识符没法参数化，必须对照白名单，报告里写出白名单在哪。
+
+**接口兼容**：评审碰到已有接口时，拿线上版本（最近的发布 tag，或你说的版本）逐项比：删字段、改类型、可选改必填、默认值和错误码变了、元改成分这类含义变化、
+枚举新增取值、protobuf 改编号、队列里的旧消息。顺手改名、误删的直接恢复；权限、校验、状态码、分页这类变化可能就是修复本身，不自动改回，列出来交给人；设计要求了但没写过渡办法的标为阻塞。项目已经在用 `oasdiff`、`buf breaking`、japicmp 的会跑它；没有就人工比，不强装工具。
+
+**超时、重试、幂等、事务边界**：评审按 Java、Python、Go、Rust、Node 搜出每个对外调用、写入口和事务，逐个写判定。例如 `RestTemplate`、`requests`、`http.Get` 默认不超时，
+Dubbo 默认失败重试 2 次（写接口会重复执行）；「先查再插」挡不住并发重复；Spring 同类自调用、受检异常不回滚会让事务没生效；事务里调外部服务会占住库连接和行锁。
+漏传 `tx` 这类直接修；要加唯一索引、把外部调用挪出事务、没有可参照超时值的交给人；涉及钱、库存、券而没有幂等的不放行。
 
 **死锁、长事务与锁等待**：接口偶发超时、日志里有死锁，单跑 SQL 却很快时，多半卡在锁上。`pdlc-locks.sh` 只读、不连库，认三种现场：
 MySQL 的 `SHOW ENGINE INNODB STATUS\G`（最近一次死锁 + ACTIVE 超过 10 秒的事务与锁等待，`--long-tx-sec` 可调）、`innodb_print_all_deadlocks`
