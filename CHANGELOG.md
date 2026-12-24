@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.7.49] - 2026-12-25
+
+老项目的索引往往只加不删，现在可以查出哪些能清理：`/pdlc-adopt scan --indexes` 列出重复的、被别的索引覆盖的、长期没用到的，支持 MySQL、MariaDB、PostgreSQL。脚本自己不连库、不删索引，只给建议和语句。
+
 ### Added
 
 - **`pdlc-indexes.sh`：找重复、被覆盖、长期没用到的索引**（MySQL 5.7+、MariaDB 10.5+、PostgreSQL 12+）。老项目的索引往往只加不删，每多一个，写入就多维护一份。脚本打印一段只读查询，自己拿去库上执行，把导出的文件交给 `/pdlc-adopt scan --indexes <文件>` 或 `/pdlc-perf`。列出完全重复的、是别人最左前缀的、统计满 30 天使用次数仍是 0 的，以及 PostgreSQL 建到一半失效的，给出先设为不可见、观察后再删的语句。主库和从库的导出可以一起传，次数合并计算。主键、唯一索引、外键列上的索引不算没用到，排他约束、复制标识、可延迟约束这类删了会改变数据约束的也不会建议删；MySQL 加删索引会把那张表的统计清零、全文索引不计数、权限不够这些情况判无法判定（退出 3），不误报成没用到
