@@ -28,7 +28,8 @@ FID="F20261012-090000"
 
 # 桩项目：unit / lint 的退出码由 .unit_rc / .lint_rc 控制；coverage、e2e 留空（→ null）
 mkproj() {
-    local d="$TMP/p-$RANDOM"
+    # 不用 $RANDOM 起名：只有 32768 种，上百个项目偶尔会撞名，两个项目的文件混在一起
+    local d; d="$(mktemp -d "$TMP/p-XXXXXX")"
     mkdir -p "$d/docs/00_standards" "$d/docs/.pdlc-state" "$d/scripts" "$d/tests" "$d/src"
     printf 'unit: "bash scripts/unit.sh"\ncoverage: ""\nlint: "bash scripts/lint.sh"\ne2e: ""\n' > "$d/docs/00_standards/test-commands.yml"
     printf 'exit "$(cat .unit_rc 2>/dev/null || echo 0)"\n' > "$d/scripts/unit.sh"

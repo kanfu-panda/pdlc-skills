@@ -98,7 +98,7 @@ for d in sorted(p for p in root.iterdir() if p.is_dir()):
         problems.append(f"{d.name}: 缺 license")
     if "metadata" in top and not meta:
         problems.append(f"{d.name}: metadata 为空块")
-    for ref in set(re.findall(r"`((?:assets|scripts)/[A-Za-z0-9._-]+)`", body)):
+    for ref in set(re.findall(r"`((?:assets|scripts|references)/[A-Za-z0-9._-]+)`", body)):
         if not (d / ref).is_file():
             problems.append(f"{d.name}: 正文引用的 {ref} 不存在")
 print("\n".join(problems))

@@ -16,8 +16,10 @@
      写明 frontmatter 的 stage / next_step——模型看不见 frontmatter
   3. 正文引用的 `assets/X` → 复制 references/templates/X
   4. 正文引用的 `scripts/pdlc-*.sh` → 复制 bin/ 下同名脚本（保留可执行位）
-  assets/ scripts/ 下无人引用的文件会被删除——这两个目录只放同步产物。
-  5. 文档里的 `<!-- <片段名>:start … -->` / `<!-- <片段名>:end -->` 区块 → 换成该片段全文
+  5. 正文引用的 `references/X.md` → 由片段 prompts/X.md 生成（去掉首行来源注释）。给「用到才读」的长清单用：
+     不内联，正文只写什么时候必须读。它里面再引用的 assets/ scripts/ 也一并复制
+  assets/ scripts/ references/ 下无人引用的文件会被删除——这三个目录只放同步产物。
+  6. 文档里的 `<!-- <片段名>:start … -->` / `<!-- <片段名>:end -->` 区块 → 换成该片段全文
      （目前只有使用手册里的场景速查表，见 DOC_REGIONS）
 
 用法：
@@ -54,6 +56,7 @@ SOURCE_MARKER_RE = re.compile(r"^<!--.*?-->\n\n?", re.DOTALL)
 # 资产 / 脚本引用只认反引号包住的这两种形态，避免误伤正文里谈论用户项目的 assets/、scripts/
 ASSET_RE = re.compile(r"`assets/([a-z0-9.-]+)`")
 SCRIPT_RE = re.compile(r"`scripts/(pdlc-[a-z0-9-]+\.sh)`")
+REF_RE = re.compile(r"`references/([a-z0-9-]+)\.md`")
 # 仓库文档里由片段生成的区块：(文档, 片段名)。片段改了重跑同步即刷新，--check 报漂移
 DOC_REGIONS = [(REPO / "docs" / "usage-guide.md", "scenario-map")]
 
@@ -124,8 +127,11 @@ def render(text):
 
 
 def plan_files(skill_dir, body):
-    """该 skill 应有的 assets/ scripts/ 副本：{目标路径: 源路径}。"""
-    want = {}
+    """该 skill 应有的 assets/ scripts/ 副本 {目标路径: 源路径}，与 references/ 生成物 {目标路径: 全文}。"""
+    want, refs = {}, {}
+    for r in sorted(set(REF_RE.findall(body))):
+        refs[skill_dir / "references" / f"{r}.md"] = fragment_text(r) + "\n"
+    body = "\n".join([body, *refs.values()])
     for a in sorted(set(ASSET_RE.findall(body))):
         src = TEMPLATES / a
         if not src.is_file():
@@ -136,7 +142,7 @@ def plan_files(skill_dir, body):
         if not src.is_file():
             sys.exit(f"错误：{skill_dir.name} 引用了 scripts/{s}，但源头 {src.relative_to(REPO)} 不存在")
         want[skill_dir / "scripts" / s] = src
-    return want
+    return want, refs
 
 
 def main(argv):
@@ -154,7 +160,15 @@ def main(argv):
                 skill_md.write_text(new, encoding="utf-8")
                 written.append(str(rel))
 
-        want = plan_files(skill_dir, new)
+        want, refs = plan_files(skill_dir, new)
+        for dst, text in refs.items():
+            if dst.exists() and dst.read_text(encoding="utf-8") == text:
+                continue
+            drift.append(f"{dst.relative_to(REPO)}：缺失或与片段 {dst.name} 不一致")
+            if not check:
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                dst.write_text(text, encoding="utf-8")
+                written.append(str(dst.relative_to(REPO)))
         for dst, src in want.items():
             if dst.exists() and filecmp.cmp(dst, src, shallow=False) and \
                     (dst.stat().st_mode & 0o111) == (src.stat().st_mode & 0o111):
@@ -164,12 +178,12 @@ def main(argv):
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(src, dst)
                 written.append(str(dst.relative_to(REPO)))
-        for sub in ("assets", "scripts"):
+        for sub in ("assets", "scripts", "references"):
             d = skill_dir / sub
             if not d.is_dir():
                 continue
             for p in sorted(d.iterdir()):
-                if p not in want:
+                if p not in want and p not in refs:
                     drift.append(f"{p.relative_to(REPO)}：无人引用的多余副本")
                     if not check:
                         p.unlink()

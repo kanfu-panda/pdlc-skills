@@ -1,4 +1,4 @@
-<!-- 超时、重试、幂等、事务边界 · 被 pdlc-review @include -->
+<!-- 超时、重试、幂等、事务边界 · pdlc-review 按需读（`references/call-reliability.md`） -->
 
 ## 调用可靠性检查：超时、重试、幂等、事务边界
 

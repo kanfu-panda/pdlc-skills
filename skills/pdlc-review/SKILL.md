@@ -59,7 +59,7 @@ recommended_effort: medium
 
 ## 先分流：代码评审还是文档评审
 
-- 评审对象是**文档**（参数是 `.md` 等文档路径，或明说评审 PRD / 设计 / 测试计划 / 部署手册）→ 直接跳到下文「文档评审」一节。
+- 评审对象是**文档**（参数是 `.md` 等文档路径，或明说评审 PRD / 设计 / 测试计划 / 部署手册）→ 先读 `references/doc-review.md`（在本 skill 目录下，和本文件同级的 `references/` 里），再按它做：检查项、修复规则、流程、报告格式都在那里，不凭记忆评。
   **文档评审不写状态机**：它是阶段内的质量关卡，不是主链路上的一个阶段——写了会把功能的 `current_stage` 改成 `review`、`next_step` 改成 `pdlc-ship`，等于宣称代码已评审。下文的代码评审守卫也不适用
 - 其余（功能ID、缺陷ID、服务 / 模块名）→ **代码评审**，从下面的前置检查开始
 
@@ -145,8 +145,18 @@ recommended_effort: medium
 - [ ] 大数据量操作是否有批处理
 
 ### 接口兼容与调用可靠性
-- [ ] 接口兼容：改动碰到已有接口（HTTP、RPC、消息体、公开库方法）时，按下方「接口兼容检查」与基线逐项比，报告里写基线和对照表。只新增接口的写「不涉及：全是新接口」；找不到基线写「无法判定」并列进需人工处理
-- [ ] 超时与重试：按下方「调用可靠性检查」搜出改动里每个对外调用，写 `文件:行`、超时是多少、会不会重试、重复执行有没有事
+
+这两组各有一份清单，放在本 skill 目录的 `references/` 下，正文里没有。**用到就必须先读再判**，不凭记忆检查；没读过对应清单，不能在报告里写「通过」：
+
+| 改动里有 | 先读 |
+|---|---|
+| 已有接口被碰到：HTTP、RPC、消息体、公开库方法、命令行参数，或它们用的 DTO、序列化配置 | `references/api-compat.md` |
+| 对外调用（HTTP / RPC / 数据库连接 / 缓存）、写入口、消息消费者、回调、定时任务、事务，任一种 | `references/call-reliability.md` |
+
+拿不准有没有就读。两样都没有的才不用读，写「不涉及：<理由>」。
+
+- [ ] 接口兼容：改动碰到已有接口（HTTP、RPC、消息体、公开库方法）时，按 `references/api-compat.md` 与基线逐项比，报告里写基线和对照表。只新增接口的写「不涉及：全是新接口」；找不到基线写「无法判定」并列进需人工处理
+- [ ] 超时与重试：按 `references/call-reliability.md` 搜出改动里每个对外调用，写 `文件:行`、超时是多少、会不会重试、重复执行有没有事
 - [ ] 幂等：每个写入口、消息消费者、回调、定时任务都写出靠什么挡住第二次；「先查再插」不算
 - [ ] 事务边界：写了两处以上的方法有没有事务，事务里有没有外部调用，有没有看着有、其实没生效的事务
 
@@ -169,8 +179,8 @@ recommended_effort: medium
 7. **缺失分页**：新接口自动补充分页逻辑；已有接口补分页会让旧调用方少拿数据，不自动改，列进需人工处理
 8. **缺失 SQL 条数断言**：按下方「SQL 条数断言」补测试。补上后若是红的（确实有 N+1），改成批量取（`IN (…)` / JOIN / ORM 的预加载）；
    改动超出本路径的，回滚这次修改、保留红的测试，记为严重级需人工处理——**不删测试换绿灯**
-9. **顺手改名、误删造成的接口破坏**：恢复旧字段 / 旧路径 / 旧方法名，新旧并存；权限、校验、状态码、默认值、分页、枚举的变化不自动改回，按「接口兼容检查」的判定走
-10. **事务与超时**：按「调用可靠性检查」的「怎么处理」一节，只修那里列出的几种；其余写进需人工处理
+9. **顺手改名、误删造成的接口破坏**：恢复旧字段 / 旧路径 / 旧方法名，新旧并存；权限、校验、状态码、默认值、分页、枚举的变化不自动改回，按 `references/api-compat.md` 的判定走
+10. **事务与超时**：按 `references/call-reliability.md` 的「怎么处理」一节，只修那里列出的几种；其余写进需人工处理
 11. **缺失 CHANGELOG**：自动追加变更条目。条目格式 `- <简要描述>（<功能ID 或缺陷ID>）`；`[未发布]` 里已有同一 ID 的条目就不再追加（`/pdlc-ship` 按 ID 去重）
 
 **不可自动修复的问题**（记录到评审报告，标记为需人工处理）：
@@ -368,150 +378,6 @@ grep -rnE 'query\(`|RawUnsafe\(|literal\(|\.raw\(' --include='*.ts' --include='*
 - **代码里的常量**（常量、配置项、MyBatis `<include>` 的 `<property>` 在解析时就替换好的值）→ 不是注入，报告里注明「常量拼接」
 <!-- @include-end templates/prompts/sql-injection.md -->
 
-<!-- @include templates/prompts/api-compat.md（已内联于下方，无需另读） -->
-## 接口兼容检查（改动碰到已有接口时）
-
-测试全绿不代表兼容：测试跟着代码一起改了，线上的旧前端、旧 App、别的服务没有跟着改。所以拿**改动前的版本**逐项比，不凭读新代码判断。
-
-**先定基线**：线上正在跑的版本——用户说了就用用户说的，否则用最近的发布 tag；没有 tag 用与主干的分叉点（`git merge-base HEAD origin/<主干>`）。
-用 `git diff <基线> -- <接口相关文件>` 比（不写 `...`，这样没提交的改动也在内），报告里写出用的是哪个基线。
-**基线不能就是 HEAD**：直接在主干上开发、没有 tag 时，分叉点等于当前提交，已提交的改动一处都比不出来——改用本次改动第一个提交的父提交。
-找不到基线（不是 git 仓库、浅克隆、分不清哪些提交是本次的）→ 写「无法判定：<原因>」，列进需人工处理（严重级），**不能写成兼容**。基线里没有的接口是新接口，不用查。
-
-**哪些算接口**：HTTP 接口、RPC（Dubbo / Feign 的接口与 DTO、gRPC 的 `.proto`）、消息体（Kafka / RabbitMQ / RocketMQ）、给别的项目用的库的公开方法、命令行参数。
-
-| 改动 | 为什么会弄坏调用方 |
-|---|---|
-| 删除或改名：路径、HTTP 方法、RPC 方法、请求或响应字段、topic | 旧调用方直接 404、反序列化失败或读到空值 |
-| 请求：新增必填参数、可选改必填、校验收紧（长度、范围、枚举减少）、默认值变了 | 旧请求原来能过，现在 400，或者悄悄换了含义 |
-| 响应：字段类型变了（数字改字符串、对象改数组）、原来必有的字段可能为空或不再返回 | 旧代码解析失败或空指针 |
-| 响应：单位、时区、精度、含义变了但名字没变（元改分） | **不报错**，数据直接错，最难查 |
-| 响应枚举新增取值 | 按枚举反序列化的调用方遇到不认识的值会报错（Java 枚举常见） |
-| 错误码、HTTP 状态码、默认排序、默认每页条数变了 | 调用方按旧值分支、重试或翻页 |
-| 权限收紧、新增必填请求头 | 旧调用方 401 / 403 |
-| protobuf：改字段编号或类型、复用删掉的编号 | 新旧两端互相读错；删字段要 `reserved` 编号和名字；只改名不影响二进制编码，但 JSON 编码和生成代码会变 |
-| 消息体按上面请求和响应两边都查 | 发布时队列里还有旧消息，新消费者要能读旧格式，旧消费者也要能读新格式 |
-
-新增可选请求参数、新增响应字段、新增接口一般是兼容的。
-
-**接口文件没动也可能变**，这几处改了要顺着看影响到哪些接口：
-
-- Java：DTO 字段名、`@JsonProperty` / `@JsonFormat` / `@JsonInclude`、全局 Jackson 配置（命名策略、日期格式、`Long` 转字符串）、统一响应包装、全局异常处理；
-  升到 Spring Framework 6（Spring Boot 3）后，带尾斜杠的路径默认不再匹配（`/orders/` 变 404）
-- Python：Pydantic 模型字段与 `alias`、FastAPI `response_model`、DRF serializer 的 `fields`
-- Go：结构体字段的 `json:"…"` 标签、加减 `omitempty`
-- Rust：`#[serde(rename…)]`、`rename_all`、`skip_serializing_if`、`deny_unknown_fields`
-- Node / TS：Prisma `select` / 直接返回数据库对象时，表结构一改响应就跟着变
-
-项目**已经在用**兼容检查工具的，跑它并把退出码写进报告：OpenAPI 用 `oasdiff breaking --fail-on ERR <旧> <新>`（有破坏性变更时退出 1），
-protobuf 用 `buf breaking --against '.git#tag=<tag>'`（没有 tag 用 `'.git#ref=<基线提交>'`，不要拿主干和自己比），Java 库用 japicmp / revapi。没有就按上表人工比，不为这一次评审去装工具。
-工具只看得到结构，单位和含义变了它看不出来，那几行照样要人工比。
-
-**每一处破坏性变更怎么判**：
-
-- **纯粹改名或删除，且设计 / PRD / 缺陷报告都没要求**（顺手改名、重构带出来的字段、路径、方法）→ 自动修复：恢复旧名字，新旧都要时并存。没能修掉的 → 阻塞级，需人工处理
-- **行为上的变化**（权限或校验收紧、状态码和错误码、默认值、分页、枚举取值），没有文档要求 → **不自动改回**，列进需人工处理（严重级），写明影响哪些调用方：
-  它常常是安全修复或缺陷修复本身，改回去等于把漏洞放回来
-- **设计 / PRD / 缺陷报告明确要求，并写了过渡办法**（新旧并存多久、谁先发布、调用方什么时候改完）→ 不算问题，报告里抄上过渡办法
-- **明确要求了，但没写过渡办法** → 阻塞级，需人工处理，附上建议的兼容写法：先加后删——新字段 / 新路径与旧的并存，调用方迁完、
-  确认旧的没人用了再删，分两次发布；新增的必填参数先做成可选并给默认值；含义要变就换个新名字，不改旧字段的含义
-- **「没有别人在用」要有依据**：在仓库里搜（前端、其它服务、脚本、文档）只能证明仓库里有人用，证明不了外面没人用。
-  依据是网关或访问日志、或用户明确说没有外部调用方；拿不到就按有人用处理
-
-报告里加一张表：`接口 | 改动（基线 → 现在） | 位置（文件:行） | 是否破坏 | 处理`。碰到了已有接口但全部兼容的，也列出来写「兼容」，不能只写一句「未发现破坏性变更」。
-<!-- @include-end templates/prompts/api-compat.md -->
-
-<!-- @include templates/prompts/call-reliability.md（已内联于下方，无需另读） -->
-## 调用可靠性检查：超时、重试、幂等、事务边界
-
-这四样在测试环境看不出问题（下游总是很快、消息只来一次），上线后一次抖动就出事：线程池被慢下游占满、重试扣了两次款、事务里调接口把库连接耗光。
-按技术栈在**本次改动的文件**里搜一遍，每个命中写 `文件:行` 和判定；搜法宁可多找，命中里的 import、无关同名方法直接跳过；搜不到不等于没有，封装过的客户端要顺着调用链看到真正发请求的地方。
-
-```bash
-# 发请求、连外部服务的地方（查超时）
-grep -rnE 'new RestTemplate\(|[rR]estTemplateBuilder|([rR]estClient|[wW]ebClient)(\.|Builder)|HttpClient\.new|HttpClients\.|HttpClientBuilder|OkHttpClient|openConnection\(|@FeignClient|Feign\.builder|@Dubbo(Reference|Service)|ManagedChannelBuilder|JedisPool' --include='*.java' --include='*.kt' <目录>
-grep -rnE 'jdbc:|(DB|DATABASE)_URL' --include='*.yml' --include='*.yaml' --include='*.properties' --include='*.xml' --include='.env*' <目录>
-grep -rnE 'requests\.(get|post|put|patch|delete|request|[sS]ession)\(|from requests import|urlopen\(|httpx\.|ClientSession\(|PoolManager\(|boto3\.(client|resource)|[rR]edis\(|grpc\.(aio\.)?(in)?secure_channel' --include='*.py' <目录>
-grep -rnE 'http\.(Get|Post|PostForm|Head|DefaultClient|Client|NewRequest)|\.Do\(|grpc\.(Dial|NewClient)|resty\.New' --include='*.go' <目录>
-grep -rnE 'reqwest|Client(Builder)?::(new|builder|default)\(' --include='*.rs' <目录>
-grep -rnE '(^|[^A-Za-z_])fetch\(|axios|https?\.(request|get)\(|undici|(uni|wx)\.request\(' --include='*.ts' --include='*.tsx' --include='*.mts' --include='*.js' --include='*.jsx' --include='*.mjs' --include='*.cjs' --include='*.vue' --include='*.svelte' <目录>
-# 重试
-grep -rniE '@Retryable|RetryTemplate|Retryer|Retry\.of|retries|max_?(retries|attempts)|tenacity|@retry|backoff|retry\.Do|axios-retry' <目录>
-# 会被重复触发的入口：写接口、消息消费者、定时任务（查幂等）
-grep -rnE '@([A-Za-z]+\.)*(Post|Put|Patch|Delete|Request)Mapping|@(Kafka|Rabbit|Jms)Listener|RocketMQ(Message)?Listener|registerMessageListener\(|@Scheduled|@XxlJob' --include='*.java' --include='*.kt' <目录>
-grep -rnE '@[A-Za-z_]+\.(post|put|patch|delete|route|api_route|task)|@api_view|@shared_task|def (post|put|patch|delete|create|update|partial_update|destroy)\(self|scheduled_job|add_job\(|[cC]onsumer' --include='*.py' <目录>
-grep -rnE '\.(POST|PUT|PATCH|DELETE|Post|Put|Patch|Delete|Handle|HandleFunc|AddFunc|ReadMessage|FetchMessage)\(|ConsumeClaim' --include='*.go' <目录>
-grep -rnE '(^|[^A-Za-z_])(post|put|patch|delete)\(|StreamConsumer' --include='*.rs' <目录>
-grep -rnE '\.(post|put|patch|delete|route|consume)\(|@(Post|Put|Patch|Delete|Cron|MessagePattern|EventPattern)\(|cron\.schedule\(|new Worker\(|eachMessage|eachBatch' --include='*.ts' --include='*.js' --include='*.mjs' --include='*.cjs' <目录>
-# 事务
-grep -rnE '@(Global)?Transactional|TransactionTemplate|getTransaction\(|setAutoCommit\(|[^A-Za-z_]atomic|\.(begin|begin_nested|commit)\(|\.(Must)?Begin(Tx|x|Txx)?\(|[tT]ransaction\(|query\(.BEGIN' <目录>
-```
-
-### 超时
-
-每个对外调用都要有**明确的**超时，不依赖默认值。各家默认值差得很远：
-
-| 客户端 | 不设时 |
-|---|---|
-| Java · `RestTemplate`（默认的 `SimpleClientHttpRequestFactory`）、JDK `HttpClient` | 不超时 |
-| Java · Apache HttpClient 5 | 连接 3 分钟；连续 3 分钟读不到数据才断，没有总时长限制 |
-| Java · `WebClient`（底层是 Reactor Netty 时） | 连接 30 秒，等响应不超时 |
-| Java · OkHttp / OpenFeign | 连接、读、写各 10 秒 / 连接 10 秒、读 60 秒 |
-| Java · Dubbo | 1 秒，**并且失败自动重试 2 次**（见下） |
-| JDBC | MySQL Connector/J 连接与读都不超时；PostgreSQL 连接 10 秒、读不超时。两家参数同名（`connectTimeout`、`socketTimeout`）**单位不同：MySQL 是毫秒，PostgreSQL 是秒**，写反了要么等几十分钟、要么几十毫秒就断 |
-| Python | `requests` 不超时；`httpx` 5 秒；`aiohttp` 总共 5 分钟 |
-| Go | `http.Get` / `http.DefaultClient` / 没设 `Timeout` 的 `http.Client` 不超时（用带期限的 `context` 也算设了） |
-| Rust | `reqwest` 异步客户端不超时，`blocking` 客户端 30 秒 |
-| Node | `axios` 不超时；自带的 `fetch` 等响应头 5 分钟、响应体中断 5 分钟才断，用 `AbortSignal.timeout(…)` 设 |
-
-- 下游的超时要比自己对外承诺的短：接口要求 2 秒内返回，里面串行调两个各 3 秒超时的服务就对不上
-- 超时**不等于失败**：对方可能已经处理成功。写操作超时后按「结果未知」处理（查询确认，或带同一个幂等键重试），不能直接当失败回滚或提示用户重下单
-
-### 重试
-
-- 只重试**重复执行也没事**的操作：查询，或带幂等键的写。Dubbo 的写接口没做幂等就设 `retries = 0`
-- 有次数上限，间隔逐次拉长并加随机（Python tenacity 不带参数的 `@retry` 是**无限重试、不等待**）；不重试参数错误这类 4xx（429、408 除外）
-- 不要层层都重试：网关、服务、客户端每层最多试 3 次，下游最多收到 27 次
-- 重试包在事务**外面**：一次重试一个新事务。在已经失败的事务里重试没有意义
-
-### 幂等
-
-按钮连点、客户端重试、消息重复投递、定时任务多实例同时跑，都会让同一个写操作来两次。改动里的每个创建、扣减、支付、发券、发消息的入口，以及消息消费者、第三方回调、定时任务，写出**靠什么挡住第二次**：
-
-- 算数的：唯一索引（业务单号、幂等键）并处理冲突；带前置状态的条件更新（`UPDATE … SET status = 已支付 WHERE id = ? AND status = 待支付`）**且检查影响行数**；
-  去重表的插入与业务写在同一个事务里
-- 不算数的：先查有没有再插入（两个请求会同时查到没有）；前端按钮置灰；只有一把会过期的 Redis 锁
-- 本来就幂等的（按主键整体覆盖、按主键删除）写一句理由即可
-
-测试：同一个请求发两次，断言只生效一次（只有一行、只扣一次）；靠唯一索引或条件更新挡的，再加一条并发发两次的。
-
-### 事务边界
-
-- **该在一起的在一起**：一个业务动作写多张表，要么全成要么全不成。逐个找「写了两处以上、却没有事务」的方法
-- **不该在里面的拿出去**：事务里不调 HTTP / RPC、不发消息、不做长计算——对方慢多久，库连接和行锁就占多久；而且事务回滚时，已经发出去的收不回来。
-  丢了也没关系的通知在提交**之后**发（Spring `@TransactionalEventListener` 默认就是提交后，但当时没有事务的话它**不会执行**；Django `transaction.on_commit`）；
-  不能丢的，在同一事务里写进待发表（outbox）再由后台任务发，因为提交后、发出前进程可能崩溃
-- **看着有、其实没生效的事务**：
-
-| 技术栈 | 常见失效写法 |
-|---|---|
-| Java · Spring | 同一个类里 `this.xxx()` 调带 `@Transactional` 的方法（不经过代理）；抛受检异常默认**不回滚**（要 `rollbackFor`）；`catch` 住异常不再抛；事务方法里新开线程或调 `@Async` 方法，那部分不在这个事务里 |
-| Python · Django | 在 `atomic()` **里面**捕获数据库异常后继续用这个事务（要在外面捕获） |
-| Python · SQLAlchemy | 漏了 `commit()`，或中途 `commit()` 把一个动作拆成两段 |
-| Go | 开了 `tx` 却用外层的 `db` 执行；GORM `Transaction` 回调里用了外层 `db` 而不是参数 `tx`；`Begin` 之后没有 `defer tx.Rollback()`，提前返回时连接不归还 |
-| Rust · sqlx | 开了 `tx` 却把 `&pool` 传给 `execute` |
-| Node · Prisma / knex | `$transaction` / `transaction` 回调里用了外层客户端而不是回调参数 |
-
-### 怎么处理
-
-- **自动修复**（改完重跑测试）：漏传 `tx`；缺 `defer tx.Rollback()`；缺 `rollbackFor`，但仅限抛异常之前没有「要留下来的写入」（如失败流水，补上会把它一起回滚）；
-  缺超时，但仅限项目里调**同一个下游**已有超时配置可以沿用——查询用的 500 毫秒套到扣款上，会造出一堆结果未知的扣款
-- **需人工处理**：把事务里的外部调用挪出去——挪到提交后，扣款失败时订单已经是「已支付」，先后顺序和失败补偿要人定；没有可参照的超时值（报告里给建议值和依据）；补幂等要加唯一索引（要写迁移，存量数据可能已有重复）；要引入 outbox 或对账
-- 涉及钱、库存、券的写入口没有幂等，或重试会重复执行它 → 阻塞级；其它按严重级
-
-报告里四项各写结论：查了哪些位置、判定、怎么处理；确实没有的写「不涉及：<理由>」（如「改动不调外部服务」），不能只写「已检查」。
-<!-- @include-end templates/prompts/call-reliability.md -->
-
 <!-- @include templates/prompts/query-inventory.md（已内联于下方，无需另读） -->
 ## 查询清单（功能读写数据库时必填）
 
@@ -578,98 +444,6 @@ grep -rnE '@(Global)?Transactional|TransactionTemplate|getTransaction\(|setAutoC
 <!-- @include-end templates/prompts/migration-safety.md -->
 
 ---
-
-## 文档评审
-
-对指定的文档进行质量评审，检查完整性、一致性和可操作性。**发现问题直接修复，而非仅列出建议。**
-
-### 文档评审检查项
-
-#### 完整性
-- [ ] 是否覆盖了所有必要章节（对照下方「加载对照物」里对应类型的模板检查）
-- [ ] 是否有遗漏的功能点或接口
-- [ ] 非功能需求是否有说明
-- [ ] 是否有明确的验收标准
-- [ ] PDLC 追溯头是否完整（功能ID、功能名称、阶段、前置文档、创建时间）
-
-#### 一致性
-- [ ] 术语命名是否前后一致（同一概念不用不同名称）
-- [ ] 数据模型是否与 API 设计一致（字段名、类型）
-- [ ] 接口参数是否与 PRD 需求对应
-- [ ] 版本号和日期是否准确
-- [ ] 文档间交叉引用路径是否正确
-
-#### 可操作性
-- [ ] 操作步骤是否具体可执行（无模糊表述如「适当配置」「按需调整」）
-- [ ] 是否有示例代码或示例数据
-- [ ] 错误码是否有清晰的处理建议
-- [ ] 部署步骤是否可复现
-
-#### 规范性
-- [ ] 是否符合对应模板格式
-- [ ] 表格是否完整（无空列、无缺失表头）
-- [ ] Markdown 语法是否正确（标题层级、列表缩进、代码块语言标注）
-- [ ] 输出语言是否符合用户对话语言（或用户显式指定的语言）
-
-#### 性能（PRD 与设计文档）
-- [ ] PRD：性能需求写成了可验证的数字（如「订单列表 P95 ≤ 300ms，单用户订单量级 1 万」），或写明「不涉及：<理由>」；「响应要快」「性能良好」这类说法算缺失
-- [ ] 设计文档（功能读写数据库时）：有「查询清单」，按下方「查询清单」的规则**逐条**核对——每条查询的条件与排序列确实落在所写索引的最左前缀上；
-  索引写「不需要」的，表的预计行数确实在千行以下或理由成立；列表、批量路径的条数是「常数」
-
-### 文档自动修复规则（发现即修，不仅记录）
-
-1. **缺失章节**：对照模板自动补充，内容根据文档已有信息合理推断
-2. **PDLC 追溯头缺失或不完整**：自动补全缺失字段
-3. **术语不一致**：统一为文档中首次出现的术语，全文替换
-4. **模糊表述**：自动改写为具体、可度量的描述
-5. **表格格式问题**：自动修复空列、对齐问题
-6. **Markdown 语法错误**：自动修复标题层级、列表缩进
-7. **交叉引用路径错误**：检查引用的文件是否存在，不存在则标注警告
-8. **缺失示例**：为 API 接口自动补充请求/响应示例
-
-**不可自动修复的问题**（记录到评审报告）：
-- 业务逻辑的正确性争议
-- 需要与产品确认的需求歧义
-- 涉及跨文档架构调整的问题
-
-### 文档评审工作流程
-
-1. **识别文档类型**：判断文档属于 PRD / API 设计 / DB 设计 / 架构设计 / 测试计划 / 部署手册
-2. **加载对照物**：
-   - 加载对应类型的模板（均在本 skill 目录下）：PRD → `assets/prd-template.md`、API 设计 → `assets/api-design-template.md`、DB 设计 → `assets/db-design-template.md`、架构设计 → `assets/arch-design-template.md`、测试计划 → `assets/test-plan-template.md`、部署手册 → `assets/deploy-doc-template.md`
-   - 加载前置文档（从 PDLC-TRACE 中获取路径）
-   - 如是设计文档，同时加载 PRD 进行交叉比对
-3. **逐项检查**：按上方检查项逐一执行
-4. **自动修复**：发现问题直接修改原文档
-5. **【必须创建文件】生成评审记录**：在 `docs/07_reviews/doc/` 下创建评审记录
-   - **文件名格式**: `<功能ID>-<功能名>-<文档类型>-doc-review.md`
-   - **报告格式**：
-     ```markdown
-     ## 文档评审报告
-     - 评审时间：<ISO 8601>
-     - 目标文档：<文档路径>
-     - 文档类型：<PRD/API设计/DB设计/...>
-     - 问题总数：X 项（必须修改: X / 建议修改: X / 可选: X）
-     - 自动修复：X 项
-     - 需人工确认：X 项
-
-     ## 自动修复记录
-     | # | 问题类型 | 修复内容 |
-     |---|---------|---------|
-     | 1 | 缺失章节 | 补充了「非功能需求」章节 |
-
-     ## 需人工确认
-     | # | 严重程度 | 问题描述 | 建议 |
-     |---|---------|---------|------|
-     | 1 | 必须修改 | XXX 需求存在歧义 | 建议与产品确认 |
-
-     ## 检查项结论
-     - [x] 完整性：通过
-     - [x] 一致性：通过（X 项已修复）
-     - [x] 可操作性：通过
-     - [x] 规范性：通过
-     ```
-- 修复后仅复查一次（确认修复未引入新问题），**不再递归修复**。若复查仍发现问题，记录到评审报告的「需人工确认」中
 
 <!-- @include templates/prompts/check-commands.md（已内联于下方，无需另读） -->
 ## 跑 check 命令：退出码的三态语义
