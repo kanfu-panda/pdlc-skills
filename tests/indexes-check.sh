@@ -234,7 +234,8 @@ echo "Test: 打印查询"
 for e in mysql pg; do
   run --sql "$e"; rc "--sql $e 退出 0" 0
   has "--sql $e 带两个结束标记" "'end_structure'"
-  if printf '%s\n' "$OUT" | grep -qiE '^ *(insert|update|delete|alter|drop|create|truncate|set|grant)\b'; then bad "--sql $e 只有查询"; else ok "--sql $e 只有查询"; fi
+  # MySQL 开头的 SET NAMES、SET SESSION 只影响本次会话；别的写操作和 SET GLOBAL 都不许有
+  if printf '%s\n' "$OUT" | grep -vE '^SET (NAMES utf8mb4|SESSION sql_select_limit=[0-9]+, sql_big_selects=1);$' | grep -qiE '^ *(insert|update|delete|alter|drop|create|truncate|set|grant)\b'; then bad "--sql $e 只有查询"; else ok "--sql $e 只有查询"; fi
 done
 
 echo "Test: MySQL"
@@ -326,6 +327,35 @@ jq -c 'select((.t == "col" and .index == "idx_user_created" and .seq == 1) | not
 jq -c 'select(.t != "col")' "$T/MY" > "$T/x"; run "$T/x"; rc "一个索引都没有退出 3" 3
 awk 'BEGIN { printf "\357\273\277pdlc_index\r\n" } { printf "%s\r\n", $0 }' "$T/MY" > "$T/x"; run "$T/x"; rc "BOM、CRLF、列名表头都认" 1; has "内容照常" '完全重复'
 printf '\377\376{\000' > "$T/x"; run "$T/x"; rc "UTF-16 退出 3" 3; has "UTF-16 说明原因" 'PowerShell'
+
+echo "Test: 第二轮对抗审查"
+# 新版导出多了行数、权限、索引参数这几项；在 MySQL 5.7 / 8.4、MariaDB 10.5 / 11、PostgreSQL 12 / 17 上导过，这里从样本改出各种情形
+run --sql mysql
+has "MySQL：按 utf8mb4 导，中文名不变问号" 'SET NAMES utf8mb4;'
+has "MySQL：不受 safe-updates 的行数限制" 'SET SESSION sql_select_limit=18446744073709551615'
+has "MySQL：查 setup_actors" 'performance_schema.setup_actors'
+has "MariaDB：启动时长从 information_schema 取" '/*M! information_schema.GLOBAL_STATUS */'
+run --sql pg; has "PostgreSQL：后端被强杀后统计归零也看得出" 'pg_stat_archiver'
+sed 's/idx_memo/idx_?/' "$T/MY" > "$T/x"; run "$T/x"; rc "名字里有 ? 退出 3" 3; has "说明是字符集" '字符集不对'
+nc="$(grep -c '"t": "col"' "$T/MY")"; nf="$(grep -c '"t": "fk"' "$T/MY")"; nu="$(grep -c '"t": "use"' "$T/MY")"
+sed -e "s/{\"t\": \"end_structure\"}/{\"t\":\"end_structure\",\"ncol\":$nc,\"nfk\":$nf}/" -e "s/{\"t\": \"end\"}/{\"t\":\"end\",\"nuse\":$nu}/" "$T/MY" > "$T/new"
+run "$T/new"; rc "行数对得上照常分析" 1; has "使用情况照常判" '### 没用到的索引'
+grep -v '"index": "idx_user_created", "table": "orders", "column": "created_at"' "$T/new" > "$T/x"; run "$T/x"; rc "少一行列定义退出 3" 3; has "说明被截断" '结果被截断'
+grep -v '"t": "fk", "name": "shop.items' "$T/new" > "$T/x"; run "$T/x"; rc "少一行外键退出 3" 3
+grep -v '"t": "use", "index": "idx_user",' "$T/new" > "$T/x"; run "$T/x"; has "少一行使用次数：不当成没用到" '使用统计的行数比库里的少'
+no "少一行使用次数：不给没用到的清单" '### 没用到的索引'
+# 权限只到单张表：看到的没问题，不等于库里没问题
+jq -c 'select(.t != "col" or .index == "PRIMARY") | if .t == "meta" then .full = 0 else . end' "$T/MY" | sed -E 's/"n":0/"n":3/' > "$T/x"
+run "$T/x"; rc "账号可能只看到部分表：没发现也退出 3" 3; has "提示权限" '可能只看到了一部分表'; no "不说没有发现" '没有发现重复'
+sed 's/"full":0/"full":1/' "$T/x" > "$T/y"; run "$T/y"; rc "整库权限：没发现退出 0" 0
+run "$T/MY" "$T/MY"; rc "同一份导出传两次退出 2" 2; has "说明内容一样" '内容完全一样'
+# BRIN：pages_per_range 不同就不是重复
+brin() { jq -cn --arg n "$1" --argjson o "$2" --argjson r "$3" '{t:"idx",oid:$n,root:$n,partitioned:false,schema:"public",table:"t",index:$n,unique:false,primary:false,valid:true,constraint:null,fkref:false,fkcol:false,replident:false,cluster:false,excl:false,immediate:true,am:"brin",nkey:1,cols:["d"],opclass:["1"],coll:["0"],opt:["0"],attopt:[""],expr:false,pred:null,nnd:"false",rows:9,size:8192} + (if $r then {relopts:$o} else {} end)'; }
+pgx() { echo '{"t":"meta","engine":"pg","version":"17.1"}'; cat; echo '{"t":"end_structure"}'; echo '{"t":"usage","enabled":1,"lost":0,"seconds":9999999}'; for x in b1 b2; do echo "{\"t\":\"use\",\"oid\":\"$x\",\"n\":5}"; done; echo '{"t":"end"}'; }
+{ brin b1 '["pages_per_range=2"]' true; brin b2 '["pages_per_range=128"]' true; } | pgx > "$T/x"; run "$T/x"; rc "BRIN 参数不同不算重复" 0
+{ brin b1 '["pages_per_range=2"]' true; brin b2 '["pages_per_range=2"]' true; } | pgx > "$T/x"; run "$T/x"; rc "BRIN 参数相同算重复" 1
+{ brin b1 '[]' false; brin b2 '[]' false; } | pgx > "$T/x"; run "$T/x"; rc "旧版导出没有 BRIN 参数：不算重复" 0
+run "$T/MY"; has "提醒改表名也会清零" 'RENAME TABLE'
 
 echo "Test: 参数"
 run; rc "没给文件退出 2" 2

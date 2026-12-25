@@ -1142,7 +1142,7 @@ has "GORM 彩色：执行次数" "（gorm 格式）：共 7 次执行" "$out"
 out="$(sq --sample 1 "$(f gm_multi)")"
 has "GORM 多行 Raw SQL 接在一起" " WHERE u.id > 2" "$out"
 out="$(sq "$(f gm_tricky)")"
-has "GORM 双引号字符串（含单引号、\"\" 转义）归成同一指纹" '`select * from `users` where name = ?`' "$out"
+has "GORM 双引号字符串（含单引号、\"\" 转义）归成同一指纹" '`` select * from `users` where name = ? ``' "$out"
 out="$(sq "$(f gm_slow)")"
 has "GORM SLOW SQL 标题行：耗时取内容行" "1758.642" "$out"
 
@@ -1183,6 +1183,101 @@ eq "只读：日志文件不变" "$before" "$(cksum "$(f mb_n1)")"
 # 指纹规则要和 pdlc-slowlog.sh 一致：fp() 及其辅助函数是拷过去的，改一处要两处一起改
 fpdef() { awk '/^    # 标识符字符/{p=1} p{print} p && /^        return s$/{getline; print; exit}' "$1"; }
 eq "指纹函数与 pdlc-slowlog.sh 逐字一致" "$(fpdef "$SL")" "$(fpdef "$SQ")"
+
+echo ""
+echo "Test: pdlc-sqllog.sh · 第二轮对抗审查"
+A2="$TMP/a2.log"
+TS='2026-12-25 10:00:00.000 [exec-1] DEBUG m.U -'
+# mb <SQL> <参数> [前缀]：一次完整的 MyBatis 执行
+mb() { local p="${3:-$TS}"; printf '%s ==>  Preparing: %s\n%s ==> Parameters: %s\n%s <==      Total: 1\n' "$p" "$1" "$p" "$2" "$p"; }
+a2() { out="$(sq "$A2")"; rc=$?; eq "$1" "$2" "$rc"; }
+smp() { out="$(sq --sample 1 "$A2")"; eq "$1" "$2" "$out"; }
+Q='select * from item where order_id = ?'
+
+{ for i in 1 2 3 4 5 6; do mb "$Q" "$i(Long)"; done; for i in 1 2 3 4 5; do mb "select $i from x$i" ""; done; for i in 1 2 3 4 5 6 7; do mb "$Q" "9(Long)"; done; } > "$A2"
+a2 "前面有 N+1、后面有一段更长的重复查询：照样报" 1
+for i in 1 2 3 4 5 6; do mb "$Q" "$i(Long)"; done | grep '==>' > "$A2"
+a2 "MyBatis 只采到 ==> 行：不当成批量" 1
+{ printf '%s ==>  Preparing: insert into t values (?)\n' "$TS"; for i in 1 2 3 4 5 6; do printf '%s ==> Parameters: %s(Long)\n' "$TS" "$i"; done; } > "$A2"
+a2 "MyBatis addBatch（一次 Preparing、多组参数）：仍算批量" 0
+for i in 1 2 3 4 5 6; do mb 'insert into doc(body) values (?)' "$(printf '{\n  "id": %s\n}(String)' "$i")"; done > "$A2"
+a2 "MyBatis 参数值里有换行：按完整的值区分" 1
+{ mb 'select * from t where a = ? and b = ?' "$(printf 'x\ny(String), 5(Long)')"; } > "$A2"
+smp "MyBatis 参数值里有换行：代回完整的值" "$(printf "select * from t where a = 'x\ny' and b = 5;")"
+for i in 1 2 3 4 5 6; do mb "$Q" "$i(Long)" "2026-12-25T10:00:00.000+08:00 DEBUG 1 --- [app] [nio-8080-exec-1] [803b448a0489f84084905d3093480352-000000000000${i}eef] m.U :"; done > "$A2"
+a2 "线程名后面跟着 traceId-spanId：不当成线程" 1
+for i in 1 2 3 4 5 6; do mb "$Q" "$i(Long)" "10:00:00.000 [exec-1] DEBUG [userId=$i] m.U -"; done > "$A2"
+a2 "线程名后面跟着 [键=值]：不当成线程" 1
+{ mb 'select * from s where o=? and k IN(?)' '1(Long), 1(Long)'; mb 'select * from s where o=? and k IN(?,?)' '2(Long), 1(Long), 2(Long)'; mb 'select * from s where o=? and k in (?,?,?)' '3(Long), 1(Long), 2(Long), 3(Long)'; } > "$A2"
+out="$(sq "$A2")"; has "IN 后面没有空格、个数不同：算同一种" "归并为 1 种语句" "$out"
+SA='2026-12-25 10:00:00,000 INFO [t1] sqlalchemy.engine.Engine'
+for i in 1 2; do printf '%s SELECT s.id \nFROM s \nWHERE s.k IN (%%(k_1_%s)s::INTEGER%s)\n%s [generated in 0.0001s] {}\n' "$SA" "$i" "$([ "$i" = 2 ] && printf ', %%(k_1_9)s::INTEGER')" "$SA"; done > "$A2"
+out="$(sq "$A2")"; has "SQLAlchemy 的 IN (%(名字)s::类型)：算同一种" "归并为 1 种语句" "$out"
+printf '%s DELETE FROM jobs WHERE state = ?\nAND ERROR IS NULL\nAND owner = ?\n%s [caching disabled 0.0001s] (%s)\n' "$SA" "$SA" "'done', 'bob'" > "$A2"
+smp "续行以 AND ERROR 开头：条件不丢；认 caching disabled 标头" "$(printf "DELETE FROM jobs WHERE state = 'done'\nAND ERROR IS NULL\nAND owner = 'bob';")"
+mb 'delete from t -- only expired where id = ? and tenant = ?' '5(Long), 7(Long)' > "$A2"
+smp "压成一行的 -- 注释：不代回参数" "delete from t -- only expired where id = ? and tenant = ?;"
+has "压成一行的 -- 注释：说明不能直接跑" "不能直接跑" "$(cat "$TMP/err")"
+{ mb 'select a from t -- x where b = ?' '1(Long)'; mb 'select a from t -- x where c = ?' '1(Long)'; } > "$A2"
+out="$(sq "$A2")"; has "压成一行的 -- 注释：后面不同的不并成一种" "归并为 2 种语句" "$out"
+for i in 1 2 3 4 5 6; do printf '\n2026/12/23 19:40:25 /a/b.go:12\n[0.048ms] [rows:1] UPDATE posts SET body='"'"'Dear all,\nnote %s'"'"' WHERE id = 1\n' "$i"; done > "$A2"
+a2 "GORM 字符串值里有换行：按完整的值区分" 1
+smp "GORM 字符串值里有换行：WHERE 不丢" "$(printf "UPDATE posts SET body='Dear all,\nnote 1' WHERE id = 1;")"
+
+HS='10:00:00.000 [exec-1] DEBUG org.hibernate.SQL -'; HB='10:00:00.000 [exec-1] TRACE o.h.orm.jdbc.bind - binding parameter'
+for i in 1 2 3 4 5 6; do printf '%s select * from item where order_id=?\nhandling row sku-%s\n' "$HS" "$i"; done > "$A2"
+a2 "Hibernate：程序自己打印的行不拼进语句" 1
+printf '%s select * from t where code=?\n%s (1:VARCHAR) <- [arr[0]\nsecond line]\n' "$HS" "$HB" > "$A2"
+smp "Hibernate：值的第一行正好以 ] 结尾，不代回半截" "select * from t where code=?;"
+printf '%s select * from t where h=?\n%s (1:VARBINARY) <- [[1, 2, 3]]\n' "$HS" "$HB" > "$A2"
+smp "Hibernate：二进制值不代回" "select * from t where h=?;"
+for i in 1 2 3 4 5 6; do echo 'Hibernate: select * from item where order_id=?'; done > "$TMP/a2b.log"
+sq "$TMP/a2b.log" "$A2" > /dev/null; eq "两份日志配置不同：只开 show-sql 的那份照样算" 1 "$?"
+{ printf '%s select 1\nHibernate: select 1\n' "$HS"; cat "$TMP/a2b.log"; } > "$A2"
+a2 "同一份日志里有一段只开了 show-sql：无法判定" 3
+
+{ mb "select data #>> '{a}' from users where id = ?" '1(Long)'; mb "select data #>> '{a}' from items where id = ?" '1(Long)'; } > "$A2"
+out="$(sq "$A2")"; has "PostgreSQL 的 #>> 不是注释" "归并为 2 种语句" "$out"
+{ mb "select * from u where n like ? escape '\\' and a = ?" '%x(String), 1(Long)'; mb "select * from u where n like ? escape '\\' and b = ?" '%x(String), 1(Long)'; } > "$A2"
+out="$(sq "$A2")"; has "ESCAPE '\\'：后半句不吞掉" "归并为 2 种语句" "$out"
+smp "ESCAPE '\\'：参数代得回" "select * from u where n like '%x' escape '\\' and a = 1;"
+for i in 1 2 3; do mb "$Q" "$i(Long)"; done > "$A2"; for i in 4 5 6; do mb "$Q" "$i(Long)"; done > "$TMP/a2b.log"
+sq "$A2" "$TMP/a2b.log" > /dev/null; eq "两份日志的线程同名：连续段不跨文件" 0 "$?"
+
+for i in 1 2 3 4 5 6; do mb "$Q" "$i(Long)"; done > "$A2"
+want="$(sq "$A2" | sed 1d)"
+python3 - "$A2" "$TMP" <<'PY'
+import json, sys
+L = open(sys.argv[1], encoding="utf-8").read().splitlines(); d = sys.argv[2]
+def w(n, ls): open(f"{d}/w-{n}.log", "w", encoding="utf-8").write("\n".join(ls) + "\n")
+w("bom", ["\ufeff" + L[0]] + L[1:])
+w("compose", ["app-1  | " + x for x in L])
+w("cri", ["2026-12-25T10:00:00.1Z stdout F " + x for x in L])
+w("stamp", ["2026-12-25T10:00:00.1Z " + x for x in L])
+w("docker", [json.dumps({"log": x + "\n", "stream": "stdout", "time": "2026-12-25T10:00:00Z"}) for x in L])
+w("json", [json.dumps({"@timestamp": "t", "thread_name": "exec-1", "logger_name": "m.U", "message": x.split(" - ")[-1], "level": "DEBUG", "mdc": {"message": "z"}}) for x in L])
+w("two", [f"{a}  | {y}" for x in L for a, y in (("app-1", x), ("app-2", x.replace("(Long)", "0(Long)")))])
+PY
+for k in bom compose cri stamp docker; do
+    out="$(sq "$TMP/w-$k.log" | sed 1d)"; eq "日志外壳 ${k}：结果和没有外壳时一样" "$want" "$out"
+done
+out="$(sq "$TMP/w-json.log")"; eq "一行一条的 JSON 日志：报 N+1" 1 "$?"
+eq "一行一条的 JSON 日志：原句干净" "select * from item where order_id = 1;" "$(sq --sample 1 "$TMP/w-json.log")"
+out="$(sq "$TMP/w-two.log")"; has "compose 两个容器交错：各算各的" "共 12 次执行，归并为 1 种语句" "$out"; has "compose 两个容器交错：最长连续 6" "| 12 | 12 | 6 |" "$out"
+printf '%s\n' '{"message":"==>  Preparing: select * from t where n = ?","thread":"main"}' '{"message":"==> Parameters: \u5f20\u4e09 \ud83d\ude00 \"q\"(String)","thread":"main"}' > "$A2"
+smp "JSON 日志：\\u 转义还原成文字" "select * from t where n = '张三 😀 \"q\"';"
+P6='1700000000000|3|statement|connection 0|jdbc:h2:mem:x'
+for i in 1 2 3 4 5 6; do echo "10:00:00.000 [exec-1] INFO p6spy - $P6|select * from i where o=?|select * from i where o=$i"; done > "$A2"
+a2 "p6spy 走 SLF4J、带日志前缀：认得出" 1
+echo "$P6|select a||b from i where o=? and p=?|select a||b from i where o=null and p=true" > "$A2"
+a2 "p6spy：语句里有 ||、参数是 null 和布尔：切得开" 0
+smp "p6spy：同上，原句对" "select a||b from i where o=null and p=true;"
+mb "select $(printf 'ab'; for i in $(seq 80); do printf '字'; done) from t" "" > "$A2"
+if sq "$A2" | iconv -f utf-8 -t utf-8 > /dev/null 2>&1; then ok "长指纹截断不切开汉字"; else bad "长指纹截断不切开汉字"; fi
+awk 'BEGIN { for (i = 0; i < 12000; i++) printf "10:00:00.000 [e-1] DEBUG m.U - ==>  Preparing: select c%d from t%d where id = ?\n10:00:00.000 [e-1] DEBUG m.U - ==> Parameters: 1(Long)\n10:00:00.000 [e-1] DEBUG m.U - <==      Total: 1\n", i, i }' > "$A2"
+"$BASH_BIN" -c '"$1" "$2" "$3" > /dev/null; times > "$4"' _ "$BASH_BIN" "$SQ" "$A2" "$TMP/times"
+cpu="$(awk 'NR == 2 { split($1, a, /[ms]/); split($2, b, /[ms]/); printf "%d", a[1] * 60 + a[2] + b[1] * 60 + b[2] }' "$TMP/times")"
+if [ "${cpu:-99}" -le 10 ]; then ok "1.2 万种语句：CPU 时间 ${cpu} 秒，不超过 10 秒"; else bad "1.2 万种语句：CPU 时间 ${cpu} 秒，超过 10 秒"; fi
 
 echo ""
 echo "Test: pdlc-sqllog.sh · 日志没记参数、续行吞日志、多线程交错"
