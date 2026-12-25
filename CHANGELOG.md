@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.7.51] - 2026-12-25
+
+没有慢查询日志、又不方便改数据库配置时，也能找出最费时间的 SQL：打印一段只读查询，自己拿去库上执行，把结果交给 `/pdlc-adopt scan --top-sql` 或 `/pdlc-perf`。
+
 ### Added
 
 - **没有慢查询日志也能找最费时间的 SQL**：新脚本 `pdlc-topsql.sh` 打印一段只读查询，自己拿去库上执行，再把导出交给 `/pdlc-adopt scan --top-sql` 或 `/pdlc-perf`，按总耗时排出 Top N。支持 MySQL 5.7+、MariaDB 10.5+、PostgreSQL 12+
