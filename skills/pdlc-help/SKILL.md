@@ -97,6 +97,7 @@ terminal_state: null
 |---|---|---|
 | 接口慢，要优化 | `/pdlc-perf <目标>` | 先测基线再逐项改，报告写改前改后的实测数字；测不了只出分析、不改代码 |
 | 从慢查询日志找最耗时的 SQL | `/pdlc-adopt scan --slow-log <日志>` | MySQL 慢日志或 PostgreSQL duration 日志按总耗时排出 Top N，只读、不连库 |
+| 没有慢查询日志，也想找最耗时的 SQL | `/pdlc-adopt scan --top-sql <导出文件>` | 先用 `pdlc-topsql.sh --sql` 打印只读查询去库上导出，再按总耗时排出 Top N（MariaDB 要开 `performance_schema`，PostgreSQL 要装 `pg_stat_statements`） |
 | 弄清一条 SQL 为什么慢（多表关联、全表扫描） | EXPLAIN 导成 JSON，交给 `/pdlc-perf` 或 `/pdlc-review` | 点名全表扫描、关联列缺索引、类型转换、扇出、列上套函数、深分页等，给 MySQL / PostgreSQL 各自的改法 |
 | 偶发超时、日志里有死锁 | `/pdlc-adopt scan --locks <文件>`，或 `/pdlc-perf` | 读 InnoDB STATUS、错误日志或 PostgreSQL 日志，列出死锁双方、长事务和锁等待，看得出原因时给改法 |
 | 索引太多、写入变慢，想清理没用的索引 | `/pdlc-adopt scan --indexes <文件>`，或 `/pdlc-perf` | 点名重复、被覆盖、长期没用到的索引，给出先设为不可见再删的语句；导出用的只读查询由脚本打印 |

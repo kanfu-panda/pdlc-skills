@@ -1,7 +1,7 @@
 ---
 name: pdlc-adopt
 description: 已有代码、还没有 PDLC 文档的老项目接入——只读扫描后逆向生成基线文档并做健康检查，不改代码；note 往 CLAUDE.md / AGENTS.md 写一段本项目的 PDLC 用法说明；空目录新项目用 /pdlc-bootstrap
-argument-hint: "<scan | init | note [off]> [项目目录] [--slow-log <慢查询日志>...] [--locks <锁现场文件>...] [--indexes <索引导出文件>...]"
+argument-hint: "<scan | init | note [off]> [项目目录] [--slow-log <慢查询日志>...] [--locks <锁现场文件>...] [--indexes <索引导出文件>...] [--top-sql <语句统计导出文件>]"
 allowed-tools: Read, Write, Edit, Glob, Grep, Bash
 layer: 3
 stage: lifecycle
@@ -140,7 +140,7 @@ terminal_state: null
 - 缺少 API 文档注解
 - 测试覆盖率不足
 
-### 第六步：慢查询 Top N（给了 `--slow-log` 时）
+### 第六步：慢查询 Top N（给了 `--slow-log` 或 `--top-sql` 时）
 
 线上哪些语句最费时间，静态扫代码看不出来，要看日志。用户用 `--slow-log <文件>`（可多个）给了日志时，运行：
 
@@ -164,10 +164,19 @@ PostgreSQL 的 duration 日志（`log_min_duration_statement`），把语句归�
 `EXPLAIN (ANALYZE, FORMAT JSON) <原句>`（PostgreSQL，注意 ANALYZE 会真执行，写语句先放进事务再回滚），每条存成一个文件，交给 `/pdlc-perf` 分析。
 原句带真实参数值，可能含个人信息：报告里只写排名和指纹，不贴原句。
 
-没给日志时，在报告里提示怎么取：MySQL 开 `slow_query_log` 并设 `long_query_time`；PostgreSQL 设 `log_min_duration_statement`，
-或在库上执行
-`SELECT calls, round(total_exec_time) AS total_ms, round(mean_exec_time) AS mean_ms, rows, query FROM pg_stat_statements ORDER BY total_exec_time DESC LIMIT 10;`
-把结果贴回来（这一条要用户自己去库上执行，本命令不连库）。
+**没有慢日志、开不了慢日志时**，用数据库自带的语句统计。用户用 `--top-sql <文件>` 给了导出结果时，运行：
+
+```bash
+bash <本 skill 目录>/scripts/pdlc-topsql.sh --top 10 <文件>
+```
+
+`scripts/pdlc-topsql.sh` 只读给定的文件，不连数据库。它按总耗时排出 Top N，并给出看得出的线索（扫得多用得少、时间花在等锁、单次快但次数多等）。MySQL 预编译语句里写死的常量会留在导出文件里，不要把导出文件提交进仓库。拿到表后和上面一样补「代码位置」「可能原因」，写进同一节，并注明数据来自累计统计、统计了多久。
+退出码 `0` 已列出；`3` = 统计没开、导出不完整，或有一部分耗时对不上语句——把它说的原因原样写进报告，表还在就照列，但不要写成「没有慢查询」。
+要 EXPLAIN 某一名：`bash <本 skill 目录>/scripts/pdlc-topsql.sh --explain <排名> <文件>` 打印该在库上执行的语句。
+
+慢日志和统计都没给时，在报告里提示怎么取，两种任选：
+- 不用改配置：`bash <本 skill 目录>/scripts/pdlc-topsql.sh --sql mysql`（或 `pg`）打印一段只读查询，用户自己拿去库上执行、把输出存成文件交回来（MySQL 默认就在统计；MariaDB 要开 `performance_schema`、PostgreSQL 要装 `pg_stat_statements`）
+- 要看具体哪一次慢：MySQL 开 `slow_query_log` 并设 `long_query_time`；PostgreSQL 设 `log_min_duration_statement`
 
 ### 第七步：死锁、长事务与锁等待（给了 `--locks` 时）
 
@@ -254,7 +263,7 @@ bash <本 skill 目录>/scripts/pdlc-indexes.sh <文件>...
 统计：🔴 2 | 🟠 3 | 🟡 5 | 🔵 4 | 总计 14 个问题
 
 ## 四、慢查询 Top N
-（给了 --slow-log 时按 scripts/pdlc-slowlog.sh 的表补「代码位置」「可能原因」；没给写「未提供」并附取日志的方法）
+（给了 --slow-log 时按 scripts/pdlc-slowlog.sh、给了 --top-sql 时按 scripts/pdlc-topsql.sh 的表补「代码位置」「可能原因」；没给写「未提供」并附取数的方法）
 
 ## 五、死锁与长事务
 （给了 --locks 时按 scripts/pdlc-locks.sh 的输出列出语句、代码位置与建议；没给写「未提供」并附取现场的方法）
@@ -342,7 +351,7 @@ bash <本 skill 目录>/scripts/pdlc-indexes.sh <文件>...
 #### 扫描报告
 
 - 路径：`docs/07_reviews/code/ADOPTED-<项目名>-scan-report.md`（已存在就覆盖：它是这次扫描的结果，不是累积的记录）
-- 内容：与 `scan` 在终端输出的报告相同——项目概况、健康检查、给了 `--slow-log` / `--locks` / `--indexes` 时的「四、慢查询 Top N」「五、死锁与长事务」「六、索引」
+- 内容：与 `scan` 在终端输出的报告相同——项目概况、健康检查、给了 `--slow-log` / `--top-sql` / `--locks` / `--indexes` 时的「四、慢查询 Top N」「五、死锁与长事务」「六、索引」
 - 慢查询只写排名和指纹，不贴带真实参数值的原句（与 scan 同一条规则）
 - 下面接入状态文件的「健康检查问题跟踪」表只列问题，细节与依据在这份报告里，表前写一行指向它
 

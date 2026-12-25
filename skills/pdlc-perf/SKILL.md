@@ -54,6 +54,9 @@ terminal_state: null
    - 有慢查询日志：`bash <本 skill 目录>/scripts/pdlc-slowlog.sh --top 10 <日志>` 按总耗时排出 Top N（`scripts/pdlc-slowlog.sh` 认 MySQL 慢日志与 PostgreSQL duration 日志，只读、不连库）；
      要 EXPLAIN 其中某一名时，用 `--sample <排名>` 取出能直接执行的原句（PostgreSQL 扩展协议的占位参数已代入日志里的参数值），不要自己往指纹的 `?` 里编值。
      原句带真实参数值，报告里只写排名和指纹
+   - 没有慢日志：`bash <本 skill 目录>/scripts/pdlc-topsql.sh --sql mysql`（或 `pg`）打印一段只读查询，请用户在库上执行、存成文件，再跑 `bash <本 skill 目录>/scripts/pdlc-topsql.sh --top 10 <文件>`，
+     从数据库自带的语句统计里排出 Top N。统计是累计值：要看「现在慢在哪」、或对比优化前后，隔一段时间导两次，用 `--before <较早的那份>` 只看中间那段。
+     `--explain <排名>` 打印该拿去 EXPLAIN 的语句。`scripts/pdlc-topsql.sh` 退出 3 是「无法判定或排名不全」，不是没有慢 SQL
    - 怀疑缺索引的查询：在能连的库上导出 EXPLAIN JSON（MySQL `EXPLAIN FORMAT=JSON …`，PostgreSQL `EXPLAIN (ANALYZE, FORMAT JSON) …`——ANALYZE 会真执行，写语句包在 `BEGIN … ROLLBACK` 里，
      每条一个文件；MySQL 带关联的查询在 EXPLAIN 之后紧接着执行 `SHOW WARNINGS`，输出另存一个文件），跑 `bash <本 skill 目录>/scripts/pdlc-explain.sh <文件>...`
      找出大表全表扫描、整段扫描索引、大排序和 1739（关联列类型或字符集不一致）；多表关联还会给「关联诊断」，点名关联列缺索引、类型转换、可能扇出、
