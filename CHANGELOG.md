@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.7.50] - 2026-12-25
+
+修正三个诊断脚本的误判，用过索引检查的请升级后重新导出一次，先别按旧结果删索引：索引检查以前可能建议删掉不该删的索引，SQL 日志检查可能明明有 N+1 却说没有、取出的原句少了条件，堆栈定位可能把行号判成对不上，或指到别的容器的代码。
+
 ### Added
 
 - **行为评测补六个场景**，覆盖近几版新增的流程：`fix-stacktrace`（只给日志路径，从堆栈找到根因再修）、`review-breaking-api`（测试全绿也要比出接口破坏）、`review-sql-concat`（搜出并修掉拼接 SQL）、`perf-sqllog`（从应用 SQL 日志找 N+1）、`status-branches`（汇总各分支进度且只读）、`ship-record`（只登记点名且待发布的功能）。六个场景在 Claude 上各跑一轮，全部通过；其它平台没跑
