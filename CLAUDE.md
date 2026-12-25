@@ -134,7 +134,7 @@ shellcheck install.sh tests/*.sh bin/*.sh adapters/*.sh evals/run.sh \
   evals/fixtures/*/scenario.sh .githooks/pre-commit docs/assets/demo/*.sh
 ```
 
-**All nineteen count** — 2831 assertions at the time of writing; run them for the current number rather
+**All nineteen count** — 2838 assertions at the time of writing; run them for the current number rather
 than trusting this one. The list above once named only two, which quietly documented a 221/304 gate;
 if you add a script under `tests/`, add it here too.
 
@@ -170,6 +170,7 @@ Each `skills/pdlc-<name>/SKILL.md` has:
 - Markdown body — the workflow Claude follows when the slash command fires
 - Shared prompt fragments (IRON LAW, handoff, self-audit, state update, …) — authored once in `references/templates/prompts/<x>.md`, referenced as `<!-- @include templates/prompts/<x>.md -->`, and **inlined at build time** by `adapters/sync_skills.py` between generated begin / end markers
 - `assets/` / `scripts/` next to `SKILL.md` — copies of the templates and `bin/` scripts the body references as `` `assets/<file>` `` / `` `scripts/<file>` ``, synced the same way
+- `references/` next to `SKILL.md` — long checklists only some runs need (today: `pdlc-review`'s API compatibility, call reliability and document review). The source is still a fragment under `references/templates/prompts/`; the body names it as `` `references/<x>.md` `` instead of `@include`-ing it, and must state **when it has to be read**. Everything a run always needs stays inlined
 
 Why build-time: when a skill fires, the model is handed the skill's base directory and the body — nothing else. It doesn't see the frontmatter (verified), and nothing tells it where `references/` or `bin/` live, so a runtime "go read the fragment" convention was followed only some of the time. Everything the model needs therefore lives inside the skill folder, which is also what the Agent Skills open standard asks for. For the 11 state-writing skills, the sync step also writes the frontmatter's `stage` / `next_step` into the body as a `pdlc:meta` block.
 
@@ -225,7 +226,7 @@ Changing this contract requires updating both the relevant `skills/pdlc-*/SKILL.
 ## When editing this plugin
 
 - Edit sources under `skills/pdlc-<name>/SKILL.md` (sub-skill bodies), `references/templates/prompts/*.md` (shared fragments), `references/templates/*-template.*` (user document templates) or `bin/*.sh`. Don't edit installed copies in `~/.claude/plugins/cache/`.
-- After editing a fragment, a template or a `bin/` script, run `python3 adapters/sync_skills.py`. Never hand-edit an inlined region, a `pdlc:meta` block, or anything under `skills/*/assets/` / `skills/*/scripts/` — they are regenerated, and `tests/skills-selfcontained-check.sh` fails on drift.
+- After editing a fragment, a template or a `bin/` script, run `python3 adapters/sync_skills.py`. Never hand-edit an inlined region, a `pdlc:meta` block, or anything under `skills/*/assets/` / `skills/*/scripts/` / `skills/*/references/` — they are regenerated, and `tests/skills-selfcontained-check.sh` fails on drift.
 - In a skill body, reference templates and scripts as `` `assets/<file>` `` / `` `scripts/<file>` `` (relative to the skill folder), never as `templates/…` or `../../…` — the model can't resolve those. Use `$ARGUMENTS` exactly once, on its own `label: $ARGUMENTS` line: Claude Code substitutes every occurrence, with an empty string when there are no arguments.
 - Scripts that turn input into a pass / fail / "no problem" verdict (`pdlc-checks.sh`, `pdlc-advance.sh`, `pdlc-guard.sh`, `pdlc-explain.sh`, `pdlc-slowlog.sh`, `pdlc-sqllog.sh`, `pdlc-locks.sh`, `pdlc-indexes.sh`, `pdlc-topsql.sh`, `pdlc-stacktrace.sh`, `pdlc-state-lint.sh`, `pdlc-branches.sh`) must fail closed: list every input form the format allows (YAML, each DB version's output, log prefixes …), and either read it the way the format means it or report "cannot judge" (`null` / exit 3) — never pass something unrecognised through as clean. Write the tests from that list, compare against a reference parser or a real database where one is available (`tests/checks-check.sh` diffs against Ruby's YAML), and before a release have an agent that sees only the code — not your conclusions — try to break it. Example-based tests written by the same author share the author's blind spots; that is how `lint: >-` came to count as a passing lint.
 - New required frontmatter fields → also update `required_fields` in `tests/frontmatter-check.sh`.

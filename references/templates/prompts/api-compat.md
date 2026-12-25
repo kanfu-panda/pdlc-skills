@@ -1,4 +1,4 @@
-<!-- 接口兼容：改动会不会弄坏已有调用方 · 被 pdlc-review @include -->
+<!-- 接口兼容：改动会不会弄坏已有调用方 · pdlc-review 按需读（`references/api-compat.md`） -->
 
 ## 接口兼容检查（改动碰到已有接口时）
 

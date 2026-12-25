@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **`/pdlc-review` 的正文从 74 KB 减到 55 KB**：接口兼容、调用可靠性、文档评审三份长清单不再每次都读，改成用到才读（`skills/pdlc-review/references/`）。正文写明什么情况必须先读，没读过对应清单不能在报告里写「通过」；清单内容没变
+
 ## [1.7.51] - 2026-12-25
 
 没有慢查询日志、又不方便改数据库配置时，也能找出最费时间的 SQL：打印一段只读查询，自己拿去库上执行，把结果交给 `/pdlc-adopt scan --top-sql` 或 `/pdlc-perf`。

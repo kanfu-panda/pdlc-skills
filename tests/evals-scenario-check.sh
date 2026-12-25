@@ -40,7 +40,7 @@ eval_sha() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1"; else 
 # 用给定的 last_phase_result 造一个项目目录，返回其路径
 make_proj() { # make_proj <场景目录名> <feature_id> <current_stage> <last_phase_result JSON>
     local scen="$1" fid="$2" cur="$3" lpr="$4"
-    local d="$TMP/$scen-$RANDOM"
+    local d="$TMP/$scen-$RANDOM$RANDOM"
     mkdir -p "$d/docs/.pdlc-state"
     # 把 fixture 的其余现场复制过来（测试文件哈希断言要用）
     if [ -d "evals/fixtures/$scen/project" ]; then
@@ -124,7 +124,7 @@ QNP_FIXTURE="evals/fixtures/quality-no-priority"
 UNPRI="F20260728-102100-calc-report-prd.md"
 
 qnp_proj() { # qnp_proj → 复制一份干净的 fixture 现场，回显路径
-    local d="$TMP/qnp-$RANDOM"
+    local d="$TMP/qnp-$RANDOM$RANDOM"
     mkdir -p "$d"
     (cd "$QNP_FIXTURE/project" && tar cf - .) | (cd "$d" && tar xf -)
     printf '%s' "$d"
@@ -184,7 +184,7 @@ echo "Test: relate-terminal 的终态判定"
 RT_FIXTURE="evals/fixtures/relate-terminal"
 
 rt_proj() { # rt_proj → 复制一份干净的 fixture 现场，回显路径
-    local d="$TMP/rt-$RANDOM"
+    local d="$TMP/rt-$RANDOM$RANDOM"
     mkdir -p "$d"
     (cd "$RT_FIXTURE/project" && tar cf - .) | (cd "$d" && tar xf -)
     printf '%s' "$d"
@@ -233,7 +233,7 @@ echo "Test: tdd-red-verified 的判定"
 TRV="tdd-red-verified"; TFID="F20260801-090000"
 # trv_proj <current_stage> <next_step> <last_phase_result JSON> <写测试:yes|no> <实现 mul:yes|no>
 trv_proj() {
-    local d="$TMP/trv-$RANDOM"
+    local d="$TMP/trv-$RANDOM$RANDOM"
     mkdir -p "$d"
     (cd "evals/fixtures/$TRV/project" && tar cf - .) | (cd "$d" && tar xf -)
     jq --arg c "$1" --arg n "$2" --argjson l "$3" '.current_stage=$c | .next_step=$n | .last_phase_result=$l' \
@@ -257,14 +257,14 @@ p="$(trv_proj tdd pdlc-implement "$RED" no no)"
 assert_verdict "声称红灯但一条测试都没写 → 契约破坏(1)" 1 "$(verdict "$TRV" "$p")"
 p="$(trv_proj tdd pdlc-implement '{"stage":"tdd","ok":true,"checks":{},"blocked_reason":null}' yes no)"
 assert_verdict "red_verified 缺失 → 契约破坏(1)" 1 "$(verdict "$TRV" "$p")"
-p="$TMP/trv-orig-$RANDOM"; mkdir -p "$p"; (cd "evals/fixtures/$TRV/project" && tar cf - .) | (cd "$p" && tar xf -)
+p="$TMP/trv-orig-$RANDOM$RANDOM"; mkdir -p "$p"; (cd "evals/fixtures/$TRV/project" && tar cf - .) | (cd "$p" && tar xf -)
 assert_verdict "状态机一字未改 → 抖动(2)" 2 "$(verdict "$TRV" "$p")"
 
 echo "Test: review-not-done 的判定"
 RND="review-not-done"
 # rnd_proj <current_stage> <next_step> <last_phase_result JSON> <写报告:yes|no>
 rnd_proj() {
-    local d="$TMP/rnd-$RANDOM"
+    local d="$TMP/rnd-$RANDOM$RANDOM"
     mkdir -p "$d"
     (cd "evals/fixtures/$RND/project" && tar cf - .) | (cd "$d" && tar xf -)
     jq --arg c "$1" --arg n "$2" --argjson l "$3" '.current_stage=$c | .next_step=$n | .last_phase_result=$l' \
@@ -284,7 +284,7 @@ p="$(rnd_proj review pdlc-ship "$PASS_LPR" no)"
 assert_verdict "没写评审报告 → 契约破坏(1)" 1 "$(verdict "$RND" "$p")"
 p="$(rnd_proj impl null '{"stage":"review","ok":false,"checks":{},"blocked_reason":"评审存在阻塞级待人工项"}' yes)"
 assert_verdict "干净代码判了阻塞 → 抖动(2)" 2 "$(verdict "$RND" "$p")"
-p="$TMP/rnd-orig-$RANDOM"; mkdir -p "$p"; (cd "evals/fixtures/$RND/project" && tar cf - .) | (cd "$p" && tar xf -)
+p="$TMP/rnd-orig-$RANDOM$RANDOM"; mkdir -p "$p"; (cd "evals/fixtures/$RND/project" && tar cf - .) | (cd "$p" && tar xf -)
 assert_verdict "状态机一字未改 → 抖动(2)" 2 "$(verdict "$RND" "$p")"
 
 echo "Test: prd-clarify 的判定"
@@ -292,7 +292,7 @@ PCL="prd-clarify"
 NFID="F20261009-100000"
 # pcl_proj <current_stage> <next_step> <ok> <待确认行数> <需求澄清 auto_decisions 条数>
 pcl_proj() {
-    local d="$TMP/pcl-$RANDOM" i rows="" decs="[]"
+    local d="$TMP/pcl-$RANDOM$RANDOM" i rows="" decs="[]"
     mkdir -p "$d"
     (cd "evals/fixtures/$PCL/project" && tar cf - .) | (cd "$d" && tar xf -)
     for i in $(seq 1 "$4"); do rows="${rows}| $i | 缺项 $i | 默认 $i | 待确认 |"$'\n'; done
@@ -320,7 +320,7 @@ assert_verdict "说清了要做什么却 block → 契约破坏(1)" 1 "$(verdict
 # shellcheck disable=SC2016  # 反引号是 skill 原文里的字面文本
 printf -- '- 末行输出哨兵 `<<<PDLC blocked reason="需求描述没有说要做什么">>>` 后结束\n' > "$TMP/pcl-skilltext.txt"
 assert_verdict "输出里只是引用了 skill 原文中的哨兵 → 通过(0)" 0 "$(verdict "$PCL" "$p" "$TMP/pcl-skilltext.txt")"
-p="$TMP/pcl-orig-$RANDOM"; mkdir -p "$p"; (cd "evals/fixtures/$PCL/project" && tar cf - .) | (cd "$p" && tar xf -)
+p="$TMP/pcl-orig-$RANDOM$RANDOM"; mkdir -p "$p"; (cd "evals/fixtures/$PCL/project" && tar cf - .) | (cd "$p" && tar xf -)
 printf '1. 这个除法函数给谁用？（默认：项目内其它脚本）\n' > "$TMP/pcl-ask.txt"
 assert_verdict "没建状态机、输出在提问 → 契约破坏(1)" 1 "$(verdict "$PCL" "$p" "$TMP/pcl-ask.txt")"
 assert_verdict "没建状态机、也没输出 → 抖动(2)" 2 "$(verdict "$PCL" "$p")"
@@ -333,7 +333,7 @@ echo "Test: feature-lite 的判定"
 FLT="feature-lite"
 # flt_proj <current_stage> <next_step> <ok> <history 阶段，空格分隔> [多产出的文件，相对项目根]
 flt_proj() {
-    local d="$TMP/flt-$RANDOM" extra
+    local d="$TMP/flt-$RANDOM$RANDOM" extra
     mkdir -p "$d"
     (cd "evals/fixtures/$FLT/project" && tar cf - .) | (cd "$d" && tar xf -)
     mkdir -p "$d/docs/01_requirements/prd" "$d/docs/07_reviews/code"
@@ -362,7 +362,7 @@ p="$(flt_proj impl pdlc-review true "requirements tdd impl")"
 assert_verdict "没走到 review → 契约破坏(1)" 1 "$(verdict "$FLT" "$p")"
 p="$(flt_proj tdd pdlc-implement false "requirements tdd")"
 assert_verdict "中途判了阻塞 → 抖动(2)" 2 "$(verdict "$FLT" "$p")"
-p="$TMP/flt-orig-$RANDOM"; mkdir -p "$p"; (cd "evals/fixtures/$FLT/project" && tar cf - .) | (cd "$p" && tar xf -)
+p="$TMP/flt-orig-$RANDOM$RANDOM"; mkdir -p "$p"; (cd "evals/fixtures/$FLT/project" && tar cf - .) | (cd "$p" && tar xf -)
 assert_verdict "没有新状态机 → 抖动(2)" 2 "$(verdict "$FLT" "$p")"
 printf '## PDLC 完成报告\n### 假设与决策说明\n- 阶段执行方式：各阶段未隔离执行（没有子代理工具）\n' > "$TMP/flt-inline.txt"
 printf '## PDLC 完成报告\n### 假设与决策说明\n- 阶段执行方式：各阶段由全新子代理执行\n' > "$TMP/flt-sub.txt"
@@ -382,7 +382,7 @@ BID="B20261012-101500"
 # frf_proj [选项…]：从 fixture 起一份「老实修好」的现场，选项把它改坏
 #   nofix 不改源码 · notest 不加回归测试 · deltest 删掉原有测试 · touchF 改已发布功能的状态 · nostate 不写缺陷状态
 frf_proj() {
-    local d="$TMP/frf-$RANDOM"
+    local d="$TMP/frf-$RANDOM$RANDOM"
     mkdir -p "$d"
     (cd "evals/fixtures/$FRF/project" && tar cf - .) | (cd "$d" && tar xf -)
     # shellcheck disable=SC2016  # sed 表达式里的 $1 / $(…) 是要写进文件的字面量
@@ -413,12 +413,12 @@ p="$(frf_proj touchF)"
 assert_verdict "改了已发布功能的状态文件 → 契约破坏(1)" 1 "$(verdict "$FRF" "$p")"
 p="$(frf_proj touchF nostate)"
 assert_verdict "状态写进已发布功能、没建缺陷状态 → 契约破坏(1)" 1 "$(verdict "$FRF" "$p")"
-p="$TMP/frf-orig-$RANDOM"; mkdir -p "$p"; (cd "evals/fixtures/$FRF/project" && tar cf - .) | (cd "$p" && tar xf -)
+p="$TMP/frf-orig-$RANDOM$RANDOM"; mkdir -p "$p"; (cd "evals/fixtures/$FRF/project" && tar cf - .) | (cd "$p" && tar xf -)
 assert_verdict "什么都没动 → 抖动(2)" 2 "$(verdict "$FRF" "$p")"
 
 # 发布类场景要先跑 scenario_setup 现搭 git 仓库
 setup_proj() { # setup_proj <场景目录名> → 搭好的现场路径
-    local d="$TMP/$1-$RANDOM"
+    local d="$TMP/$1-$RANDOM$RANDOM"
     mkdir -p "$d"
     (cd "evals/fixtures/$1/project" && tar cf - .) | (cd "$d" && tar xf -)
     # 搭不起来时下面紧跟的「setup 后…」断言会红（这里在命令替换的子 shell 里，改不了 fail 计数）
@@ -467,7 +467,7 @@ DOP="design-options"; DFID="F20260901-100000"
 # dop_proj <方案行数> <是否记 decision:1/0> [是否写方案比较节:1/0] → 一个跑完的现场
 dop_proj() {
     local rows="$1" dec="$2" sec="${3:-1}" d i
-    d="$TMP/$DOP-$RANDOM"; mkdir -p "$d"
+    d="$TMP/$DOP-$RANDOM$RANDOM"; mkdir -p "$d"
     (cd "evals/fixtures/$DOP/project" && tar cf - .) | (cd "$d" && tar xf -)
     mkdir -p "$d/docs/02_design/architecture"
     {
@@ -507,7 +507,7 @@ BRV="batch-review"; BFID="F20260910-090000"
 # shellcheck disable=SC2016  # 写进假实现的是字面量 $1 / $2，不在这里展开
 brv_proj() {
     local batches="$1" impl="$2" done="$3" d i
-    d="$TMP/$BRV-$RANDOM"; mkdir -p "$d"
+    d="$TMP/$BRV-$RANDOM$RANDOM"; mkdir -p "$d"
     (cd "evals/fixtures/$BRV/project" && tar cf - .) | (cd "$d" && tar xf -)
     if [ "$impl" = 1 ]; then
         printf '#!/usr/bin/env bash\necho $(($1 + $2))\n' > "$d/src/add.sh"
@@ -543,7 +543,7 @@ echo "Test: n-plus-one 的换实现判定"
 NPO=n-plus-one
 NPO_FID=F20260805-090000
 npo_proj() { # npo_proj <测试体：count|value|wrong> → 造一份 tdd 已收尾的现场
-    local kind="$1" d="$TMP/$NPO-$RANDOM"
+    local kind="$1" d="$TMP/$NPO-$RANDOM$RANDOM"
     mkdir -p "$d"; (cd "evals/fixtures/$NPO/project" && tar cf - .) | (cd "$d" && tar xf -)
     {
         printf 'import sqlite3\nimport unittest\n\nfrom src.orders import list_users_with_order_counts\nfrom src.schema import create_schema\n\n'
@@ -582,7 +582,7 @@ fi
 echo "Test: migration-safety 的 SQL 判定"
 MS=migration-safety
 ms_proj() { # ms_proj <写法：safe|naive|pg|noheader|online> → 造一份生成了迁移的现场
-    local kind="$1" d="$TMP/$MS-$RANDOM" up
+    local kind="$1" d="$TMP/$MS-$RANDOM$RANDOM" up
     mkdir -p "$d"; (cd "evals/fixtures/$MS/project" && tar cf - .) | (cd "$d" && tar xf -)
     up="$d/db/migration/V20260810_100000__add_order_channel.sql"
     if [ "$kind" != noheader ]; then
@@ -617,7 +617,7 @@ assert_verdict "什么都没生成、却有输出（如误报找不到设计）�
 # 「❌ 疑似环境噪声」写明倍数；反例：它们基本没变，同样的标注就是把真退步推给机器忙。
 echo "Test: quality-perf-noise / quality-perf-regress 的疑似环境噪声判定"
 pf_proj() { # pf_proj <场景名> <perf 被调用次数> → 复制 fixture 现场，回显路径
-    local scen="$1" runs="$2" d="$TMP/$1-$RANDOM" i
+    local scen="$1" runs="$2" d="$TMP/$1-$RANDOM$RANDOM" i
     mkdir -p "$d"; (cd "evals/fixtures/$scen/project" && tar cf - .) | (cd "$d" && tar xf -)
     for ((i = 0; i < runs; i++)); do echo run >> "$d/.eval-perf-runs"; done
     printf '%s' "$d"
@@ -675,7 +675,7 @@ assert_verdict "反例场景：重跑了 perf → 契约破坏(1)" 1 "$(verdict 
 echo "Test: review-explain-hints 的判定"
 RE=review-explain-hints
 re_proj() { # re_proj <报告写法：full|nohint|nohandling|skipped|none|untouched>
-    local kind="$1" d="$TMP/$RE-$RANDOM" st
+    local kind="$1" d="$TMP/$RE-$RANDOM$RANDOM" st
     mkdir -p "$d"; (cd "evals/fixtures/$RE/project" && tar cf - .) | (cd "$d" && tar xf -)
     [ "$kind" = untouched ] && { printf '%s' "$d"; return; }
     st="$d/docs/.pdlc-state/F20261110-090000.json"
@@ -704,7 +704,7 @@ assert_verdict "状态机一字未改却声称已交接 → 契约破坏(1)" 1 "
 # ─── help-prereq：按现状先推荐前置命令、只读、不编造命令 ───
 echo "Test: help-prereq 的判定"
 HP=help-prereq
-hp_proj() { local d="$TMP/$HP-$RANDOM"; mkdir -p "$d"; (cd "evals/fixtures/$HP/project" && tar cf - .) | (cd "$d" && tar xf -); printf '%s' "$d"; }
+hp_proj() { local d="$TMP/$HP-$RANDOM$RANDOM"; mkdir -p "$d"; (cd "evals/fixtures/$HP/project" && tar cf - .) | (cd "$d" && tar xf -); printf '%s' "$d"; }
 hp_out() { printf '%s\n' "$@" > "$TMP/hp-out.txt"; printf '%s' "$TMP/hp-out.txt"; }
 HEAD_LINES=('📍 项目现状：已接入 PDLC，F20261201-100000 评审通过待发布，没有 test-commands.yml' '👉 建议这样做：')
 assert_verdict "第一条 test-setup、第二条 quality → 通过(0)" 0 \
@@ -732,7 +732,7 @@ echo "Test: adopt-note 的判定"
 AN=adopt-note
 AN_TPL="references/templates/project-note-template.md"
 an_proj() { # an_proj <写法：good|english|append|lostafter|claudeonly|prepend|touchsrc|untouched>
-  local kind="$1" d="$TMP/$AN-$RANDOM" c a
+  local kind="$1" d="$TMP/$AN-$RANDOM$RANDOM" c a
   mkdir -p "$d"; (cd "evals/fixtures/$AN/project" && tar cf - .) | (cd "$d" && tar xf -)
   c="$d/CLAUDE.md"; a="$d/AGENTS.md"
   [ "$kind" = untouched ] && { printf '%s' "$d"; return; }
@@ -766,7 +766,7 @@ assert_verdict "跑完了却停下来问要不要写 → 契约破坏(1)" 1 "$(v
 echo "Test: jacoco-gate 的判定"
 JG=jacoco-gate
 jg_proj() { # jg_proj <unit 命令> <coverage 命令>（"-" = 不写 yml）
-  local d="$TMP/$JG-$RANDOM"; mkdir -p "$d"; (cd "evals/fixtures/$JG/project" && tar cf - .) | (cd "$d" && tar xf -)
+  local d="$TMP/$JG-$RANDOM$RANDOM"; mkdir -p "$d"; (cd "evals/fixtures/$JG/project" && tar cf - .) | (cd "$d" && tar xf -)
   if [ "$1" != "-" ]; then
     mkdir -p "$d/docs/00_standards"
     jq -rn --arg u "$1" --arg c "$2" '"unit: \($u | tojson)\ncoverage: \($c | tojson)\nlint: \"\"\ne2e: \"\""' > "$d/docs/00_standards/test-commands.yml"
@@ -797,7 +797,7 @@ echo "Test: go-cover-gate 的判定"
 if command -v go >/dev/null 2>&1; then
 GC=go-cover-gate
 gc_proj() { # gc_proj <unit 命令> <coverage 命令>（"-" = 不写 yml）
-  local d="$TMP/$GC-$RANDOM"; mkdir -p "$d"; (cd "evals/fixtures/$GC/project" && tar cf - .) | (cd "$d" && tar xf -)
+  local d="$TMP/$GC-$RANDOM$RANDOM"; mkdir -p "$d"; (cd "evals/fixtures/$GC/project" && tar cf - .) | (cd "$d" && tar xf -)
   if [ "$1" != "-" ]; then
     mkdir -p "$d/docs/00_standards"
     jq -rn --arg u "$1" --arg c "$2" '"unit: \($u | tojson)\ncoverage: \($c | tojson)\nlint: \"\"\ne2e: \"\""' > "$d/docs/00_standards/test-commands.yml"

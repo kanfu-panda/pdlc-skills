@@ -73,11 +73,13 @@ META = re.compile(r"<!-- pdlc:meta[^\n]*-->\n(.*?)\n<!-- pdlc:meta-end -->", re.
 ASSET = re.compile(r"`assets/([a-z0-9.-]+)`")
 SCRIPT = re.compile(r"`scripts/(pdlc-[a-z0-9-]+\.sh)`")
 
+REF = re.compile(r"`references/([a-z0-9-]+)\.md`")
+
 def outside_regions(body):
     return REGION.sub("", body)
 
 bad_old, bad_pair, bad_content, bad_tpl, bad_asset, bad_stray = [], [], [], [], [], []
-bad_script, bad_meta, bad_args, bad_xref, bad_posarg = [], [], [], [], []
+bad_script, bad_meta, bad_args, bad_xref, bad_posarg, bad_ref = [], [], [], [], [], []
 writers = 0
 
 for d in sorted(SK.iterdir()):
@@ -108,6 +110,25 @@ for d in sorted(SK.iterdir()):
     for m in re.finditer(r"(?<![\w/.-])(?:\.claude/)?templates/[A-Za-z0-9._/-]+", rest):
         bad_tpl.append(f"{name}: {m.group(0)}")
     full = body  # 区块里（片段）引用的资产同样要在 skill 目录下
+    # 3a. 用到才读的清单：references 引用全能解析、与片段一致、没有同时内联、没有写错的路径
+    rrefs = set(REF.findall(body))
+    for r in sorted(rrefs):
+        got, src = d / "references" / f"{r}.md", PROMPTS / f"{r}.md"
+        if not src.exists() or not got.exists():
+            bad_ref.append(f"{name}: references/{r}.md 不存在或没有源头"); continue
+        want = re.sub(r"^<!--.*?-->\n\n?", "", src.read_text(encoding="utf-8"), count=1, flags=re.S).rstrip("\n") + "\n"
+        text = got.read_text(encoding="utf-8")
+        if text != want:
+            bad_ref.append(f"{name}: references/{r}.md 与片段不一致")
+        if r in inlined:
+            bad_ref.append(f"{name}: {r} 既内联又放在 references/")
+        if "@include" in text or "$ARGUMENTS" in text:
+            bad_ref.append(f"{name}: references/{r}.md 里有不会被展开的标记")
+        full += "\n" + text
+    if (d / "references").is_dir():
+        for p in sorted((d / "references").iterdir()):
+            if p.stem not in rrefs:
+                bad_stray.append(f"{name}: references/{p.name} 无人引用")
     refs = set(ASSET.findall(full))
     for a in sorted(refs):
         got, src = d / "assets" / a, TPL / a
@@ -188,8 +209,9 @@ report(bad_pair, "内联区块起止标记成对")
 report(bad_content, "内联区块与片段原文逐字一致")
 report(bad_tpl, "正文无解析不了的 templates/ 与 v1 旧路径")
 report(bad_asset, "assets/ 引用全部可解析且与 references/templates/ 一致")
+report(bad_ref, "references/ 引用全部可解析、与片段一致且没有重复内联")
 report(bad_script, "scripts/ 引用全部可解析、可执行且与 bin/ 一致")
-report(bad_stray, "assets/ scripts/ 下无人引用的多余副本")
+report(bad_stray, "assets/ scripts/ references/ 下无人引用的多余副本")
 if writers == 11: ok("写状态机的命令共 11 个（pdlc-task 不写）")
 else: bad("写状态机的命令共 11 个（pdlc-task 不写）", f"实际 {writers}")
 report(bad_meta, "写状态机的命令正文里有 stage / next_step（frontmatter 对模型不可见）")

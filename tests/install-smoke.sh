@@ -104,7 +104,7 @@ template_count=$(find references/templates -maxdepth 1 -name '*-template.md' | w
 assert_eq "14 user-facing templates"                   "14"  "$template_count"
 
 prompt_count=$(find references/templates/prompts -name '*.md' | wc -l | tr -d ' ')
-assert_eq "27 shared prompt fragments"                 "27"  "$prompt_count"
+assert_eq "28 shared prompt fragments"                 "28"  "$prompt_count"
 
 for f in iron-law handoff feature-id defect-id pdlc-trace self-audit state-update state-read loop-prevention output-language relations noninteractive test-location check-commands layout-detect artifact-lookup iron-law-tool clarify; do
     assert_exists "references/templates/prompts/$f.md exists" "references/templates/prompts/$f.md"
@@ -947,13 +947,19 @@ for s in pdlc-perf pdlc-review; do
 done
 }
 
-# 接口兼容 + 调用可靠性：评审内联两份清单；清单里的搜法逐条在样本上真跑，保证每条都找得到该找的写法
+# 接口兼容 + 调用可靠性：评审用到才读这两份清单；清单里的搜法逐条在样本上真跑，保证每条都找得到该找的写法
 # shellcheck disable=SC2016  # 反引号和 $ 是要匹配的字面文本
 {
 echo "Test: 接口兼容与调用可靠性"
 b="$(cat skills/pdlc-review/SKILL.md)"
-assert_contains "评审内联接口兼容清单" '<!-- @include templates/prompts/api-compat.md' "$b"
-assert_contains "评审内联调用可靠性清单" '<!-- @include templates/prompts/call-reliability.md' "$b"
+# 三份长清单用到才读：正文写明什么时候必须读，文件随 skill 带着
+for r in api-compat call-reliability doc-review; do
+  assert_contains "评审正文指向 ${r}" "\`references/${r}.md\`" "$b"
+  assert_exists "评审带着 ${r}" "skills/pdlc-review/references/${r}.md"
+done
+assert_contains "评审：用到就必须先读再判" '用到就必须先读再判' "$b"
+assert_contains "评审：没读清单不能写通过" '没读过对应清单，不能在报告里写「通过」' "$b"
+b="$(cat skills/pdlc-review/references/api-compat.md skills/pdlc-review/references/call-reliability.md)"
 assert_contains "找不到基线不算通过" '**不能写成兼容**' "$b"
 assert_contains "权限、校验等行为变化不自动改回" '**不自动改回**，列进需人工处理' "$b"
 assert_contains "外部调用挪出事务交给人" '**需人工处理**：把事务里的外部调用挪出去' "$b"

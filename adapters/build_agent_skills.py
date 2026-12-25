@@ -17,7 +17,7 @@ Claude Code 直接用它。其它工具用本脚本的产物：
   python3 adapters/build_agent_skills.py [输出目录]   # 默认 dist/agent-skills
   python3 adapters/build_agent_skills.py --help
 产物：
-  <out>/skills/pdlc-*/          标准 skill：SKILL.md + 自带的 assets/ scripts/
+  <out>/skills/pdlc-*/          标准 skill：SKILL.md + 自带的 assets/ scripts/ references/
   <out>/pdlc-methodology.md     平台中立方法论（不读 skill 的工具可以放进 AGENTS.md）
 """
 import json
@@ -194,8 +194,8 @@ def build(out):
             sys.exit(f"错误：{skill_dir.name} 投影后仍残留 @include（片段缺失？）")
         (skills_out / skill_dir.name).mkdir()
         (skills_out / skill_dir.name / "SKILL.md").write_text(result, encoding="utf-8")
-        # 模板与脚本随 skill 自带（adapters/sync_skills.py 同步），正文的 assets/ scripts/ 引用原样可解析
-        for sub in ("assets", "scripts"):
+        # 模板与脚本随 skill 自带（adapters/sync_skills.py 同步），正文的 assets/ scripts/ references/ 引用原样可解析
+        for sub in ("assets", "scripts", "references"):
             if (skill_dir / sub).is_dir():
                 shutil.copytree(skill_dir / sub, skills_out / skill_dir.name / sub)
         ported.append(skill_dir.name)
