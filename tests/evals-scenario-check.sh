@@ -56,6 +56,7 @@ verdict() { # verdict <场景目录名> <项目目录> [agent 输出文件，默
     (
         # shellcheck source=/dev/null
         . "evals/fixtures/$1/scenario.sh"
+        # shellcheck disable=SC2030,SC2031  # 本来就只在这个子 shell 里用
         export EVAL_FIXTURE_DIR="$SCRIPT_DIR/evals/fixtures/$1"
         export EVAL_AGENT_OUTPUT="${3:-/dev/null}"
         assert_scenario "$2" >/dev/null 2>&1
@@ -835,6 +836,7 @@ live() { # live <场景> → 复制 fixture 并搭好现场，回显目录
     (
         # shellcheck source=/dev/null
         . "evals/fixtures/$1/scenario.sh"
+        # shellcheck disable=SC2030,SC2031  # 本来就只在这个子 shell 里用
         export EVAL_FIXTURE_DIR="$SCRIPT_DIR/evals/fixtures/$1"
         ! declare -F scenario_setup >/dev/null || scenario_setup "$d"
     ) > "$d/.eval-setup.log" 2>&1 || echo "搭建失败：$1" >&2

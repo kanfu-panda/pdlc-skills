@@ -76,6 +76,7 @@ pdlc-skills 是一个 Claude Code plugin，给 Claude 加上完整的 PDLC（Pro
 |---|---|---|
 | 接口慢，要优化 | `/pdlc-perf <目标>` | 先测基线再逐项改，报告写改前改后的实测数字；测不了只出分析、不改代码 |
 | 从慢查询日志找最耗时的 SQL | `/pdlc-adopt scan --slow-log <日志>` | MySQL 慢日志或 PostgreSQL duration 日志按总耗时排出 Top N，只读、不连库 |
+| 没有慢查询日志，也想找最耗时的 SQL | `/pdlc-adopt scan --top-sql <导出文件>` | 先用 `pdlc-topsql.sh --sql` 打印只读查询去库上导出，再按总耗时排出 Top N（MariaDB 要开 `performance_schema`，PostgreSQL 要装 `pg_stat_statements`） |
 | 弄清一条 SQL 为什么慢（多表关联、全表扫描） | EXPLAIN 导成 JSON，交给 `/pdlc-perf` 或 `/pdlc-review` | 点名全表扫描、关联列缺索引、类型转换、扇出、列上套函数、深分页等，给 MySQL / PostgreSQL 各自的改法 |
 | 偶发超时、日志里有死锁 | `/pdlc-adopt scan --locks <文件>`，或 `/pdlc-perf` | 读 InnoDB STATUS、错误日志或 PostgreSQL 日志，列出死锁双方、长事务和锁等待，看得出原因时给改法 |
 | 索引太多、写入变慢，想清理没用的索引 | `/pdlc-adopt scan --indexes <文件>`，或 `/pdlc-perf` | 点名重复、被覆盖、长期没用到的索引，给出先设为不可见再删的语句；导出用的只读查询由脚本打印 |
@@ -690,6 +691,19 @@ JMH / `go test -bench` + benchstat / criterion / pytest-benchmark 加比对）�
 压测命令的输出里请打一行测量条件：`PDLC-PERF-CONDITIONS: rows=…; concurrency=…; rounds=…; cache=cold|warm|unknown; dataset=rebuilt|reused|unknown`（任何语言一行 print / echo 即可，示例见 `test-commands.yml` 模板）。
 `bin/pdlc-checks.sh` 跑 perf 时会在 stderr 单独回显这一行，没有就提示；报告的「测量条件」摘它的原文，缺失写「未核对（perf 输出没有测量条件行）」。
 本次与上次都写了测量条件、且 `cache` 或 `dataset` 明确不同（冷热、压测库是否重建）时，两次不可比，不据此标噪声也不据此判退步；任一次没写或是 `unknown`，照常判，只注明测量条件不全。
+
+**没有慢查询日志时**：数据库自己就在统计每种语句执行了几次、花了多少时间。`pdlc-topsql.sh` 只读、不连库：先打印一段只读查询，自己拿去库上执行，再把结果交回来：
+
+```bash
+bash pdlc-topsql.sh --sql mysql > q.sql
+mysql -N -B -r -h <主机> -u <用户> -p <库名> < q.sql > top.json      # PostgreSQL：--sql pg，再 psql -XAtq -d <库名> -f q.sql > top.json
+/pdlc-adopt scan --top-sql top.json                                  # 或交给 /pdlc-perf
+```
+
+支持 MySQL 5.7+（默认就在统计）、MariaDB 10.5+（要开 `performance_schema`）、PostgreSQL 12+（要装 `pg_stat_statements`）。除了 Top N，还会点出扫得多用得少、时间花在等锁、单次很快但次数太多的语句；`--explain <排名>` 打印该拿去 EXPLAIN 的语句。
+统计是从启动累计到现在的，早就修好的问题也会排在前面。要看「现在慢在哪」或对比优化前后，隔一段时间再导一次，用 `--before <较早的那份>` 只看中间那段。
+退出码 3 是统计没开、导出不完整，或排名不全：例如 Go 的 MySQL 驱动默认用服务端预编译，连接关掉后就查不到是哪条语句，脚本会说明缺了多少、怎么补。
+PostgreSQL 的存储过程、游标取数会参加排名，但看不到里面是哪条查询；PostgreSQL 18 把不同 schema 下的同名表记成一条，按 schema 分租户的库分不出是哪个租户。导出里没有参数值，只有一个例外：MySQL 预编译语句里写死的常量会留在导出文件里。
 
 **老项目的慢查询**：`/pdlc-adopt scan --slow-log <日志>` 读 MySQL 慢查询日志或 PostgreSQL 的 duration 日志（只读，不连库），
 按总耗时排出 Top 10，再对到代码位置与缺的索引。
