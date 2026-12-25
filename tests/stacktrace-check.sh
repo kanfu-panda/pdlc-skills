@@ -539,6 +539,65 @@ stv "$TMP/a"; eq "Python：black 风格的多行签名" 0 "$RC"
 n3 "Python：依赖撞上仓库根目录的同名文件" 'Traceback (most recent call last):\n  File "/opt/airflow/plugins_x/thirdlib/setup.py", line 1, in get\n    import json\nKeyError: 1\n'
 gitc clean -fdq
 
+echo "Test: pdlc-stacktrace.sh · 第二轮对抗审查"
+# cur <说明> <堆栈（\n、\t 转义）> <期望退出码> <期望出现的文字>…
+cur() {
+    local d="$1" rc="$3"; printf '%b' "$2" > "$TMP/a"; shift 3
+    st "$TMP/a"; eq "${d}：退出码" "$rc" "$RC"
+    while [ $# -gt 0 ]; do has "${d}：$1" "$1" "$OUT"; shift; done
+}
+JF='\tat com.acme.order.OrderService'
+cat > "$R/backend/app/colon.py" <<'E'
+def load(rows):
+    for r in rows["items"]:
+        print(r)
+E
+cur "Python：出错行以冒号结尾" 'Traceback (most recent call last):\n  File "/srv/app/backend/app/colon.py", line 2, in load\n    for r in rows["items"]:\nKeyError: 1\n' 0 "先看这里：\`backend/app/colon.py:2\`"
+cat > "$R/web/src/api.js" <<'E'
+export function ping() {
+  return fetch("https://example.com/" + base.url);
+}
+E
+cur "Node：出错行里有网址，不当成注释" 'TypeError: x\n    at ping (/srv/app/web/src/api.js:2:45)\n' 0 "先看这里：\`web/src/api.js:2\`"
+mkdir -p "$R/web/src/(auth)" "$R/web/src/(shop)" "$R/web/src/报表"
+printf 'export function load(u) {\n  return u.name;\n}\n' | tee "$R/web/src/(auth)/page.js" "$R/web/src/(shop)/page.js" > "$R/web/src/报表/导出.mjs"
+cur "Node：路径里有括号" 'TypeError: x\n    at load (/srv/app/web/src/(auth)/page.js:2:12)\n' 0 "先看这里：\`web/src/(auth)/page.js:2\`（\`load\`）"
+cur "Node：路径里有括号、没有函数名" 'Error: x\n    at /srv/app/web/src/(shop)/page.js:2:12\n' 0 "先看这里：\`web/src/(shop)/page.js:2\`"
+cur "Node：file:// 里的中文是百分号编码" 'TypeError: x\n    at load (file:///srv/app/web/src/%E6%8A%A5%E8%A1%A8/%E5%AF%BC%E5%87%BA.mjs:2:12)\n' 0 "先看这里：\`web/src/报表/导出.mjs:2\`"
+printf 'package main\n\nfunc deep() {\n\tpanic("boom")\n}\n' > "$R/main.go"
+cur "--root 下的绝对路径：根目录的文件也认得准" "panic: boom\n\ngoroutine 1 [running]:\nmain.deep(...)\n\t$R/main.go:4\n" 0 "先看这里：\`main.go:4\`"
+
+printf 'package svc\n\nfunc pay() {\n\tstep()\n}\nfunc refund() {\n\tstep()\n}\n' > "$R/go/svc/dbg.go"
+GS='goroutine 1 [running]:\nruntime/debug.Stack()\n\t/usr/local/go/src/runtime/debug/stack.go:26 +0x64\n'
+GP="${GS}acme.com/shop/svc.pay()\n\t/srv/app/go/svc/dbg.go:4 +0x24\n"
+GR="${GS}acme.com/shop/svc.refund()\n\t/srv/app/go/svc/dbg.go:7 +0x24\n"
+cur "Go：连着几次 debug.Stack()，前面的文字像函数名" "pay failed for order\n${GP}pay failed for order\n${GP}refund failed for order\n${GR}" 0 "识别到 2 种异常，共 3 次" "go/svc/dbg.go:7"
+cur "Go：连着两次 debug.Stack()，中间只隔空行" "pay failed\n${GP}\n${GR}" 0 "共 2 次" "go/svc/dbg.go:7"
+cur "Go：一次 panic 打出多个 goroutine 仍算一次" "panic: x\n\ngoroutine 1 [running]:\nacme.com/shop/svc.pay()\n\t/srv/app/go/svc/dbg.go:4 +0x24\n\ngoroutine 7 [chan receive]:\nacme.com/shop/svc.refund()\n\t/srv/app/go/svc/dbg.go:7 +0x24\n" 0 "识别到 1 种异常，共 1 次" "go/svc/dbg.go:4"
+cur "Go：递归太深、中间的帧被省略" "panic: x\n\ngoroutine 1 [running]:\nacme.com/shop/svc.pay()\n\t/srv/app/go/svc/dbg.go:4 +0x24\n...52 frames elided...\nacme.com/shop/svc.refund()\n\t/srv/app/go/svc/dbg.go:7 +0x24\n" 0 "识别到 1 种异常，共 1 次"
+printf 'fn a() {\n    x.unwrap();\n    y.unwrap();\n}\n' > "$R/crates/src/apos.rs"
+cur "Rust：线程名里有撇号" "thread 'worker's' (12) panicked at crates/src/apos.rs:2:7:\nbad a\n\nthread 'main' (13) panicked at crates/src/apos.rs:3:7:\nbad b\n" 0 "共 2 次" "crates/src/apos.rs:2" "crates/src/apos.rs:3"
+
+PT='Traceback (most recent call last):\n  File "/srv/app/backend/app/svc/order.py", line 5, in parse\n    return json.loads(raw)["total"]\n'
+cur "Python：异常行被截断、后面是访问日志" "${PT}"'10.0.0.1 - - "GET /health HTTP/1.1" 200\n' 3 "异常类型缺失" "堆栈不完整"
+hasnt "Python：访问日志不当成异常类型" "10.0.0.1" "$OUT"
+cur "Python：异常行被截断、后面是普通文字" "${PT}"'server restarted ok\n' 3 "异常类型缺失"
+cur "Python：只有类名、没有消息" "${PT}"'AssertionError\n' 0 "### 1. AssertionError × 1"
+cur "Python：原因异常没有自己的 Traceback" 'ConnectionError: db refused\n\nThe above exception was the direct cause of the following exception:\n\n'"${PT}"'RuntimeError: upstream failed\n' 0 "RuntimeError → ConnectionError" "根因消息：\`db refused\`" "backend/app/svc/order.py:5"
+cur "Python：同上，原因异常的类名带模块" 'requests.exceptions.ConnectionError: db refused\n\nThe above exception was the direct cause of the following exception:\n\n'"${PT}"'RuntimeError: upstream failed\n' 0 "共 1 次" "RuntimeError → requests.exceptions.ConnectionError"
+cur "Java：消息以冒号结尾、下一行是异常名" "java.lang.RuntimeException: wrap failed:\ncom.acme.RemoteException: no\n${JF}.load(OrderService.java:15)\n" 0 "识别到 1 种异常，共 1 次" "### 1. java.lang.RuntimeException"
+
+cur "compose：两个容器交错，栈帧各归各的" "a-1  | java.lang.NullPointerException: x\na-1  | ${JF}.load(OrderService.java:15)\nb-1  | java.lang.IllegalStateException: y\na-1  | ${JF}.load(OrderService.java:17)\nb-1  | ${JF}\$Repo.find(OrderService.java:8)\n" 0 "OrderService.java:15" "OrderService.java:8"
+hasnt "compose：没有把另一个容器的帧当成出错点" "先看这里：\`$J/OrderService.java:17" "$OUT"
+cur "「INFO | 消息」不是容器前缀" "ERROR | java.lang.IllegalStateException: y\n${JF}.load(OrderService.java:15)\n" 0 "java.lang.IllegalStateException" "OrderService.java:15"
+JL='{"message":"m","stack_trace":"java.lang.IllegalStateException: lost\\n\\tat com.acme.order.OrderService.load(OrderService.java:15)\\n"}\n'
+for x in 'api-1  | ' '2026-01-01T10:00:00.000000000Z stdout F ' '2026-01-01T10:00:00.000000000Z ' '[pod/a-1/app] ' '\0357\0273\0277'; do
+    cur "JSON 日志带前缀「${x}」" "$x$JL" 0 "OrderService.java:15"
+done
+cur "JSON 与原样堆栈混在一份日志里" "java.lang.ArithmeticException: z\n${JF}.load(OrderService.java:17)\n2026-01-01T10:00:00Z stdout F $JL" 0 "识别到 2 种异常，共 2 次"
+cur "CRI：长行切成几段" '2026-01-01T10:00:00Z stdout P {"message":"m","stack_trace":"java.lang.IllegalStateException: lost\\n\\tat com.acme.ord\n2026-01-01T10:00:00Z stdout F er.OrderService.load(OrderService.java:15)\\n"}\n' 0 "OrderService.java:15"
+gitc clean -fdq
+
 # 单行约 1 MB 的 JSON（十万个短字符串）：以前是平方级，200 KB 就要 12 秒
 awk 'BEGIN { printf "{\"a\":["; for (i = 0; i < 100000; i++) printf "\"s%d\",", i; print "\"\"],\"stack_trace\":\"java.lang.IllegalStateException: x\\n\\tat com.acme.order.OrderService.load(OrderService.java:15)\"}" }' > "$TMP/a"
 "$BASH_BIN" -c 'bin/pdlc-stacktrace.sh --current --root "$1" "$2" > "$3"; times > "$4"' _ "$R" "$TMP/a" "$TMP/bigout" "$TMP/times"

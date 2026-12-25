@@ -11,6 +11,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **行为评测补六个场景**，覆盖近几版新增的流程：`fix-stacktrace`（只给日志路径，从堆栈找到根因再修）、`review-breaking-api`（测试全绿也要比出接口破坏）、`review-sql-concat`（搜出并修掉拼接 SQL）、`perf-sqllog`（从应用 SQL 日志找 N+1）、`status-branches`（汇总各分支进度且只读）、`ship-record`（只登记点名且待发布的功能）。六个场景在 Claude 上各跑一轮，全部通过；其它平台没跑
 
+### Fixed
+
+三个新脚本又做了一轮只看代码的对抗审查，审查和修复过程中找到的问题都逐条复现、改好并补了回归测试（新增 129 条）。
+
+- **`pdlc-indexes.sh` 不再建议删掉不该删的索引**，用过的请重新 `--sql` 打印查询、重新导出：
+  - 客户端字符集不对时中文列名会变成 `?`，不同的列被当成重复；开着 `safe-updates` 时结果被截断，复合索引看起来只有一列。现在查询自带字符集和行数设置，并核对行数，对不上就判无法判定
+  - PostgreSQL 的 BRIN 索引 `pages_per_range` 不同时不再算重复；后端进程被强杀后使用次数归零，统计时长改为从那时算起
+  - MySQL 用 `setup_actors` 关掉了部分账号的统计时，不再判「没用到」；账号只有部分表的权限时提示可能没看全，不再说没有问题；提醒 MySQL 8 改表名也会清零统计
+  - MariaDB 10.5 的统计时长读得到了；同一个库里有大小写不同的同名表时不再报导出不完整；同一份导出传两次会报错
+- **`pdlc-sqllog.sh` 修掉几处「有 N+1 却说没有」和取错原句**：
+  - 漏报：后面有更长的重复查询、只采到 MyBatis 的 `==>` 行、线程名后面还有 traceId 或 `[键=值]`、`IN(` 前没有空格、参数值里有换行、程序自己打印的行混在 SQL 后面、几份日志的 Hibernate 配置不同
+  - `--sample` 取错：续行以 `AND ERROR` 开头、GORM 字符串里有换行时会丢掉后面的条件；日志把 `--` 注释压成一行时不再代回参数，并提醒不能直接执行；二进制值不再写成字符串
+  - 误报：PostgreSQL 的 `#>>`、`ESCAPE '\'` 会把不同的语句并成一条（`pdlc-slowlog.sh` 同样修了）；不同文件里的同名线程不再连着算
+  - 新认得：一行一条的 JSON 日志、docker / compose / Kubernetes 前缀、走 SLF4J 的 p6spy、SQLAlchemy 的 `caching disabled`。语句种类很多的大日志从近 3 分钟降到 10 秒内
+- **`pdlc-stacktrace.sh` 定位更准**：
+  - 出错那行以冒号结尾（Python 的 `for … :`）或含网址时，不再说「行号对不上」；`--root` 目录下的绝对路径直接认准
+  - 几个容器的日志交错时，栈帧不再接到别的容器的异常上；带容器前缀的 JSON 日志、被切成几段的长行都认得
+  - Go 连着几次 `debug.Stack()` 不再漏记，递归太深被省略的堆栈不再拆成两种；Rust 线程名里有撇号、Python 原因异常没有自己的堆栈、Node 路径里有括号或中文都能处理
+  - Python 堆栈的最后一行被截断时，后面的访问日志不再被当成异常类型
+
 ## [1.7.49] - 2026-12-25
 
 老项目的索引往往只加不删，现在可以查出哪些能清理：`/pdlc-adopt scan --indexes` 列出重复的、被别的索引覆盖的、长期没用到的，支持 MySQL、MariaDB、PostgreSQL。脚本自己不连库、不删索引，只给建议和语句。

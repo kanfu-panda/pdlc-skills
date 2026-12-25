@@ -40,30 +40,40 @@ case "$MIN_DAYS" in ''|*[!0-9]*|0*|???????*) die "--min-days 需要一个正整�
 # 查询分两段：先结构、再使用统计。每段末尾各有一行结束标记——权限不够或中途断开时，
 # 缺哪个标记就知道哪一段不完整，不会把半份结果当成全部。
 mysql_sql() {
+    # 开头两句只改本次会话：客户端默认 latin1 时中文名会导成 ?，不同的列看起来一样；my.cnf 开了 safe-updates 时结果只给前 1000 行
     cat <<'SQLEOF'
-SELECT JSON_OBJECT('t','meta','engine',IF(VERSION() LIKE '%MariaDB%','mariadb','mysql'),'version',VERSION(),'lctn',@@lower_case_table_names) AS pdlc_index;
+SET NAMES utf8mb4;
+SET SESSION sql_select_limit=18446744073709551615, sql_big_selects=1;
+SELECT JSON_OBJECT('t','meta','engine',IF(VERSION() LIKE '%MariaDB%','mariadb','mysql'),'version',VERSION(),'lctn',@@lower_case_table_names,
+ 'full',IF(EXISTS(SELECT 1 FROM information_schema.USER_PRIVILEGES WHERE PRIVILEGE_TYPE='SELECT') OR EXISTS(SELECT 1 FROM information_schema.SCHEMA_PRIVILEGES WHERE PRIVILEGE_TYPE='SELECT' AND DATABASE() LIKE TABLE_SCHEMA),1,0)) AS pdlc_index;
 SELECT JSON_OBJECT('t','col','schema',s.TABLE_SCHEMA,'table',s.TABLE_NAME,'index',s.INDEX_NAME,'nonunique',s.NON_UNIQUE,'seq',s.SEQ_IN_INDEX,'column',s.COLUMN_NAME,'sub',s.SUB_PART,'dir',s.COLLATION,'type',s.INDEX_TYPE,'engine',t.ENGINE,'rows',t.TABLE_ROWS,'age',TIMESTAMPDIFF(SECOND,t.CREATE_TIME,NOW()),'ckey',c.COLUMN_KEY
  /*!80000 ,'visible',s.IS_VISIBLE */ /*!80013 ,'expr',s.EXPRESSION */ /*M!100600 ,'ignored',s.IGNORED */) AS pdlc_index
-FROM information_schema.STATISTICS s JOIN information_schema.TABLES t ON t.TABLE_SCHEMA=s.TABLE_SCHEMA AND t.TABLE_NAME=s.TABLE_NAME
-LEFT JOIN information_schema.COLUMNS c ON c.TABLE_SCHEMA=s.TABLE_SCHEMA AND c.TABLE_NAME=s.TABLE_NAME AND c.COLUMN_NAME=s.COLUMN_NAME
+FROM information_schema.STATISTICS s JOIN information_schema.TABLES t ON t.TABLE_SCHEMA=s.TABLE_SCHEMA AND t.TABLE_NAME=s.TABLE_NAME AND CAST(t.TABLE_NAME AS BINARY)=CAST(s.TABLE_NAME AS BINARY)
+LEFT JOIN information_schema.COLUMNS c ON c.TABLE_SCHEMA=s.TABLE_SCHEMA AND c.TABLE_NAME=s.TABLE_NAME AND CAST(c.TABLE_NAME AS BINARY)=CAST(s.TABLE_NAME AS BINARY) AND c.COLUMN_NAME=s.COLUMN_NAME
 WHERE t.TABLE_TYPE IN ('BASE TABLE','SYSTEM VERSIONED') AND s.TABLE_SCHEMA NOT IN ('mysql','sys','information_schema','performance_schema') AND (DATABASE() IS NULL OR s.TABLE_SCHEMA=DATABASE());
 SELECT JSON_OBJECT('t','fk','name',CONCAT(k.CONSTRAINT_SCHEMA,'.',k.TABLE_NAME,'.',k.CONSTRAINT_NAME),'schema',k.TABLE_SCHEMA,'table',k.TABLE_NAME,'column',k.COLUMN_NAME,'rschema',k.REFERENCED_TABLE_SCHEMA,'rtable',k.REFERENCED_TABLE_NAME,'rcolumn',k.REFERENCED_COLUMN_NAME) AS pdlc_index
 FROM information_schema.KEY_COLUMN_USAGE k WHERE k.REFERENCED_TABLE_NAME IS NOT NULL;
-SELECT JSON_OBJECT('t','end_structure') AS pdlc_index;
+SELECT JSON_OBJECT('t','end_structure','ncol',(SELECT COUNT(*) FROM information_schema.STATISTICS s JOIN information_schema.TABLES t ON t.TABLE_SCHEMA=s.TABLE_SCHEMA AND t.TABLE_NAME=s.TABLE_NAME AND CAST(t.TABLE_NAME AS BINARY)=CAST(s.TABLE_NAME AS BINARY)
+ WHERE t.TABLE_TYPE IN ('BASE TABLE','SYSTEM VERSIONED') AND s.TABLE_SCHEMA NOT IN ('mysql','sys','information_schema','performance_schema') AND (DATABASE() IS NULL OR s.TABLE_SCHEMA=DATABASE())),
+ 'nfk',(SELECT COUNT(*) FROM information_schema.KEY_COLUMN_USAGE k WHERE k.REFERENCED_TABLE_NAME IS NOT NULL)) AS pdlc_index;
 SELECT JSON_OBJECT('t','usage','enabled',IF(@@performance_schema=1
  AND EXISTS(SELECT 1 FROM performance_schema.setup_instruments WHERE NAME='wait/io/table/sql/handler' AND ENABLED='YES')
  AND EXISTS(SELECT 1 FROM performance_schema.setup_consumers WHERE NAME='global_instrumentation' AND ENABLED='YES')
+ AND EXISTS(SELECT 1 FROM performance_schema.setup_actors WHERE `HOST`='%' AND `USER`='%' AND ENABLED='YES')
+ AND NOT EXISTS(SELECT 1 FROM performance_schema.setup_actors WHERE ENABLED<>'YES')
  AND EXISTS(SELECT 1 FROM performance_schema.setup_objects WHERE OBJECT_TYPE='TABLE' AND OBJECT_SCHEMA='%' AND OBJECT_NAME='%' AND ENABLED='YES')
  AND NOT EXISTS(SELECT 1 FROM performance_schema.setup_objects WHERE OBJECT_TYPE='TABLE' AND ENABLED<>'YES' AND OBJECT_SCHEMA NOT IN ('mysql','sys','information_schema','performance_schema')),1,0),
  'lost',(SELECT SUM(VARIABLE_VALUE) FROM performance_schema.global_status WHERE VARIABLE_NAME IN ('Performance_schema_index_stat_lost','Performance_schema_table_handles_lost','Performance_schema_table_instances_lost')),
- 'seconds',(SELECT VARIABLE_VALUE FROM performance_schema.global_status WHERE VARIABLE_NAME='Uptime')) AS pdlc_index;
+ 'seconds',(SELECT VARIABLE_VALUE FROM /*!50700 performance_schema.global_status */ /*M! information_schema.GLOBAL_STATUS */ WHERE VARIABLE_NAME='Uptime')) AS pdlc_index;
 SELECT JSON_OBJECT('t','use','schema',OBJECT_SCHEMA,'table',OBJECT_NAME,'index',INDEX_NAME,'n',COUNT_STAR) AS pdlc_index
 FROM performance_schema.table_io_waits_summary_by_index_usage
 WHERE INDEX_NAME IS NOT NULL AND OBJECT_SCHEMA NOT IN ('mysql','sys','information_schema','performance_schema') AND (DATABASE() IS NULL OR OBJECT_SCHEMA=DATABASE());
-SELECT JSON_OBJECT('t','end') AS pdlc_index;
+SELECT JSON_OBJECT('t','end','nuse',(SELECT COUNT(*) FROM performance_schema.table_io_waits_summary_by_index_usage WHERE INDEX_NAME IS NOT NULL AND OBJECT_SCHEMA NOT IN ('mysql','sys','information_schema','performance_schema') AND (DATABASE() IS NULL OR OBJECT_SCHEMA=DATABASE()))) AS pdlc_index;
 SQLEOF
 }
 pg_sql() {
+    # 后端进程被强杀后数据库自己恢复，使用次数全部归零，而 pg_stat_database.stats_reset 是空的、启动时间也没变（15 起）：
+    # 归档统计的重置时间那时会更新，取两者里晚的
     cat <<'SQLEOF'
 SELECT json_build_object('t','meta','engine','pg','version',current_setting('server_version'));
 SELECT json_build_object('t','idx','oid',ix.indexrelid::text,'root',COALESCE(pg_partition_root(ix.indexrelid)::oid,ix.indexrelid)::text,'partitioned',i.relkind='I',
@@ -76,13 +86,13 @@ SELECT json_build_object('t','idx','oid',ix.indexrelid::text,'root',COALESCE(pg_
   'cols',ARRAY(SELECT pg_get_indexdef(ix.indexrelid,k,false) FROM generate_series(1,ix.indnatts) k ORDER BY k),
   'opclass',string_to_array(ix.indclass::text,' '),'coll',string_to_array(ix.indcollation::text,' '),'opt',string_to_array(ix.indoption::text,' '),
   'attopt',ARRAY(SELECT COALESCE(a.attoptions::text,'') FROM pg_attribute a WHERE a.attrelid=ix.indexrelid ORDER BY a.attnum),
-  'expr',ix.indexprs IS NOT NULL,'pred',pg_get_expr(ix.indpred,ix.indrelid),'nnd',COALESCE(to_jsonb(ix)->>'indnullsnotdistinct','false'),
+  'relopts',COALESCE(to_json(i.reloptions),'[]'::json),'expr',ix.indexprs IS NOT NULL,'pred',pg_get_expr(ix.indpred,ix.indrelid),'nnd',COALESCE(to_jsonb(ix)->>'indnullsnotdistinct','false'),
   'rows',c.reltuples::bigint,'size',pg_relation_size(ix.indexrelid))
 FROM pg_index ix JOIN pg_class i ON i.oid=ix.indexrelid JOIN pg_class c ON c.oid=ix.indrelid JOIN pg_namespace n ON n.oid=c.relnamespace JOIN pg_am am ON am.oid=i.relam
 WHERE n.nspname NOT IN ('pg_catalog','information_schema') AND n.nspname !~ '^pg_(toast|temp)' AND c.relkind IN ('r','p','m');
 SELECT json_build_object('t','end_structure');
 SELECT json_build_object('t','usage','enabled',CASE WHEN current_setting('track_counts')::bool THEN 1 ELSE 0 END,'lost',0,
-  'seconds',floor(extract(epoch FROM now()-COALESCE(d.stats_reset,pg_postmaster_start_time())))::bigint) FROM pg_stat_database d WHERE d.datname=current_database();
+  'seconds',floor(extract(epoch FROM now()-GREATEST(COALESCE(d.stats_reset,pg_postmaster_start_time()),(SELECT stats_reset FROM pg_stat_archiver))))::bigint) FROM pg_stat_database d WHERE d.datname=current_database();
 SELECT json_build_object('t','use','oid',indexrelid::text,'n',idx_scan) FROM pg_stat_user_indexes;
 SELECT json_build_object('t','end');
 SQLEOF
@@ -124,6 +134,17 @@ for f in "${FILES[@]}"; do
         || giveup "${f} 解析失败"
 done
 
+# 同一份导出传了两次：会被当成两个实例，让人以为从库也查过了
+i=2
+while [ "$i" -le "$n" ]; do
+    j=1
+    while [ "$j" -lt "$i" ]; do
+        if cmp -s "$TMP/$i.jsonl" "$TMP/$j.jsonl"; then die "${FILES[$((j - 1))]} 和 ${FILES[$((i - 1))]} 内容完全一样：同一份导出不要传两次，从库要在从库上另导"; fi
+        j=$((j + 1))
+    done
+    i=$((i + 1))
+done
+
 i=1
 : > "$TMP/list"
 while [ "$i" -le "$n" ]; do echo "$TMP/$i.jsonl" >> "$TMP/list"; i=$((i + 1)); done
@@ -131,11 +152,13 @@ while [ "$i" -le "$n" ]; do echo "$TMP/$i.jsonl" >> "$TMP/list"; i=$((i + 1)); d
 cat > "$TMP/load.jq" <<'JQEOF'
 # 一份导出 → {file, engine, problem, usage_problem, days, indexes:[…]}
 def num: if type == "number" then . elif type == "string" then (tonumber? // null) else null end;
+def lost_name: type == "string" and test("[?\uFFFD]");
 def low($on): if $on and type == "string" then ascii_downcase else . end;
 def days($u): (($u.seconds | num) // 0) / 86400;
-def usage_problem($u; $ended):
+def usage_problem($u; $ended; $short):
   if ($u | not) or ($ended | not) then "使用统计没导出来（权限不够或中途断开）"
-  elif ($u.enabled | num) != 1 then "使用统计没打开，或 setup_objects 关掉了一部分表（MySQL / MariaDB 要开 performance_schema，PostgreSQL 要开 track_counts）"
+  elif $short then "使用统计的行数比库里的少，没导完整"
+  elif ($u.enabled | num) != 1 then "使用统计没打开，或 setup_objects / setup_actors 关掉了一部分表或账号（MySQL / MariaDB 要开 performance_schema，PostgreSQL 要开 track_counts）"
   elif ($u.lost | num) == null or ($u.seconds | num) == null then "使用统计读不全"
   elif ($u.lost | num) > 0 then "performance_schema 的索引统计装不下，丢了一部分"
   else null end;
@@ -146,14 +169,21 @@ def usage_problem($u; $ended):
 | ($rows | any(.t == "end_structure")) as $s_end
 | ($rows | any(.t == "end")) as $u_end
 | ($rows | map(select(.t == "usage")) | .[0]) as $u
+| ($rows | map(select(.t == "end_structure")) | .[0]) as $se
+| (reduce $rows[] as $x ({}; .[$x.t] += 1)) as $cnt
+| ((($rows | map(select(.t == "end")) | .[0].nuse) | num) as $n | $n != null and ($cnt.use // 0) < $n) as $short
 | (if ($bad | length) > 0 then "有认不出的行：\($bad[0].line)（要用 mysql -N -B -r 或 psql -XAtq 导出）"
    elif ($metas | length) != 1 then "开头的版本信息有 \($metas | length) 份（应当正好 1 份；多个实例请分成多个文件）"
    elif ($meta.engine | IN("mysql", "mariadb", "pg") | not) then "认不出数据库类型"
    elif ($s_end | not) then "索引定义没有导完整（查询中途报错或断开）"
+   elif (($se.ncol | num) != null and ($cnt.col // 0) != ($se.ncol | num)) or (($se.nfk | num) != null and ($cnt.fk // 0) != ($se.nfk | num))
+     then "导出的行数和库里的对不上：结果被截断了（客户端开了 safe-updates / select_limit），或导出时正好有人改表结构"
+   elif $meta.engine != "pg" and any($rows[] | select(.t == "col") | .schema, .table, .index, .column; lost_name)
+     then "表名、索引名或列名里有 ?：多半是导出时字符集不对，中文变成了问号，不同的列会看起来一样。用新版 --sql 打印的查询重新导出"
    else null end) as $problem
 | if $problem then {problem: $problem}
   else
-    (usage_problem($u; $u_end)) as $up
+    (usage_problem($u; $u_end; $short)) as $up
     | (if $meta.engine == "pg" then
          (reduce ($rows[] | select(.t == "use")) as $r ({}; .[$r.oid] = ($r.n | num))) as $use
          | ($rows | map(select(.t == "idx"))) as $all
@@ -167,7 +197,9 @@ def usage_problem($u; $ended):
              rows: (if .partitioned and .rows <= 0 then null else .rows end),
              pinned: any($has[$x.root] | .fkref, .replident, .cluster, .excl; . == true), fk: ($has[$x.root].fkcol == true), age: 1e9, type: .am, visible: true, prefixable: (.am == "btree"), pred: (.pred // ""), nnd,
              keys: [range(0; .nkey) as $k | [$x.cols[$k], $x.opclass[$k], $x.coll[$k], $x.opt[$k], ($x.attopt[$k] // "")]],
-             include: ($x.cols[$x.nkey:]), labels: $x.cols, uses: ($sum[$x.root] | if any(. == null) then null else add end)})
+             include: ($x.cols[$x.nkey:]), labels: $x.cols,
+             # BRIN 的 pages_per_range 这类参数决定索引的精细程度；旧版导出里没有这一项，就当各不相同
+             aopt: (if .am == "btree" or .am == "hash" then "" elif .relopts then (.relopts | sort | join(",")) else "?" + .oid end), uses: ($sum[$x.root] | if any(. == null) then null else add end)})
        else
          (($meta.lctn | num) != 0) as $ci
          | (reduce ($rows[] | select(.t == "use")) as $r ({}; .[[($r.schema, $r.table) | low($ci)] + [$r.index | ascii_downcase] | tojson] = ($r.n | num))) as $use
@@ -186,7 +218,7 @@ def usage_problem($u; $ended):
               age: ((($x.age | num) // 0) / 86400),
               broken: (([$cs[].seq | num]) != [range(1; ($cs | length) + 1)]),
               fk: any($fks[]; .k == $tk and ((.c | length) as $n | .c == ($names[0:$n] | sort))),
-              type: $x.type, visible: (($x.visible // "YES") == "YES" and ($x.ignored // "NO") == "NO"), prefixable: ($x.type == "BTREE"), pred: "", nnd: "",
+              type: $x.type, aopt: "", visible: (($x.visible // "YES") == "YES" and ($x.ignored // "NO") == "NO"), prefixable: ($x.type == "BTREE"), pred: "", nnd: "",
               innodb: (($x.engine // "") | ascii_downcase == "innodb"),
               keys: [$cs[] | [(if .column != null then (.column | ascii_downcase) elif .expr != null then "(" + .expr + ")" else "?" + (.index | tojson) end), (.sub | num), .dir]],
               include: [], labels: [$cs[] | (.column // (if .expr then "(" + .expr + ")" else "（表达式）" end)) + (if .sub != null then "(\(.sub))" else "" end) + (if .dir == "D" then " DESC" else "" end)],
@@ -195,7 +227,7 @@ def usage_problem($u; $ended):
     | (if $up then $up elif ($idx | length) > 0 and all($idx[]; .uses == 0) then "所有索引的使用次数都是 0，统计多半刚被清零，或导出的是没有流量的库" else null end) as $up
     | if ($idx | length) == 0 then {problem: "导出里一个索引都没有（库名不对，或账号看不到这些表）"}
       elif any($idx[]; .broken == true) then {problem: "有索引的列不连续，导出不完整"}
-      else {engine: $meta.engine, version: $meta.version, usage_problem: $up, days: days($u // {}), indexes: $idx} end
+      else {engine: $meta.engine, version: $meta.version, partial: ($meta.engine != "pg" and ($meta | has("full")) and ($meta.full | num) != 1), usage_problem: $up, days: days($u // {}), indexes: $idx} end
   end
 JQEOF
 
@@ -209,7 +241,7 @@ done
 
 cat > "$TMP/report.jq" <<'JQEOF'
 def id: [.schema, .table, .index];
-def shape: [.unique, .primary, .type, .pred, .nnd, .keys, .include];
+def shape: [.unique, .primary, .type, .aopt, .pred, .nnd, .keys, .include];
 def cell: tostring | gsub("[\r\n]+"; " ") | gsub("\\|"; "\\|");
 def tick: cell | if contains("`") then "`` \(.) ``" else "`\(.)`" end;
 def tbl: "\(.schema).\(.table)" | tick;
@@ -229,7 +261,7 @@ def usable: .valid and .visible;
 # a 可以被 b 顶替：完全重复，或 a 是 b 的最左前缀。唯一索引还担着约束，只有 b 也是同样列的唯一索引才算
 def covered($eng; $a; $b):
   ($a.keys | length) as $n | ($b.keys | length) as $m
-  | ($a.type == $b.type) and ($a.pred == $b.pred) and ($b | usable) and ($a.type != "FULLTEXT")
+  | ($a.type == $b.type) and ($a.aopt == $b.aopt) and ($a.pred == $b.pred) and ($b | usable) and ($a.type != "FULLTEXT")
   and ($n == $m or ($n < $m and $a.prefixable))
   and samekeys($eng; $a.keys; $b.keys[0:$n])
   and (($a.include - (($b.labels) // [])) | length) == 0
@@ -281,10 +313,12 @@ def more($lim): if $lim > 0 and length > $lim then ["", "还有 \(length - $lim)
     | any($cand[]; .uses == null) as $nousage
     | (if $up then $up elif $days < $min then "使用统计只累计了 \(($days * 10 | floor) / 10) 天，不到 \($min) 天" elif $nousage then "有索引查不到使用次数" else null end) as $why
     | (if $why then [] else $unused end) as $drop
-    | {code: (if (($red | length) + ($drop | length) + ($invalid | length) + ($unsure | length)) > 0 then 1 elif $why or ($young | length) > 0 then 3 else 0 end),
+    | any($files[]; .partial) as $partial
+    | {code: (if (($red | length) + ($drop | length) + ($invalid | length) + ($unsure | length)) > 0 then 1 elif $why or $partial or ($young | length) > 0 then 3 else 0 end),
        out: (
         ["## 索引检查（\({mysql: "MySQL", mariadb: "MariaDB", pg: "PostgreSQL"}[$m.engine]) \($m.version | cell)）", "",
          "看了 \($idx | length) 个索引、\([$idx[] | [.schema, .table]] | unique | length) 张表、\($files | length) 个实例；使用统计：\(if $up then $up else "最短的一个实例累计 \(($days * 10 | floor) / 10) 天" end)。", ""]
+        + (if $partial then ["**可能只看到了一部分表**：导出用的账号没有整个库的 SELECT 权限（或权限来自角色，查不出来）。对一下上面的表数，对不上就换个账号重新导出。", ""] else [] end)
         + (if ($red | length) > 0 then
             ["### 重复或被覆盖的索引（\($red | length) 个）", "", "| 表 | 可以删 | 被谁顶替 | 关系 | 大小 | 表行数 |", "|---|---|---|---|---|---|"]
             + ($red | cap($lim) | map("| \(.a | tbl) | \(.a.index | tick) \(.a | cols | cell) | \(.b.index | tick) \(.b | cols | cell) | \(if (.a.keys | length) < (.b.keys | length) then "最左前缀" elif .a.keys == .b.keys and .a.include == .b.include then "完全重复" else "键列相同，后者更全" end) | \(.a.size | human) | \(.a | rowsof) |"))
@@ -298,7 +332,7 @@ def more($lim): if $lim > 0 and length > $lim then ["", "还有 \(length - $lim)
             + ($drop | cap($lim) | map("| \(tbl) | \(.index | tick) \(cols | cell) | \(.size | human) | \(rowsof) | \(if .expr and $m.engine == "pg" then "表达式索引还给优化器提供统计信息，删前后各看一次 EXPLAIN" else "—" end) |"))
             + ($drop | more($lim)) + [""]
             + (if $m.engine == "pg" then ["PostgreSQL 查不出索引是哪天建的：先到迁移记录里确认它建了不止 \($min) 天，刚建的当然还没人用。", ""]
-               else ["有人手工清空过 `performance_schema` 的统计表的话，这里看不出来（时长仍按启动时间算）：先问一声 DBA。", ""] end)
+               else ["有两种清零这里看不出来（时长仍按启动时间算）：手工清空过 `performance_schema` 的统计表，或给表改过名（MySQL 8 的 `RENAME TABLE`）。先问一声 DBA。", ""] end)
            else [] end)
         + (if ($invalid | length) > 0 then
             ["### 失效的索引（\($invalid | length) 个）", "", "多半是 `CREATE INDEX CONCURRENTLY` 中途失败留下的：查询用不上，写入照样要维护。先确认没有正在建的索引（`pg_stat_progress_create_index`），再删掉重建。分区表最上层的索引失效，是还有分区没挂上对应的索引，补上即可。", ""]
@@ -329,7 +363,8 @@ def more($lim): if $lim > 0 and length > $lim then ["", "还有 \(length - $lim)
                 elif $m.engine == "mariadb" then "ALTER TABLE \(.schema | qm).\(.table | qm) ALTER INDEX \(.index | qm) IGNORED;"
                 else "ALTER TABLE \(.schema | qm).\(.table | qm) ALTER INDEX \(.index | qm) INVISIBLE;" end))
             + ["```"]
-           elif ($invalid | length) == 0 and ($why | not) and ($young | length) == 0 and ($unsure | length) == 0 then ["没有发现重复、被覆盖或没用到的索引。"] else [] end))}
+            + ([$red[], $drop[]] | more($lim))
+           elif ($invalid | length) == 0 and ($why | not) and ($young | length) == 0 and ($unsure | length) == 0 and ($partial | not) then ["没有发现重复、被覆盖或没用到的索引。"] else [] end))}
   end
 JQEOF
 

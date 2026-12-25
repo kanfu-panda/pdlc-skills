@@ -718,7 +718,7 @@ PostgreSQL 嵌套循环的内层是全表扫描或关联条件里有 `OR`（外�
 
 **N+1 与循环逐条写入（应用自己的 SQL 日志）**：接口慢、单条 SQL 却都不慢时，多半是同一条语句被执行了几十上百次。
 打开应用自己打的 SQL 日志，把那个请求走一次，交给 `pdlc-sqllog.sh`（只读、不连库）。认 MyBatis（Spring Boot 格式和 `StdOutImpl`，含嵌套查询的 `====>`、REUSE / BATCH 执行器）、
-Hibernate 5 / 6（`org.hibernate.SQL` 加参数绑定行，或只开 `show-sql`、`format_sql`）、p6spy、Django、SQLAlchemy、GORM、sqlx（Rust）。
+Hibernate 5 / 6（`org.hibernate.SQL` 加参数绑定行，或只开 `show-sql`、`format_sql`）、p6spy、Django、SQLAlchemy、GORM、sqlx（Rust）；日志可以带 docker / Kubernetes 前缀，也可以是一行一条的 JSON。
 按指纹统计每条语句执行了几次，同一线程里换着参数连续执行 5 次以上的（`--min` 可调）点名：查询是 N+1，写入是循环逐条写；批量执行（addBatch、executemany）不算。
 日志里没有线程名时整份按一个线程看，多线程交错会打断连续段，输出里会注明；交错到语句和参数配不上时判「无法判定」，要在日志格式里加上线程名再采。
 日志没记参数（Hibernate 没开参数绑定、GORM 参数化、SQLAlchemy `hide_parameters`）照样能报，只是参数组数写「—」。`--sample <排名>` 把参数代回去，得到能直接 EXPLAIN 的原句（日志不记参数的 show-sql、sqlx 只能给带 `?` 的原句）。
@@ -744,7 +744,7 @@ mysql -N -B -r -h <主机> -u <用户> -p <库名> < q.sql > idx.json      # Pos
 
 支持 MySQL 5.7+、MariaDB 10.5+、PostgreSQL 12+。它列出三类：完全重复或是别人最左前缀的；统计满 30 天（`--min-days` 可调）使用次数仍是 0 的；PostgreSQL 里 `CONCURRENTLY` 中途失败留下的失效索引。
 主键、唯一索引、外键列上的索引不算「没用到」。几种容易误删的情况会判「无法判定」或单独说明：MySQL 加删索引会把那张表的统计清零（不能按实例启动时间算）、全文索引数据库不计数、
-从库上的查询不计入主库的次数、账号没有 `performance_schema` 权限。退出码 3 是「无法判定」，不是没问题。脚本只给建议和语句，不会去删。
+从库上的查询不计入主库的次数、账号没有 `performance_schema` 权限、导出被截断或中文列名变成 `?`。账号只看得到部分表时会提示。退出码 3 是「无法判定」，不是没问题。脚本只给建议和语句，不会去删。
 
 **死锁、长事务与锁等待**：接口偶发超时、日志里有死锁，单跑 SQL 却很快时，多半卡在锁上。`pdlc-locks.sh` 只读、不连库，认三种现场：
 MySQL 的 `SHOW ENGINE INNODB STATUS\G`（最近一次死锁 + ACTIVE 超过 10 秒的事务与锁等待，`--long-tx-sec` 可调）、`innodb_print_all_deadlocks`

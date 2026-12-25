@@ -58,7 +58,7 @@ detect() {
         { gsub(/\033\[[0-9;]*m/, "") }
         /=+>  ?Preparing: / || /=+> Parameters: / { h["mybatis"] = 1 }
         /(org\.hibernate|o\.h)\.SQL[] \t]*[:-] / || /^Hibernate: / || /binding parameter (\(|\[)[0-9]/ { h["hibernate"] = 1 }
-        /^[0-9]+\|[0-9]+\|(statement|batch|commit|rollback|result|resultset)\|/ { h["p6spy"] = 1 }
+        /(^|[ \t])[0-9]+\|[0-9]+\|(statement|batch|commit|rollback|result|resultset)\|/ { h["p6spy"] = 1 }
         /^\([0-9]+\.[0-9]+\) / || /django\.db\.backends.*\([0-9]+\.[0-9]+\) / { h["django"] = 1 }
         /sqlalchemy\.engine(\.base)?\.Engine[ :]/ { h["sqlalchemy"] = 1 }
         /^\[[0-9.]+ms\] \[rows:[-0-9]+\]/ { h["gorm"] = 1 }
@@ -67,13 +67,88 @@ detect() {
     ' "$1"
 }
 
+TMPD="$(mktemp -d "${TMPDIR:-/tmp}/pdlc-sqllog.XXXXXX")" || die "无法创建临时目录"
+trap 'rm -rf "$TMPD"' EXIT
+TMP="$TMPD/rows"
+
+# 去掉日志外壳，剩下应用自己打的那一行：BOM、docker compose / kubectl --prefix 的来源前缀（按来源拆开，几个容器交错时各算各的）、
+# CRI 前缀（切成几段的长行拼回来）、docker logs -t 的时间、docker json-file，以及一行一条的 JSON 日志（还原成「[线程] 级别 logger - 消息」）
+unwrap() {
+    local stamp=0
+    if ! grep '[^[:space:]]' "$1" | grep -qvE '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+(Z|[+-][0-9:]+) '; then stamp=1; fi
+    awk -v stamp="$stamp" '
+    function hexn(h,    i, v) { v = 0; h = tolower(h); for (i = 1; i <= length(h); i++) v = v * 16 + index("0123456789abcdef", substr(h, i, 1)) - 1; return v }
+    function utf8(n) {
+        if (n < 128) return sprintf("%c", n)
+        if (n < 2048) return sprintf("%c%c", 192 + int(n / 64), 128 + n % 64)
+        if (n < 65536) return sprintf("%c%c%c", 224 + int(n / 4096), 128 + int(n / 64) % 64, 128 + n % 64)
+        return sprintf("%c%c%c%c", 240 + int(n / 262144), 128 + int(n / 4096) % 64, 128 + int(n / 64) % 64, 128 + n % 64)
+    }
+    # 进来时 \\\\ 已换成 \001、\\" 换成 \002
+    function unesc(v,    o, i, n, m) {
+        gsub(/\\n/, "\n", v); gsub(/\\t/, "\t", v); gsub(/\\r/, "", v); gsub(/\\\//, "/", v); gsub(/\\[bf]/, " ", v)
+        o = ""
+        while (match(v, /\\u[0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]/)) {
+            n = hexn(substr(v, RSTART + 2, 4)); o = o substr(v, 1, RSTART - 1); v = substr(v, RSTART + 6)
+            if (n >= 55296 && n < 56320 && v ~ /^\\u[dD][c-fC-F]/) { m = hexn(substr(v, 3, 4)); n = 65536 + (n - 55296) * 1024 + m - 56320; v = substr(v, 7) }
+            o = o utf8(n)
+        }
+        v = o v; gsub(/\002/, "\"", v); gsub(/\001/, "\\", v)
+        return v
+    }
+    function put(src, s,    i, n, a) { n = split(s, a, "\n"); if (n == 0) { a[1] = ""; n = 1 }
+        if (!(src in N)) O[++m_] = src; for (i = 1; i <= n; i++) L[src, ++N[src]] = a[i] }
+    # 只取最外层、值是字符串的键
+    function json(src, s0,    s, q, n, i, k, v, V, d, x) {
+        s = s0; gsub(/[\001\002]/, " ", s); gsub(/\\\\/, "\001", s); gsub(/\\"/, "\002", s)
+        n = split(s, q, "\""); k = ""; d = 0
+        for (i = 1; i <= n; i++) {
+            if (i % 2) { x = q[i]; d += gsub(/[{[]/, "", x); x = q[i]; d -= gsub(/[]}]/, "", x); continue }
+            if (q[i + 1] ~ /^[ \t]*:/) { k = (d == 1) ? q[i] : ""; continue }
+            if (k != "" && q[i - 1] ~ /:[ \t]*$/ && !(k in V)) V[k] = q[i]
+            k = ""
+        }
+        if (("log" in V) && !("message" in V)) {
+            v = unesc(V["log"]); sub(/\n$/, "", v)
+            if (v ~ /^[ \t]*\{.*\}[ \t]*$/) json(src, v); else put(src, v)
+            return
+        }
+        v = ("message" in V) ? V["message"] : (("msg" in V) ? V["msg"] : "")
+        if (v == "") { put(src, s0); return }
+        x = ""; if ("thread_name" in V) x = V["thread_name"]; else if ("thread" in V) x = V["thread"]; else if ("threadName" in V) x = V["threadName"]
+        k = ""; if ("logger_name" in V) k = V["logger_name"]; else if ("logger" in V) k = V["logger"]; else if ("loggerName" in V) k = V["loggerName"]; else if ("name" in V) k = V["name"]
+        x = unesc(x); gsub(/[][]/, "", x)
+        put(src, (x == "" ? "" : "[" x "] ") "DEBUG " k (k ~ /^sqlalchemy/ ? " " : (k == "" ? "" : " - ")) unesc(v))
+    }
+    { sub(/^\357\273\277/, ""); s = $0; src = "" }
+    match(s, /^([A-Za-z0-9_.-]+ +\| |\[pod\/[^]]*\] )/) { src = substr(s, 1, RLENGTH); s = substr(s, RLENGTH + 1) }
+    s ~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[^ ]* (stdout|stderr) [FP] / {
+        sub(/^[^ ]* /, "", s); u = substr(s, 1, 6); p = substr(s, 8, 1); s = substr(s, 10)
+        if (p == "P") { P[src, u] = P[src, u] s; next }
+        s = P[src, u] s; P[src, u] = ""
+    }
+    stamp { sub(/^[^ ]+ /, "", s) }
+    { sub(/\r$/, "", s); if (s ~ /^[ \t]*\{.*\}[ \t]*$/ && index(s, "\":")) json(src, s); else put(src, s) }
+    END { for (i = 1; i <= m_; i++) { if (i > 1) print "\035"; for (j = 1; j <= N[O[i]]; j++) print L[O[i], j] } }' "$1"
+}
+# 有没有外壳：来源前缀要出现在语句行上才算（「INFO | 消息」是应用自己的格式）
+wrapped() {
+    head -c 3 "$1" | grep -q $'^\xef\xbb\xbf' && return 0
+    grep -qE '^[[:space:]]*\{.*":|^[0-9]{4}-[0-9]{2}-[0-9]{2}T[^ ]* (stdout|stderr) [FP] |^\[pod/' "$1" && return 0
+    grep -qE '^[A-Za-z0-9_.-]+ +\| .*(Preparing: |Parameters: |hibernate|o\.h\.|\|statement\||django\.db|^\([0-9.]+\) |sqlalchemy\.engine|\] \[rows:|db\.statement=)' "$1" && ! grep -qE '^(TRACE|DEBUG|INFO|WARN|WARNING|ERROR) +\| ' "$1" && return 0
+    ! grep '[^[:space:]]' "$1" | grep -qvE '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+(Z|[+-][0-9:]+) '
+}
+
 USE=""
 SEEN=""
+fno=0
 while IFS= read -r f; do
     [ -n "$f" ] || continue
     grep -q '[^[:space:]]' "$f" 2>/dev/null || { echo "pdlc-sqllog: 跳过空文件 ${f}" >&2; continue; }
+    fno=$((fno + 1)); u="$f"
+    if wrapped "$f"; then u="$TMPD/f$fno"; unwrap "$f" > "$u" || die "读不了文件：$f"; fi
     if [ "$FORMAT" = auto ]; then
-        k="$(detect "$f")"
+        k="$(detect "$u")"
         case "$k" in
             "") echo "pdlc-sqllog: 认不出 ${f} 是哪种 SQL 日志（${FORMATS} 都不像）；可用 --format 指定" >&2; exit 3 ;;
             *" "*) die "${f} 里同时有 ${k} 的日志行，同一次执行可能被记了两遍：用 --format 指定按哪种读" ;;
@@ -82,7 +157,7 @@ while IFS= read -r f; do
         [ "$(printf '%s' "$SEEN" | wc -w | tr -d ' ')" -le 1 ] || die "文件格式不一致（${SEEN# }）：不同格式的日志请分开汇总"
     fi
     USE="$USE
-$f"
+$u"
 done <<EOF
 $FILES
 EOF
@@ -103,12 +178,18 @@ read -r -d '' PARSE_AWK <<'AWK'
     BEGIN {
         SQ = "\047"; DQ = "\042"; BT = "`"; BS = "\\"
         NUMV = "^-?[0-9]+([.][0-9]+)?([eE][-+]?[0-9]+)?$|^(true|false|TRUE|FALSE)$"    # 数字或布尔：原样代回，不加引号
+        MBEND = "(^|, )null$|\\([A-Za-z_$][A-Za-z0-9_.$]*(\\[\\])?\\)$"
         lv["TRACE"] = lv["DEBUG"] = lv["INFO"] = lv["WARN"] = lv["WARNING"] = lv["ERROR"] = lv["FATAL"] = lv["CRITICAL"] = 1
     }
+    /^\036[01]$/ { hboth = substr($0, 2) + 0; hshn = hlgn = 0; next }
     { gsub(/\033\[[0-9;]*m/, ""); sub(/\r$/, "") }     # 去掉颜色码（GORM 默认、tracing）和 Windows 行尾
     $0 == "\035" {                                     # 文件分隔：先收尾上一个文件，状态不带到下一个文件
-        for (k in mpend) mbflush(k, 1)
+        mbwait(); for (k in mpend) mbflush(k, mbb[k])
         for (k in hpend) hbflush(k)
+        # 两路都开着时每次执行各记一条；show-sql 明显多出来，说明有一段时间只开了 show-sql，那一段没算进来
+        if (hboth && hshn > hlgn + 1) printf "S\tshow-sql 比 org.hibernate.SQL 多，多出的没算\n"
+        hshn = hlgn = 0; hbv = 0; fileno_++
+        printf "F\n"
         gmflush(); hcont = ""; for (k in sap) saflush(k, "-", "n", 0); sacont = 0
         if (djpend) printf "S\tDjango 语句没写完\n"; djpend = 0
         for (k in mcur) delete mcur[k]
@@ -121,6 +202,7 @@ read -r -d '' PARSE_AWK <<'AWK'
     # 像一条新日志记录的开头（日期、时刻、key=value、JSON、级别、syslog、Java 堆栈）：多行语句的续行遇到它就结束，
     # 免得把应用自己的日志拼进语句
     function logline(s) {
+        if (sqlkw(s)) return 0                          # 「AND ERROR IS NULL」不是 ERROR 级别的日志
         return s ~ /^\[?[0-9][0-9][0-9][0-9][-\/][0-9][0-9][-\/][0-9][0-9]/ || s ~ /^\[?[0-9][0-9]:[0-9][0-9]:[0-9][0-9]/ ||
             s ~ /^(time|ts|level|msg|t)=/ || s ~ /^\{"/ || s ~ /^\[?(TRACE|DEBUG|INFO|WARN|WARNING|ERROR|FATAL|CRITICAL)[] :\t]/ ||
             s ~ /^(\[[^]]*\][ \t]*)+(TRACE|DEBUG|INFO|WARN|WARNING|ERROR|FATAL|CRITICAL)[ :\t]/ ||
@@ -130,10 +212,34 @@ read -r -d '' PARSE_AWK <<'AWK'
             s ~ /^[a-z][A-Za-z0-9_]*([.][A-Za-z0-9_$]+)+(Exception|Error)(: |$)/
     }
     # 像 SQL 的续行：有缩进，或以 SQL 关键字 / 括号 / 逗号开头（GORM 用它区分多行语句和紧跟着打出来的程序输出）
-    function sqllike(s,    u) {
-        if (s ~ /^[ \t]/ || s ~ /^[(),;]/ || s ~ /^--/) return 1
-        u = toupper(s)
+    function sqllike(s) { return s ~ /^[ \t]/ || s ~ /^[(),;]/ || s ~ /^--/ || sqlkw(s) }
+    function sqlkw(s,    u) {
+        u = toupper(substr(s, 1, 24))
         return u ~ /^(SELECT|FROM|WHERE|AND|OR|JOIN|LEFT|RIGHT|INNER|OUTER|FULL|CROSS|NATURAL|ON|GROUP|ORDER|HAVING|LIMIT|OFFSET|FETCH|UNION|INTERSECT|EXCEPT|VALUES|SET|RETURNING|INSERT|UPDATE|DELETE|MERGE|REPLACE|WITH|AS|CASE|WHEN|THEN|ELSE|END|IN|NOT|EXISTS|INTO|USING|FOR|WINDOW|PARTITION|BY|ASC|DESC|NULLS|LATERAL|DISTINCT)([ \t(;,]|$)/
+    }
+    # ESCAPE \047\\\047（PostgreSQL、Oracle、SQL Server 的写法）：反斜杠在这里不是转义，按转义读会把后半句吞进字符串
+    function esclit(a, i,    j) {
+        if (a[i] != SQ || a[i + 1] != BS || a[i + 2] != SQ || a[i + 3] == SQ) return 0
+        j = i - 1; while (a[j] == " " || a[j] == "\n") j--
+        return tolower(a[j - 5] a[j - 4] a[j - 3] a[j - 2] a[j - 1] a[j]) == "escape"
+    }
+    # MyBatis、p6spy 打日志时把语句压成一行：-- 和 # 注释在哪里结束看不出来，后面很可能还有条件。
+    # 换成 \003 / \004（指纹里不当注释、后面的内容照留），并记下 CMT：这条不给原句
+    function unnl(s,    i, c, q, L, a) {
+        CMT = 0
+        if (!index(s, "--") && !index(s, "#")) return s
+        L = split(s, a, ""); q = ""; pbeg()
+        for (i = 1; i <= L; i++) {
+            c = a[i]
+            if (q != "") { pe(c); if (c == BS && q != BT) { pe(a[i + 1]); i++ } else if (c == q) q = ""; continue }
+            if (esclit(a, i)) { pe(c a[i + 1] a[i + 2]); i += 2; continue }
+            if (c == SQ || c == DQ || c == BT) { q = c; pe(c); continue }
+            if (c == "/" && a[i + 1] == "*") { while (i <= L && !(a[i] == "*" && a[i + 1] == "/" )) { pe(a[i]); i++ } pe("*/"); i++; continue }
+            if (c == "-" && a[i + 1] == "-") { pe("\003"); i++; CMT = 1; continue }
+            if (c == "#" && a[i + 1] !~ /[>-]/) { pe("\004"); CMT = 1; continue }
+            pe(c)
+        }
+        return pend()
     }
     # 占位符个数：引号外的 ? 与 $1 这类
     function phcount(s,    i, c, q, k, L, a) {
@@ -141,6 +247,7 @@ read -r -d '' PARSE_AWK <<'AWK'
         for (i = 1; i <= L; i++) {
             c = a[i]
             if (q != "") { if (c == BS && q != BT) i++; else if (c == q) q = ""; continue }
+            if (esclit(a, i)) { i += 2; continue }
             if (c == SQ || c == DQ || c == BT) { q = c; continue }
             if (c == "?" || (c == "$" && a[i + 1] ~ /[0-9]/)) k++
         }
@@ -166,15 +273,21 @@ read -r -d '' PARSE_AWK <<'AWK'
         tpl = trim(tpl); if (tpl == "") { printf "S\t语句为空\n"; return }
         printf "R\t%s\t%s\t%s\t%s\t%s\t%d\n", st, ms, enc(pk), enc(tpl), enc(trim(bd)), bat
     }
-    # 线程：前缀里最后一个方括号的内容（去空白；跳过空的和 INFO 这类级别）。没有就是空串，整份日志当一个线程
-    function thread(p,    t, r, c) {
-        r = ""
+    # 线程：前缀里最后一个方括号的内容（去空白；跳过空的、INFO 这类级别、traceId / spanId、键=值）。有长得像线程名的优先用它。
+    # 没有就是空串，整份日志当一个线程
+    function thread(p,    t, r, c, x) {
+        r = ""; t = ""
         while (match(p, /\[[^][]*\]/)) {
             c = trim(substr(p, RSTART + 1, RLENGTH - 2))
-            if (c != "" && !(toupper(c) in lv)) r = c
             p = substr(p, RSTART + RLENGTH)
+            if (c == "" || (toupper(c) in lv) || c ~ /=/) continue
+            if (length(c) >= 16 && c ~ /[0-9]/ && c ~ /^[0-9a-fA-F, :-]+$/) continue
+            if (c ~ /,.*[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]/) continue       # Sleuth 的 [应用,traceId,spanId]
+            x = tolower(c)
+            if (x ~ /^(main|mainthread)$|exec-[0-9]+$|thread|worker|pool-|^(nio|bio|apr|xnio|qtp|task|scheduling|reactor|virtual|dummy|grpc|kafka|lettuce|async)-?/) t = c
+            r = c
         }
-        return r
+        return (t != "") ? t : r
     }
     # 把语句里引号外的第 i 个 ? 换成 v[i]；个数对不上返回空串。引号里的反斜杠按转义算（与指纹同一套 MySQL 规则）
     function bindq(s, v, n,    i, c, q, k, L, a) {
@@ -182,6 +295,7 @@ read -r -d '' PARSE_AWK <<'AWK'
         for (i = 1; i <= L; i++) {
             c = a[i]
             if (q != "") { pe(c); if (c == BS && q != BT) { pe(a[i + 1]); i++ } else if (c == q) q = ""; continue }
+            if (esclit(a, i)) { pe(c a[i + 1] a[i + 2]); i += 2; continue }
             if (c == SQ || c == DQ || c == BT) { q = c; pe(c); continue }
             if (c == "?") { k++; if (k > n) return ""; pe(v[k]); continue }
             pe(c)
@@ -193,6 +307,7 @@ read -r -d '' PARSE_AWK <<'AWK'
         for (i = 1; i <= L; i++) {
             c = a[i]
             if (q != "") { if (c == BS && q != BT) i++; else if (c == q) q = ""; continue }
+            if (esclit(a, i)) { i += 2; continue }
             if (c == SQ || c == DQ || c == BT) { q = c; continue }
             if (c == "?") k++
         }
@@ -207,7 +322,7 @@ read -r -d '' PARSE_AWK <<'AWK'
     function mbparse(t,    n, m, i, x, ty, v) {
         n = 0; MSIG = ""
         gsub(/\([A-Za-z_$][A-Za-z0-9_.$]*\), /, "&\004", t)        # 每个「(类型), 」后面切一刀：一次扫描，不反复截串
-        m = split(t, mseg, "\004")
+        m = split(t, mseg, "[\004]")          # 写成正则：BSD awk 按单个字符切时会顺带在换行处切开
         for (i = 1; i <= m; i++) {
             x = mseg[i]
             while (x == "null" || substr(x, 1, 6) == "null, ") { mv[++n] = "NULL"; MSIG = MSIG "*,"; x = substr(x, 7) }
@@ -232,21 +347,38 @@ read -r -d '' PARSE_AWK <<'AWK'
     fmt == "mybatis" && match($0, /=+>  ?Preparing: /) {
         pre = substr($0, 1, RSTART - 1); a = substr($0, RSTART, RLENGTH); sql = substr($0, RSTART + RLENGTH)
         d = a; gsub(/[^=]/, "", d); st = thread(pre); k = st SUBSEP length(d)
-        mbflush(k, 1)                                    # 上一次 Parameters 之后没有 Total / Updates：addBatch（或执行出错）
+        mbwait(); mbflush(k, mbb[k])
         # 没有线程名、上一条 Preparing 还没等到参数又来一条：两个线程的语句交错了，后面谁配谁说不准
         if (st == "" && mfresh[k]) printf "X\tMyBatis 的两条语句交错\n"
         mcur[k] = sql; mfresh[k] = 1; mever[k] = 1
-        for (j_ = 1; j_ <= mnp[k]; j_++) if (mprep[k, j_] == sql) break
-        if (j_ > mnp[k]) { mnp[k] = j_; mprep[k, j_] = sql; msig[k, j_] = "" }
+        if ((fileno_, k, sql) in mpi) j_ = mpi[fileno_, k, sql]
+        else { j_ = ++mnp[k]; mpi[fileno_, k, sql] = j_; mprep[k, j_] = sql; msig[k, j_] = "" }
         mcix[k] = j_
         next
     }
     fmt == "mybatis" && match($0, /=+> Parameters: ?/) {
         pre = substr($0, 1, RSTART - 1); a = substr($0, RSTART, RLENGTH); p = substr($0, RSTART + RLENGTH)
         d = a; gsub(/[^=]/, "", d); st = thread(pre); k = st SUBSEP length(d)
-        mbflush(k, 1)
-        if (!(k in mcur)) { printf "S\t只有参数没有语句\n"; next }
+        mbwait()
         sub(/[ \t]+$/, "", p)
+        if (p != "" && p !~ MBEND) { mw = 1; mwk = k; mwst = st; mwn = 1; mwl[1] = p; next }     # 值里有换行：读到「(类型)」收尾的那一行为止
+        mbparam(k, st, p); next
+    }
+    fmt == "mybatis" && mw && !/<=+ +(Total|Updates): / {
+        if (logline($0) && $0 !~ /^\{"/) mbwait()
+        else { mwl[++mwn] = $0; if ($0 ~ MBEND) mbwait(); next }
+    }
+    function mbwait(    i, t) {
+        if (!mw) return
+        mw = 0; pbeg(); for (i = 1; i <= mwn; i++) pe((i > 1 ? "\n" : "") mwl[i]); t = pend(); sub(/[ \t]+$/, "", t)
+        mbparam(mwk, mwst, t)
+    }
+    function mbparam(k, st, p,    got, ci, nc, n, tp_, j_, was) {
+        # 批量（addBatch）只打一次 Preparing，后面跟着几组 Parameters、之间没有结果行；每次都重新 Preparing 的是逐条执行，
+        # 没有结果行只说明日志没采到（按 ==> 过滤过）或执行出错
+        was = (k in mpend) && !mfresh[k]
+        mbflush(k, was || mbb[k]); mbb[k] = was
+        if (!(k in mcur)) { printf "S\t只有参数没有语句\n"; return }
         NB = 0; MSIG = ""; got = (p == "") ? 0 : mbparse(p)
         if (mfresh[k]) ci = mcix[k]
         else if (mnp[k] == 1) ci = 1
@@ -255,16 +387,16 @@ read -r -d '' PARSE_AWK <<'AWK'
             ci = 0; nc = 0
             for (j_ = 1; j_ <= mnp[k]; j_++)
                 if (got >= 0 && qcount(mprep[k, j_]) == got && (msig[k, j_] == "" || sigok(msig[k, j_], MSIG))) { ci = j_; nc++ }
-            if (nc != 1) { printf "S\tREUSE 执行器交替执行几条语句，参数分不清属于哪条\n"; mskip[k] = 1; next }
+            if (nc != 1) { printf "S\tREUSE 执行器交替执行几条语句，参数分不清属于哪条\n"; mskip[k] = 1; return }
         }
         mfresh[k] = 0
         if (msig[k, ci] == "" && got >= 0) msig[k, ci] = MSIG
         tp_ = mprep[k, ci]; n = qcount(tp_)
-        mpend[k] = 1; mst[k] = st; mtpl[k] = tp_; mpk[k] = p
-        mbd[k] = (got == n && !NB) ? bindq(tp_, mv, n) : ""
-        next
+        mpend[k] = 1; mst[k] = st; mtpl[k] = unnl(tp_); mpk[k] = p
+        mbd[k] = (got == n && !NB && !CMT) ? bindq(tp_, mv, n) : ""
     }
     fmt == "mybatis" && match($0, /<=+ +(Total|Updates): /) {
+        if (mw) { a = $0; mbwait(); $0 = a; match($0, /<=+ +(Total|Updates): /) }
         pre = substr($0, 1, RSTART - 1); a = substr($0, RSTART, RLENGTH)
         d = a; gsub(/[^=]/, "", d); st = thread(pre); k = st SUBSEP length(d)
         if (mskip[k]) { delete mskip[k]; next }          # 上面没算的那次执行的结果行
@@ -285,21 +417,21 @@ read -r -d '' PARSE_AWK <<'AWK'
         if (!(st in hpend)) return
         n = qcount(htpl[st]); bd = ""; ph = index(htpl[st], "?")
         if (hn[st] > 0 && hn[st] == n && !hnb[st]) { for (i = 1; i <= n; i++) hv[i] = hval[st, i]; bd = bindq(htpl[st], hv, n) }
-        else if (hn[st] == 0 && !ph) bd = htpl[st]
+        else if (hn[st] == 0 && !ph && !hnb[st]) bd = htpl[st]
         # 有绑定行就用绑定的值区分参数；没有绑定行、语句里又有 ?（没开参数绑定日志）记 -：「没记参数」，不是「参数都相同」
         pk = (hshow || (hn[st] == 0 && ph)) ? "-" : (hn[st] > 0 ? hpk[st] : htpl[st])
         out(st, "-", pk, htpl[st], (hshow ? "" : bd), hbat[st])
         delete hpend[st]
     }
     function hbstart(st, sql, show) {
-        hbflush(st); hpend[st] = 1; htpl[st] = sql; hn[st] = 0; hpk[st] = ""; hbat[st] = 0; hnb[st] = 0; hshow = show; hcont = st; hcon = 1
+        hbflush(st); hbv = 0; hpend[st] = 1; htpl[st] = sql; hn[st] = 0; hpk[st] = ""; hbat[st] = 0; hnb[st] = 0; hshow = show; hcont = st; hcon = 1
     }
     fmt == "hibernate" && match($0, /(org\.hibernate|o\.h)\.SQL[] \t]*[:-] /) {
         pre = substr($0, 1, RSTART - 1); sql = substr($0, RSTART + RLENGTH)     # 先取出来：thread() 里的 match() 会改 RSTART
-        hbstart(thread(pre), sql, 0); next
+        hlgn++; hbstart(thread(pre), sql, 0); next
     }
     # show-sql 与 org.hibernate.SQL 同时开着时每次执行记两遍：只认 org.hibernate.SQL 那一路（hboth 由外面按文件内容给）
-    fmt == "hibernate" && /^Hibernate: / { if (hboth) { hcon = 0; next } hbstart("", substr($0, 12), 1); next }
+    fmt == "hibernate" && /^Hibernate: / { if (hboth) { hshn++; hcon = 0; next } hbstart("", substr($0, 12), 1); next }
     fmt == "hibernate" && match($0, /binding parameter (\([0-9]+:[A-Za-z_]+\) <- \[|\[[0-9]+\] as \[[A-Za-z_]+\] - \[)/) {
         hcon = 0
         pre = substr($0, 1, RSTART - 1); b = substr($0, RSTART + 18, RLENGTH - 18); v = substr($0, RSTART + RLENGTH)
@@ -312,20 +444,33 @@ read -r -d '' PARSE_AWK <<'AWK'
             t_ = htpl[st]; hbat[st] = 1; hbflush(st); hbstart(st, t_, 0); hbat[st] = 1
         }
         NB = 0; hval[st, ix] = (v == "null") ? "NULL" : ((hbtype(ty) && v ~ NUMV) ? v : sqlstr(v))    # 枚举存成 TINYINT 时值是名字，要加引号
-        if (NB || vml) hnb[st] = 1
+        if (NB || vml || toupper(ty) ~ /BINARY|BLOB|ARRAY|OTHER|STRUCT|VECTOR|OBJECT|SQLXML|JSON/) hnb[st] = 1     # 二进制、数组打出来的是 toString，不是能写进 SQL 的值
         if (ix > hn[st]) hn[st] = ix
         hpk[st] = hpk[st] ix "=" v "\003"
+        hbv = 1; hbst = st; hbm = vml
         next
+    }
+    # 绑定行后面跟着不像日志的行：值里有换行（第一行可能正好以 ] 结尾），这条不代回
+    fmt == "hibernate" && hbv {
+        if ($0 !~ /^[ \t]*$/ && !logline($0) && (hbst in hpend)) { hnb[hbst] = 1; if (hbm) hpk[hbst] = hpk[hbst] $0 "\003"; next }
+        hbv = 0
     }
     # 多行语句：show-sql + format_sql 的续行有缩进；native query 的续行不像一条新日志（见 logline）
     fmt == "hibernate" && hcon {
         if ($0 ~ /^[ \t]*$/) next                       # 空行不拼进语句，也不打断续行
-        if (!logline($0) && (!hshow || $0 ~ /^[ \t]/) && (hcont in hpend)) { htpl[hcont] = htpl[hcont] "\n" $0; next }
+        if (!logline($0) && (!hshow || $0 ~ /^[ \t]/) && (hcont in hpend)) {
+            # 顶格、又不像 SQL，而上一行已经是说得通的结尾：多半是程序自己打印的东西。拿不准语句是不是完整，不给原句
+            if (!sqllike($0) && toupper(htpl[hcont]) !~ /([,(=<>+*\/|-]|(^|[ \t\n(])(SELECT|DISTINCT|FROM|WHERE|AND|OR|ON|BY|SET|VALUES|IN|AS|JOIN|LIKE|BETWEEN|NOT|INTO|UPDATE|CASE|WHEN|THEN|ELSE|UNION|ALL|WITH))[ \t]*$/) { hnb[hcont] = 1; hcon = 0; next }
+            htpl[hcont] = htpl[hcont] "\n" $0; next
+        }
         hcon = 0
     }
     # ---------- p6spy ----------
+    function p6norm(s) { gsub(/\047[^\047]*\047|-?[0-9.]+|null|NULL|true|false/, "?", s); gsub(/\?+/, "?", s); return s }
     # 默认单行格式：时间|耗时ms|类别|connection N|url|带 ? 的语句|代入参数的语句。语句里也可能有 |，按两半指纹相同来切
-    fmt == "p6spy" && /^[0-9]+\|[0-9]+\|[a-z]+\|/ {
+    # 走 SLF4J 时前面还有应用自己的日志前缀，线程名从那里取
+    fmt == "p6spy" && match($0, /(^|[ \t])[0-9]+\|[0-9]+\|[a-z]+\|/) {
+        pre = substr($0, 1, RSTART - 1); $0 = substr($0, RSTART); sub(/^[ \t]/, ""); st = thread(pre)
         n_ = split($0, pf, "|")
         cat_ = pf[3]
         if (cat_ != "statement" && cat_ != "batch") next
@@ -336,12 +481,13 @@ read -r -d '' PARSE_AWK <<'AWK'
             for (i = 1; i <= m_; i++) {                   # 第 i 个 | 处切开
                 l_ = ""; r_ = ""
                 for (j = 6; j <= n_; j++) { if (j - 6 < i) l_ = l_ (j > 6 ? "|" : "") pf[j]; else r_ = r_ (j - 6 > i ? "|" : "") pf[j] }
-                cl_ = l_; cr_ = r_; gsub(/'[^']*'|[0-9]+/, "?", cl_); gsub(/'[^']*'|[0-9]+/, "?", cr_)
+                cl_ = p6norm(l_); cr_ = p6norm(r_)
                 if (cl_ == cr_) { tp = l_; bd = r_; break }
             }
             if (tp == "") { printf "S\tp6spy 行切不开\n"; next }
         }
-        out("", pf[2], bd, tp, bd, cat_ == "batch")        # 没有线程名；connection N 不能当线程用：P6DataSource 包在连接池外层时每取一次连接换一个编号
+        pk = bd; tp = unnl(tp); if (CMT) bd = ""
+        out(st, pf[2], pk, tp, bd, cat_ == "batch")        # 没有线程名；connection N 不能当线程用：P6DataSource 包在连接池外层时每取一次连接换一个编号
         next
     }
     # ---------- GORM ----------
@@ -350,12 +496,27 @@ read -r -d '' PARSE_AWK <<'AWK'
     # 开了 ParameterizedQueries 时语句里是 ?、不带参数：参数键记 -
     function gmflush() { if (gpend) { if (phcount(gsql) > 0) out("", gms, "-", gsql, "", 0); else out("", gms, gsql, gsql, gsql, 0) } gpend = 0 }
     fmt == "gorm" && match($0, /^\[[0-9.]+ms\] \[rows:[-0-9]+\] ?/) {
-        gmflush(); gms = substr($0, 2); sub(/ms\].*/, "", gms); gsql = substr($0, RLENGTH + 1); gpend = 1; gblank = 0; next
+        gmflush(); gms = substr($0, 2); sub(/ms\].*/, "", gms); gsql = substr($0, RLENGTH + 1); gpend = 1; gblank = 0
+        gq1 = quoted(gsql, "", 1); gq2 = quoted(gsql, "", 0); next
     }
     # 续行要像 SQL（缩进、关键字开头）；空行、新日志、不像 SQL 的程序输出都结束这条语句
+    # 字符串值里的换行：引号还没闭合，后面的行不管像不像 SQL 都是这条语句的。反斜杠算不算转义两种读法都没闭合才算
+    function quoted(s, q, esc,    i, c, L, a) {
+        L = split(s, a, "")
+        for (i = 1; i <= L; i++) {
+            c = a[i]
+            if (q != "") { if (esc && c == BS && q != BT) i++; else if (c == q) q = ""; continue }
+            if (c == SQ || c == DQ || c == BT) q = c
+        }
+        return q
+    }
+    fmt == "gorm" && gpend && gq1 != "" && gq2 != "" {
+        if (logline($0)) { printf "S\tGORM 语句里的字符串没有闭合\n"; gpend = 0; next }
+        gsql = gsql "\n" $0; gq1 = quoted($0, gq1, 1); gq2 = quoted($0, gq2, 0); next
+    }
     fmt == "gorm" && gpend {
         if ($0 ~ /^[ \t\r]*$/) { gmflush(); gblank = 1; next }
-        if (!logline($0) && sqllike($0)) { gsql = gsql "\n" $0; next }
+        if (!logline($0) && sqllike($0)) { gsql = gsql "\n" $0; gq1 = quoted($0, "", 1); gq2 = quoted($0, "", 0); next }
         gmflush()
     }
     fmt == "gorm" && gblank {
@@ -502,10 +663,10 @@ read -r -d '' PARSE_AWK <<'AWK'
     }
     fmt == "sqlalchemy" && match($0, /sqlalchemy\.engine(\.base)?\.Engine[ :]/) {
         pre = substr($0, 1, RSTART + RLENGTH - 1); m = substr($0, RSTART + RLENGTH)
-        while (match(m, /^\[[^]]*\] /) && m !~ /^\[(generated in|cached since|raw sql|insertmanyvalues|no key|dialect)/) { pre = pre substr(m, 1, RLENGTH); m = substr(m, RLENGTH + 1) }
+        while (match(m, /^\[[^]]*\] /) && m !~ /^\[(generated in|cached since|caching disabled|raw sql|insertmanyvalues|no key|dialect)/) { pre = pre substr(m, 1, RLENGTH); m = substr(m, RLENGTH + 1) }
         st = thread(pre); sacont = 0
         if (m ~ /^(Row|Col) [(\[]/) next
-        if (match(m, /^\[(generated in|cached since|raw sql|insertmanyvalues|no key|dialect)[^]]*\] /)) {
+        if (match(m, /^\[(generated in|cached since|caching disabled|raw sql|insertmanyvalues|no key|dialect)[^]]*\] /)) {
             hd = substr(m, 1, RLENGTH); p = substr(m, RLENGTH + 1)
             if (!(st in sap)) { printf "%s\t只有参数没有语句\n", (st == "" ? "X" : "S"); next }
             hid = (p ~ /^\[SQL parameters hidden/)          # hide_parameters=True：没记参数
@@ -552,7 +713,7 @@ read -r -d '' PARSE_AWK <<'AWK'
         if ($0 ~ /; args=/) djflush()
         next
     }
-    END { for (k in mpend) mbflush(k, 1); for (k in hpend) hbflush(k); gmflush(); for (k in sap) saflush(k, "-", "n", 0) }
+    END { mbwait(); for (k in mpend) mbflush(k, mbb[k]); for (k in hpend) hbflush(k); gmflush(); for (k in sap) saflush(k, "-", "n", 0) }
 AWK
 
 read -r -d '' AGG_AWK <<'AWK'
@@ -611,6 +772,7 @@ read -r -d '' AGG_AWK <<'AWK'
             if (c == " " || c == "\t" || c == "\n" || c == "\r") { if (!ws) { emit(" "); ws = 1 } i++; continue }
             pw = ws; ws = 0
             if (c == SQ) {
+                if (ch[i + 1] == BS && ch[i + 2] == SQ && ch[i + 3] != SQ && lastw == "escape") { emit("?"); lastc = "?"; estr = 0; i += 3; continue }    # ESCAPE \047\\\047
                 esc = (fmt == "mysql") || estr; estr = 0
                 i = strend(i, SQ, esc) + 1; emit("?"); lastc = "?"; continue
             }
@@ -633,7 +795,7 @@ read -r -d '' AGG_AWK <<'AWK'
                 if (!pw) emit(" "); ws = 1; i = j; continue
             }
             if (c == "*" && hint && ch[i + 1] == "/") { emit("*/"); hint = 0; lastc = "/"; i += 2; continue }
-            if ((c == "-" && ch[i + 1] == "-" && (fmt == "pg" || ch[i + 2] == "" || ch[i + 2] == " " || ch[i + 2] == "\t" || ch[i + 2] == "\n" || ch[i + 2] == "\r")) || (c == "#" && fmt == "mysql")) {
+            if ((c == "-" && ch[i + 1] == "-" && (fmt == "pg" || ch[i + 2] == "" || ch[i + 2] == " " || ch[i + 2] == "\t" || ch[i + 2] == "\n" || ch[i + 2] == "\r")) || (c == "#" && fmt == "mysql" && ch[i + 1] !~ /[>-]/)) {
                 j = i + 1
                 while (j <= nn && ch[j] != "\n") j++
                 k = j; while (k <= nn && (ch[k] == " " || ch[k] == "\t" || ch[k] == "\n" || ch[k] == "\r")) k++
@@ -660,7 +822,12 @@ read -r -d '' AGG_AWK <<'AWK'
                 j = i; w = ""
                 while (isid(ch[j]) || ch[j] == "$") { w = w ch[j]; j++ }
                 if (fmt == "pg" && (w == "E" || w == "e") && ch[j] == SQ) estr = 1
-                emit(w); lastc = ch[j - 1]; i = j; continue
+                emit(w); lastw = tolower(w); lastc = ch[j - 1]; i = j; continue
+            }
+            # Python 的 %(名字)s：和 ? 一样是占位符，IN 列表里每个元素名字不同
+            if (c == "%" && ch[i + 1] == "(") {
+                j = i + 2; while (j <= nn && isid(ch[j])) j++
+                if (j > i + 2 && ch[j] == ")" && ch[j + 1] == "s") { emit("?"); lastc = "?"; i = j + 2; continue }
             }
             if (c == "$") {
                 if (ch[i + 1] in dig) { j = i + 1; while (ch[j] in dig) j++; emit("?"); lastc = "?"; i = j; continue }
@@ -681,7 +848,9 @@ read -r -d '' AGG_AWK <<'AWK'
         }
         if (ob != "") op[++on] = ob
         s = tolower(joinall(op, on))
-        gsub(/ in \( *\?( *, *\?)* *\)/, " in (?+)", s)       # IN (?, ?, ?) → in (?+)，个数不同算同一条；函数参数不动
+        if (index(s, "\003")) gsub(/\003/, "--", s)
+        if (index(s, "\004")) gsub(/\004/, "#", s)
+        gsub(/ in *\( *\?(::[a-z_][a-z0-9_]*(\(\?\))?)?( *, *\?(::[a-z_][a-z0-9_]*(\(\?\))?)?)* *\)/, " in (?+)", s)       # IN (?, ?, ?) → in (?+)，个数不同算同一条；函数参数不动
         if (match(s, / values *\(/)) {                         # 批量插入 VALUES (…), (…) 只留第一组，行数不同算同一条
             head = substr(s, 1, RSTART + RLENGTH - 1); tail = substr(s, RSTART + RLENGTH)
             while (gsub(/\) *, *\([^()]*\)/, ")", tail) > 0) ;   # 每轮删掉隔一组，轮数是对数级
@@ -720,7 +889,7 @@ read -r -d '' AGG_AWK <<'AWK'
             }
             else if (c == SQ) {
                 esc = (mode == 1) || (tok == "e" && (ch[i - 1] == "e" || ch[i - 1] == "E"))
-                j = strend(i, SQ, esc); prev = tok; tok = SQ
+                j = (tok == "escape" && ch[i + 1] == BS && ch[i + 2] == SQ && ch[i + 3] != SQ) ? i + 2 : strend(i, SQ, esc); prev = tok; tok = SQ
             }
             else if (c == BT) { j = strend(i, BT, 0); prev = tok; tok = BT }
             else if (isid(c)) {
@@ -755,9 +924,13 @@ read -r -d '' AGG_AWK <<'AWK'
     }
     function closeb(k, f) {
         if (!(k in blen)) return
-        if (blen[k] > maxb[f] || (blen[k] == maxb[f] && bpd[k] > maxbp[f])) { maxb[f] = blen[k]; maxbp[f] = bpd[k]; maxbst[f] = bst[k] }
-        delete blen[k]
+        # 参数各不相同的段优先：后面有一段更长、但参数都相同的，不能把它盖掉
+        cl = (blen[k] >= MIN && (bno[k] || bpd[k] >= 2)) ? 1 : 0
+        if (cl > maxc[f] || (cl == maxc[f] && (blen[k] > maxb[f] || (blen[k] == maxb[f] && bpd[k] > maxbp[f])))) { maxc[f] = cl; maxb[f] = blen[k]; maxbp[f] = bpd[k]; maxbst[f] = bst[k] }
+        delete blen[k]; delete bno[k]
     }
+    # 换文件（或换容器）：线程同名也不是同一个线程，连续段不跨过去
+    $1 == "F" { for (k in blen) { split(k, a_, SUBSEP); closeb(k, a_[2]) } next }
     $1 == "S" { skip[$2]++; nskip++; next }
     $1 == "X" { amb[$2]++; namb++; next }
     $1 == "R" {
@@ -780,10 +953,10 @@ read -r -d '' AGG_AWK <<'AWK'
         # 连续段：同一线程里，两次执行之间隔着不超过 GAP 条别的语句
         idx[st]++; i = idx[st]; k = st SUBSEP f
         if ((k in blen) && i - last[k] <= GAP + 1) {
-            blen[k]++
+            blen[k]++; if (pk == "-") bno[k] = 1
             if (pk != "-" && !((k, bid[k], pk) in bp)) { bp[k, bid[k], pk] = 1; bpd[k]++ }
         } else {
-            closeb(k, f); bid[k]++; blen[k] = 1; bst[k] = st
+            closeb(k, f); bid[k]++; blen[k] = 1; bst[k] = st; if (pk == "-") bno[k] = 1
             bpd[k] = (pk == "-") ? 0 : 1; if (pk != "-") bp[k, bid[k], pk] = 1
         }
         last[k] = i
@@ -792,7 +965,7 @@ read -r -d '' AGG_AWK <<'AWK'
         for (k in blen) { split(k, a_, SUBSEP); closeb(k, a_[2]) }
         for (f in cnt) {
             s = 0
-            if (maxb[f] >= MIN) s = (pku[f] || maxbp[f] >= 2) ? 1 : 2
+            if (maxb[f] >= MIN) s = maxc[f] ? 1 : 2
             printf "A\t%d\t%s\t%s\t%d\t%s\t%s\t%s\t%s\t%s\t%d\t%d\n", cnt[f], f, (pku[f] ? "-" : pdist[f]), maxb[f], (pku[f] ? "-" : maxbp[f]), maxbst[f], (hasms[f] ? sprintf("%.3f", tms[f]) : "-"), samp[f], tsamp[f], nbat[f], s
         }
         why = ""
@@ -803,16 +976,13 @@ read -r -d '' AGG_AWK <<'AWK'
     }
 AWK
 
-TMP="$(mktemp "${TMPDIR:-/tmp}/pdlc-sqllog.XXXXXX")" || die "无法创建临时文件"
-trap 'rm -f "$TMP" "$TMP.agg"' EXIT
-# show-sql 与 org.hibernate.SQL 同时开着（同一次执行记两遍）：只认 org.hibernate.SQL
-HBOTH=0
-if [ "$FORMAT" = hibernate ]; then
-    printf '%s\n' "$FILES" | sed '/^$/d' | while IFS= read -r f; do cat "$f"; done \
-        | awk '/^Hibernate: / { s = 1 } /(org\.hibernate|o\.h)\.SQL[] \t]*[:-] / { o = 1 } END { exit !(s && o) }' && HBOTH=1
-fi
-printf '%s\n' "$FILES" | sed '/^$/d' | while IFS= read -r f; do cat "$f"; echo; printf '\035\n'; done \
-    | awk -v fmt="$FORMAT" -v hboth="$HBOTH" "$PARSE_AWK" > "$TMP"
+# show-sql 与 org.hibernate.SQL 同时开着（同一次执行记两遍）：只认 org.hibernate.SQL。逐个文件判断，写在 \036 开头的行里交给解析
+printf '%s\n' "$FILES" | sed '/^$/d' | while IFS= read -r f; do
+    if [ "$FORMAT" = hibernate ]; then
+        awk '/^Hibernate: / { s = 1 } /(org\.hibernate|o\.h)\.SQL[] \t]*[:-] / { o = 1 } END { printf "\036%d\n", (s && o) }' "$f"
+    fi
+    cat "$f"; echo; printf '\035\n'
+done | awk -v fmt="$FORMAT" "$PARSE_AWK" > "$TMP"
 awk -v MIN="$MIN" "$AGG_AWK" "$TMP" > "$TMP.agg"
 
 meta="$(grep '^M' "$TMP.agg")"
@@ -846,10 +1016,12 @@ if [ -n "$SAMPLE" ]; then
         s="$(printf '%s' "$row" | cut -f9)"
         case "$s" in
             *" characters truncated ... "*) echo "pdlc-sqllog: 这条语句在日志里就被截断了（SQLAlchemy 会截断长语句），没法还原成完整原句：到代码里找到这条语句再 EXPLAIN" >&2 ;;
+            *$'\003'*|*$'\004'*) echo "pdlc-sqllog: 语句里有 -- 或 # 注释，而日志把它压成了一行，注释到哪里结束看不出来：下面这句不能直接跑，到代码里找原句再 EXPLAIN" >&2 ;;
             *) echo "pdlc-sqllog: 这条语句的参数没记在日志里（或认不出），下面是带占位符的原句：把 ? / %s 换成真实值再 EXPLAIN" >&2 ;;
         esac
     fi
-    printf '%s' "$s" | tr '\001\002' '\n\t' | sed -e '$s/[[:space:];]*$//'
+    case "$s" in *\\*) echo "pdlc-sqllog: 原句里有反斜杠：MySQL 当转义符、PostgreSQL 当普通字符，日志不一定转义过，跑 EXPLAIN 前先核对" >&2 ;; esac
+    printf '%s' "$s" | tr '\001\002' '\n\t' | sed -e $'s/\003/--/g' -e $'s/\004/#/g' | sed -e '$s/[[:space:];]*$//'
     echo ";"
     exit 0
 fi
@@ -859,20 +1031,24 @@ echo "SQL 日志汇总（${FORMAT} 格式）：共 ${n} 次执行，归并为 ${
 echo ""
 echo "| 排名 | 次数 | 参数组数 | 最长连续 | 总耗时 ms | 指纹 |"
 echo "|---:|---:|---:|---:|---:|---|"
-head -n "$TOP" "$TMP" | awk -F '\t' '{
-    fp = $2; gsub(/\|/, "\\|", fp)
-    if (length(fp) > 160) fp = substr(fp, 1, 157) "…"
-    printf "| %d | %s | %s | %s | %s | `%s` |\n", NR, $1, ($3 == "-" ? "—" : $3), $4, ($7 == "-" ? "—" : $7), fp
+# shellcheck disable=SC2016  # awk 程序，不展开
+# 指纹里有反引号时用两个反引号包；截断不切开汉字（按字节算长度，\200～\277 是一个字的后半截）
+FP_AWK='
+    function cutfp(s, n) { if (length(s) <= n) return s; n -= 3; while (n > 0 && substr(s, n + 1, 1) >= "\200" && substr(s, n + 1, 1) < "\300") n--; return substr(s, 1, n) "…" }
+    function tickfp(s, n) { gsub(/\|/, "\\|", s); s = cutfp(s, n); return index(s, "`") ? "`` " s " ``" : "`" s "`" }
+'
+head -n "$TOP" "$TMP" | awk -F '\t' "$FP_AWK"'{
+    fp = tickfp($2, 160)
+    printf "| %d | %s | %s | %s | %s | %s |\n", NR, $1, ($3 == "-" ? "—" : $3), $4, ($7 == "-" ? "—" : $7), fp
 }'
-notes="$(awk -F '\t' -v MIN="$MIN" '
-    function short(s) { gsub(/\|/, "\\|", s); return (length(s) > 100) ? substr(s, 1, 97) "…" : s }
+notes="$(awk -F '\t' -v MIN="$MIN" "$FP_AWK"'
     function where(t) { return (t == "") ? "" : "在线程 " t " 里" }
     $11 == 1 {
         par = ($5 == "-") ? "日志没记参数" : "参数 " $5 " 组"
         if ($2 ~ /^(select|with|show)/)
-            printf "- ⚠️ N+1 嫌疑：排名 %d %s连续执行了 %d 次，%s（`%s`）。先查列表、再逐行查关联就是这个样子：改成一次批量取（IN (…) / JOIN / ORM 预加载），并补 SQL 条数断言测试\n", NR, where($6), $4, par, short($2)
+            printf "- ⚠️ N+1 嫌疑：排名 %d %s连续执行了 %d 次，%s（%s）。先查列表、再逐行查关联就是这个样子：改成一次批量取（IN (…) / JOIN / ORM 预加载），并补 SQL 条数断言测试\n", NR, where($6), $4, par, tickfp($2, 100)
         else
-            printf "- ⚠️ 循环逐条写入：排名 %d %s连续执行了 %d 次，%s（`%s`）。改成批量写（JDBC batch、多行 VALUES、executemany）\n", NR, where($6), $4, par, short($2)
+            printf "- ⚠️ 循环逐条写入：排名 %d %s连续执行了 %d 次，%s（%s）。改成批量写（JDBC batch、多行 VALUES、executemany）\n", NR, where($6), $4, par, tickfp($2, 100)
         sus++
     }
     $11 == 2 { printf "- 提示：排名 %d %s用同一组参数连续执行了 %d 次——同一份数据反复读写，看这次请求里能不能复用结果\n", NR, where($6), $4 }

@@ -147,6 +147,7 @@ records() {
             if (c == " " || c == "\t" || c == "\n" || c == "\r") { if (!ws) { emit(" "); ws = 1 } i++; continue }
             pw = ws; ws = 0
             if (c == SQ) {
+                if (ch[i + 1] == BS && ch[i + 2] == SQ && ch[i + 3] != SQ && lastw == "escape") { emit("?"); lastc = "?"; estr = 0; i += 3; continue }    # ESCAPE \047\\\047
                 esc = (fmt == "mysql") || estr; estr = 0
                 i = strend(i, SQ, esc) + 1; emit("?"); lastc = "?"; continue
             }
@@ -169,7 +170,7 @@ records() {
                 if (!pw) emit(" "); ws = 1; i = j; continue
             }
             if (c == "*" && hint && ch[i + 1] == "/") { emit("*/"); hint = 0; lastc = "/"; i += 2; continue }
-            if ((c == "-" && ch[i + 1] == "-" && (fmt == "pg" || ch[i + 2] == "" || ch[i + 2] == " " || ch[i + 2] == "\t" || ch[i + 2] == "\n" || ch[i + 2] == "\r")) || (c == "#" && fmt == "mysql")) {
+            if ((c == "-" && ch[i + 1] == "-" && (fmt == "pg" || ch[i + 2] == "" || ch[i + 2] == " " || ch[i + 2] == "\t" || ch[i + 2] == "\n" || ch[i + 2] == "\r")) || (c == "#" && fmt == "mysql" && ch[i + 1] !~ /[>-]/)) {
                 j = i + 1
                 while (j <= nn && ch[j] != "\n") j++
                 k = j; while (k <= nn && (ch[k] == " " || ch[k] == "\t" || ch[k] == "\n" || ch[k] == "\r")) k++
@@ -196,7 +197,12 @@ records() {
                 j = i; w = ""
                 while (isid(ch[j]) || ch[j] == "$") { w = w ch[j]; j++ }
                 if (fmt == "pg" && (w == "E" || w == "e") && ch[j] == SQ) estr = 1
-                emit(w); lastc = ch[j - 1]; i = j; continue
+                emit(w); lastw = tolower(w); lastc = ch[j - 1]; i = j; continue
+            }
+            # Python 的 %(名字)s：和 ? 一样是占位符，IN 列表里每个元素名字不同
+            if (c == "%" && ch[i + 1] == "(") {
+                j = i + 2; while (j <= nn && isid(ch[j])) j++
+                if (j > i + 2 && ch[j] == ")" && ch[j + 1] == "s") { emit("?"); lastc = "?"; i = j + 2; continue }
             }
             if (c == "$") {
                 if (ch[i + 1] in dig) { j = i + 1; while (ch[j] in dig) j++; emit("?"); lastc = "?"; i = j; continue }
@@ -217,7 +223,9 @@ records() {
         }
         if (ob != "") op[++on] = ob
         s = tolower(joinall(op, on))
-        gsub(/ in \( *\?( *, *\?)* *\)/, " in (?+)", s)       # IN (?, ?, ?) → in (?+)，个数不同算同一条；函数参数不动
+        if (index(s, "\003")) gsub(/\003/, "--", s)
+        if (index(s, "\004")) gsub(/\004/, "#", s)
+        gsub(/ in *\( *\?(::[a-z_][a-z0-9_]*(\(\?\))?)?( *, *\?(::[a-z_][a-z0-9_]*(\(\?\))?)?)* *\)/, " in (?+)", s)       # IN (?, ?, ?) → in (?+)，个数不同算同一条；函数参数不动
         if (match(s, / values *\(/)) {                         # 批量插入 VALUES (…), (…) 只留第一组，行数不同算同一条
             head = substr(s, 1, RSTART + RLENGTH - 1); tail = substr(s, RSTART + RLENGTH)
             while (gsub(/\) *, *\([^()]*\)/, ")", tail) > 0) ;   # 每轮删掉隔一组，轮数是对数级

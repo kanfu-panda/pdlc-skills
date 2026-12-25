@@ -54,12 +54,19 @@ TMP="$(mktemp -d "${TMPDIR:-/tmp}/pdlc-stacktrace.XXXXXX")" || die "无法创建
 trap 'rm -rf "$TMP"' EXIT
 
 : > "$TMP/in"
+SRC_RE='[A-Za-z0-9_.-]+ +[|] |[[]pod/[^]]*[]] '
 for f in "${FILES[@]}"; do
-    if [ "$f" = "-" ]; then cat >> "$TMP/in" || die "读不了标准输入"
+    if [ "$f" = "-" ]; then cat > "$TMP/one" || die "读不了标准输入"
     else
         [ -f "$f" ] && [ -r "$f" ] || die "读不了文件：$f"
-        case "$f" in *.gz) gzip -dc -- "$f" >> "$TMP/in" 2>/dev/null || die "解压失败：$f" ;; *) cat -- "$f" >> "$TMP/in" || die "读不了文件：$f" ;; esac
+        case "$f" in *.gz) gzip -dc -- "$f" > "$TMP/one" 2>/dev/null || die "解压失败：$f" ;; *) cat -- "$f" > "$TMP/one" || die "读不了文件：$f" ;; esac
     fi
+    # docker compose、kubectl --prefix 把几个容器的输出交错在一起：按来源拆开再读，否则一个容器的栈帧会接到另一个的异常头上。
+    # 只在栈帧行自己也带来源前缀时才拆：「INFO | 消息」这种应用自己写的格式，栈帧行没有前缀，拆了反而断开
+    if grep -Eq "^(${SRC_RE})([[:space:]]+(at [^ ]|File \"|[^ ]+\\.go:[0-9])|thread ')" "$TMP/one"; then
+        awk -v re="^(${SRC_RE})" '{ k = match($0, re) ? substr($0, 1, RLENGTH) : ""; if (!(k in N)) O[++m] = k; L[k, ++N[k]] = $0 }
+            END { for (i = 1; i <= m; i++) { for (j = 1; j <= N[O[i]]; j++) print L[O[i], j]; print "" } }' "$TMP/one" >> "$TMP/in"
+    else cat "$TMP/one" >> "$TMP/in"; fi
     # 两份日志的首尾不能连成一条
     printf '\n' >> "$TMP/in"
 done
@@ -85,7 +92,7 @@ TSP=0
 if grep -Eq '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[^ ]+ [^ ]+ [^ ]+: ?[[:space:]]+(at [^ ]|File ")' "$TMP/in"; then TSP=2; fi
 if grep -Eq '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[^ ]+ [[:space:]]+(at [^ ]|File ")' "$TMP/in"; then TSP=1; fi
 
-awk -v top="$TOP" -v tsp="$TSP" '
+ROOT_A="$(cd "$ROOT" && pwd)" ROOT_P="$(cd "$ROOT" && pwd -P)" awk -v top="$TOP" -v tsp="$TSP" '
 function trim(s) { sub(/^[ \t]+/, "", s); sub(/[ \t\r]+$/, "", s); return s }
 # 按字节数算长度的 awk（LC_ALL=C）截断时别切断一个汉字
 function cut(s, n,    c) {
@@ -104,7 +111,7 @@ function base(p) { sub(/^.*\//, "", p); return p }
 function addfile(p,    b) {
     if (p ~ /(^|\/)(node_modules|site-packages|\.venv|venv|third_party)\//) return
     if (p ~ /(^|\/)vendor\// && p !~ /\.(java|kt|scala)$/) return      # vendor 在 JVM 项目里可能是包名
-    b = base(p); NB[b]++; BF[b, NB[b]] = p
+    b = base(p); NB[b]++; BF[b, NB[b]] = p; ISF[p] = 1
 }
 # 从尾部数有几段路径相同
 function common(a, b,    x, y, n, m, k) {
@@ -112,6 +119,35 @@ function common(a, b,    x, y, n, m, k) {
     while (k < n && k < m && x[n - k] == y[m - k]) k++
     CN = n; CM = m
     return k
+}
+function under(root, p,    f) {
+    if (root == "" || substr(p, 1, length(root) + 1) != root "/") return ""
+    f = substr(p, length(root) + 2)
+    return (f in ISF) ? f : ""
+}
+# file:// 路径里的中文、空格是 %E4%B8%AD 这种写法
+function urldec(s,    o, i, h) {
+    o = ""
+    while ((i = index(s, "%")) > 0) {
+        h = toupper(substr(s, i + 1, 2))
+        if (h in HEX) { o = o substr(s, 1, i - 1) HEX[h]; s = substr(s, i + 3) }
+        else { o = o substr(s, 1, i); s = substr(s, i + 1) }
+    }
+    return o s
+}
+# 像不像 Python 的异常行：内置异常只打类名（首字母大写），别的都带模块名（有点号）
+function pyexc(t,    h) {
+    if (!match(t, /^[^ \t:"\047()\[\]{},=\/]+(: |:?$)/)) return 0
+    h = substr(t, 1, RLENGTH); sub(/: ?$/, "", h)
+    return h ~ /^[A-Z]/ || (h ~ /^[^0-9]/ && h ~ /[^.]\.[^.]/)
+}
+# 链里的原因异常没有自己的 Traceback（raise … from SomeError("…")）：只有一行，就在「The above exception …」前面
+function pycause(    t) {
+    t = pne
+    if ((open && lang == "python" && t == pyex) || !pyexc(t) || t !~ /^[^ :]*(Error|Exception|Exit|Interrupt|Timeout|Refused)(:|$)/) return 0
+    ph = ""; start("python"); seg(t, "", "top"); pydone = 1; pyex = t; pyind = 0
+    if (match(t, /^[^ :]*: /)) { ST[1] = substr(t, 1, RLENGTH - 2); SM[1] = substr(t, RLENGTH + 1) }
+    return 1
 }
 function islib(p, fn,    h) {
     if (p ~ /(^|\/)[^\/]+@[^\/]+\//) return 1                              # Go -trimpath 与 pnpm：模块名@版本
@@ -135,7 +171,9 @@ function resolve(lg, p, fn,    k, b, i, c, best, nbest, full, want, cand, cs) {
     if (k in RSC) { RES = RSC[k]; RF = RFC[k]; return }
     RES = "none"; RF = ""
     b = base(p)
-    if ((b in NB) && (lg == "java" || !islib(p, fn))) {
+    # 本机跑出来的堆栈带着绝对路径：就在 --root 下面、文件也在，不用猜
+    if ((c = under(ENVIRON["ROOT_A"], p)) != "" || (c = under(ENVIRON["ROOT_P"], p)) != "") { RES = "strong"; RF = c }
+    else if ((b in NB) && (lg == "java" || !islib(p, fn))) {
         if (lg == "java") {
             cand = 0
             for (i = 1; i <= NB[b]; i++) { c = common(p, BF[b, i]); if (c == CN) { cand++; RF = (RF == "" ? BF[b, i] : RF "、" BF[b, i]) } }
@@ -267,16 +305,27 @@ function takepend(lg, prev) {
 }
 
 # ---- 一行 ----
-function line(s,    t, ind, p, ln, fn, isent, u) {
+function line(s,    t, ind, p, ln, fn, isent, u, pre) {
+    pre = length(s)
     if (index(s, "\033")) gsub(/\033\[[0-9;]*[A-Za-z]/, "", s)
     sub(/\r$/, "", s)
-    if (s ~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[^ ]* (stdout|stderr) [FP] /) { ts = substr(s, 1, 10) " " substr(s, 12, 8); sub(/^[^ ]* [^ ]* [^ ]* /, "", s) }
+    if (s ~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[^ ]* (stdout|stderr) [FP] /) {
+        ts = substr(s, 1, 10) " " substr(s, 12, 8); t = s; sub(/^[^ ]* /, "", t); u = substr(t, 1, 6); p = substr(t, 8, 1); s = substr(t, 10)
+        if (p == "P") { CRI[u] = CRI[u] s; return }       # 超过 16 KB 的行被切成几段（P），拼回一整行
+        s = CRI[u] s; CRI[u] = ""; pre = length(s) + 1
+    }
     if (s ~ /^[A-Za-z0-9_.-]+ +\| /) sub(/^[A-Za-z0-9_.-]+ +\| /, "", s)
     sub(/^\[pod\/[^]]*\] /, "", s)                # kubectl logs --prefix
     # docker logs -t / kubectl --timestamps：每行（包括栈帧）前面都有时间
     if (tsp && s ~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[^ ]* /) { ts = substr(s, 1, 10) " " substr(s, 12, 8); sub(/^[^ ]* /, "", s); if (tsp == 2) sub(/^[^ ]+ [^ ]+: /, "", s) }
     # syslog / journalctl；rsyslog 会把制表符写成 #011
     if (match(s, /^[A-Z][a-z][a-z] [ 0-9][0-9] [0-9][0-9]:[0-9][0-9]:[0-9][0-9] [^ ]+ [^ ]+: /)) { ts = substr(s, 1, 15); s = substr(s, RLENGTH + 1); gsub(/#011/, "\t", s) }
+    # 剥掉前缀后是一行 JSON：按 JSON 日志读（kubectl --timestamps 的时间也算前缀）
+    if (s ~ /\}[ \t]*$/ && index(s, "\":")) {
+        t = s; if (t ~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[^ ]* +\{/) sub(/^[^ ]* +/, "", t)
+        if (t ~ /^[ \t]*\{/ && length(t) < pre) { json(t); return }
+    }
+    pne = lne; if (s != "") lne = s
     isent = 0
     if (match(s, /[0-9][0-9][0-9][0-9][-\/][0-9][0-9][-\/][0-9][0-9][T ][0-9][0-9]:[0-9][0-9]:[0-9][0-9]/) && RSTART <= 40 && s !~ /^[ \t]/) {
         isent = 1; ts = substr(s, RSTART, 10) " " substr(s, RSTART + 11, 8); gsub(/\//, "-", ts)
@@ -286,7 +335,7 @@ function line(s,    t, ind, p, ln, fn, isent, u) {
     # ---- Java / Node 的 at 帧 ----
     if (index(s, "at ") && s ~ /^[ \t]*at [^ \t]/) {
         t = s; sub(/^[ \t]*at /, "", t); sub(/[ \t]*\{?[ \t]*$/, "", t)
-        if (match(t, /^[^ ()]+\([^()]*\)/) && t !~ /:[0-9]+:[0-9]+\)/ && t !~ /^[^(]*\((node|file|\/)/) {
+        if (match(t, /^[^ ()]+\([^()]*\)/) && t !~ /:[0-9]+:[0-9]+\)/ && t !~ /:[0-9]+:[0-9]+$/ && t !~ /^[^(]*\((node|file|\/)/) {
             u = substr(t, 1, RLENGTH)               # 先取出来：takepend 里的 match 会改 RLENGTH
             if (!open || lang != "java") takepend("java", prevl)
             fn = u; sub(/\(.*$/, "", fn); p = u; sub(/^[^(]*\(/, "", p); sub(/\)$/, "", p)
@@ -299,8 +348,11 @@ function line(s,    t, ind, p, ln, fn, isent, u) {
         }
         if (match(t, /:[0-9]+:[0-9]+\)?$/)) {
             p = t; fn = ""
-            if (p ~ /\)$/) { fn = p; sub(/ ?\([^(]*$/, "", fn); sub(/^.*\(/, "", p); sub(/\)$/, "", p) }
-            sub(/^async /, "", p); sub(/^file:\/\//, "", p); gsub(/\\/, "/", p); sub(/^[A-Za-z]:\//, "/", p)
+            # 函数名和路径以第一个「 (」分开：路径里也可能有括号（Next.js 的 src/(auth)/page.js）
+            if (p ~ /\)$/ && p !~ /\(eval at / && (u = index(p, " (")) > 0) { fn = substr(p, 1, u - 1); p = substr(p, u + 2); sub(/\)$/, "", p) }
+            else if (p ~ /\)$/) { fn = p; sub(/ ?\([^(]*$/, "", fn); sub(/^.*\(/, "", p); sub(/\)$/, "", p) }
+            sub(/^async /, "", p); if (sub(/^file:\/\//, "", p)) p = urldec(p)
+ gsub(/\\/, "/", p); sub(/^[A-Za-z]:\//, "/", p)
             ln = p; sub(/:[0-9]+$/, "", ln); sub(/^.*:/, "", ln); sub(/:[0-9]+:[0-9]+$/, "", p); sub(/\?.*$/, "", p); sub(/^\.\//, "", p)
             if (p ~ /\.rs$/) {
                 if (!open || lang != "rust") takepend("rust", prev2)
@@ -356,19 +408,21 @@ function line(s,    t, ind, p, ln, fn, isent, u) {
                 frame(p, ln, fn); pysrc = 1; prevl = s; return
             }
             if (t ~ /^ / || t == "") { if (pysrc && t != "") { FT[nf] = trim(t); pysrc = 0 } ; prevl = s; return }
-            # 异常行被截掉、后面紧跟 Java 异常：别把它当成自己的
-            if (t ~ /^(java|javax|jakarta|kotlin|scala)\./) { finish(); line(s); return }
+            # 异常行被截掉、后面紧跟 Java 异常或别的日志：别把它当成自己的
+            if (t ~ /^(java|javax|jakarta|kotlin|scala)\./ || !pyexc(t)) { finish(); line(s); return }
             ST[ns] = t; SM[ns] = ""
             if (match(t, /^[A-Za-z_][A-Za-z0-9_.]*: /)) { ST[ns] = substr(t, 1, RLENGTH - 2); SM[ns] = substr(t, RLENGTH + 1) }
-            pydone = 1; prevl = s; return
+            pydone = 1; pyex = t; prevl = s; return
         }
-        if (t ~ /^The above exception was the direct cause of/) { chain = 1; prevl = s; return }
+        if (t ~ /^The above exception was the direct cause of/) { pycause(); chain = 1; prevl = s; return }
         if (t ~ /^During handling of the above exception, another/) { chain = 1; pyroot = ns + 1; prevl = s; return }
         if (t != "") pyrest++
     }
 
+    if (s ~ /^The above exception was the direct cause of/ && pycause()) { chain = 1; prevl = s; return }
+
     # ---- Rust ----
-    if (index(s, "panicked at ") && match(s, /^thread \047[^\047]*\047 (\([0-9]+\) )?panicked at /)) {
+    if (index(s, "panicked at ") && match(s, /^thread \047.*\047 (\([0-9]+\) )?panicked at /)) {
         droppend(); start("rust"); t = substr(s, RSTART + RLENGTH)
         if (match(t, /^[^\047].*\.rs:[0-9]+:[0-9]+:?$/)) { sub(/:$/, "", t); u = t; rustmsg = 1; seg("panic", "", "top") }
         else {
@@ -389,14 +443,19 @@ function line(s,    t, ind, p, ln, fn, isent, u) {
         prevl = s; return
     }
     if (s ~ /^goroutine [0-9]+ .*\[.*\]:$/) {
-        if (open && lang == "go") { if (SN[ns] > 0) goskip = 1 }
-        else { droppend(); start("go"); t = prevl; sub(/^[0-9\/-]+ [0-9:.]+ /, "", t); sub(/^recovered: /, "", t); seg("panic", trim(t), "top") }
+        # 同一次 panic 打出的各个 goroutine 之间隔着空行；紧跟在一行文字后面的是又一次 debug.Stack()
+        if (open && lang == "go" && (SN[ns] == 0 || prevl == "")) { if (SN[ns] > 0) goskip = 1 }
+        else {
+            if (open) finish()
+            droppend(); start("go"); t = prevl; sub(/^[0-9\/-]+ [0-9:.]+ /, "", t); sub(/^recovered: /, "", t); seg("panic", trim(t), "top") }
         prevl = s; return
     }
     if (index(s, ".go:") && match(s, /^[ \t]+[^ \t].*\.go:[0-9]+( \+0x[0-9a-f]+)?$/)) {
         t = trim(s); sub(/ \+0x[0-9a-f]+$/, "", t); ln = t; sub(/^.*:/, "", ln); p = t; sub(/:[0-9]+$/, "", p); gsub(/\\/, "/", p); sub(/^[A-Za-z]:\//, "/", p)
         if (!open || lang != "go") takepend("go", prev2)
         fn = prevl
+        # 连着两次 debug.Stack() 之间也可能是空行：开头这一帧就是它自己，说明是新的一条
+        if (goskip && fn ~ /^runtime\/debug\.Stack\(/ && prev2 ~ /^goroutine /) { start("go"); seg("panic", "", "top") }
         if (!goskip && fn !~ /^created by /) {
             # panic 之前的帧是 recover 处理函数自己的，真正出错的在它下面
             if (fn ~ /^panic\(/) { nf = 0; SN[ns] = 0 }
@@ -412,6 +471,7 @@ function line(s,    t, ind, p, ln, fn, isent, u) {
     }
     if (open && lang == "go" && gin && s ~ /^\t/) { t = trim(s); sub(/: .*$/, "", t); FN[nf] = "." t; gin = 0; prevl = s; return }
     if (open && lang == "go") {
+        if (s ~ /^\.\.\.([0-9]+|additional) frames elided\.\.\.$/) { prevl = s; return }    # 递归太深时省略中间的帧
         # 函数名行后面紧跟文件行；空行、[signal …]、goroutine 之间都不算结束
         if (SN[ns] > 0 && !goskip && s != "" && s !~ /^[^ \t].*(\)|[A-Za-z0-9_])$/ && s !~ /^created by /) finish()
         prev2 = prevl; prevl = s; return
@@ -420,6 +480,8 @@ function line(s,    t, ind, p, ln, fn, isent, u) {
     # ---- 可能是异常头 ----
     # 离栈帧最近的异常头算数；已经有一个像样的异常头时，不像异常名的（a.b.C: …）只当它的多行消息
     if (ph != "" && phn > 200) droppend()
+    # 消息以冒号结尾、异常名写在下一行：还是同一个异常的消息
+    if (ph != "" && phn == 0 && pm ~ /:$/ && ph ~ /\./ && header(s, 1)) { phn++; pm = pm " " trim(s); prev2 = prevl; prevl = s; return }
     if (!isent && (header(s, 1) || jsheader(s)) && (ph == "" || ph !~ /(Exception|Error|Throwable)$/ || HT ~ /(Exception|Error|Throwable)$/)) {
         if (open) finish()
         droppend(); ph = HT; pm = HM; pts = ts; phn = 0
@@ -473,9 +535,11 @@ BEGIN {
     if (bytemode) { for (i = 128; i < 192; i++) CONT[sprintf("%c", i)] = 1; for (i = 192; i < 256; i++) LEAD[sprintf("%c", i)] = 1 }
     n = split("archive bufio builtin bytes cmp compress container context crypto database debug embed encoding errors expvar flag fmt go hash html image index internal io iter log maps math mime net os path plugin reflect regexp runtime slices sort strconv strings structs sync syscall testing text time unicode unique unsafe weak", z, " ")
     for (i = 1; i <= n; i++) GOSTD[z[i]] = 1
+    for (i = 1; i < 256; i++) HEX[sprintf("%02X", i)] = sprintf("%c", i)
     reset(); ph = ""
 }
 FNR == NR { addfile($0); next }
+{ sub(/^\357\273\277/, "") }
 /^[ \t]*\{.*\}[ \t\r]*$/ && index($0, "\":") { json($0); next }
 { line($0) }
 END {
@@ -602,11 +666,17 @@ while IFS=$'\037' read -r tag lg n t0 t1 ty msg chain st file ln fn path raw alt
     text="$(sed -n "${ln}p" "$TMP/src" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//' | cut -c1-300)"
     names "$lg" "$fn" "$file"
     drift=""; named=0; sure=0
-    case "$lg:$text" in
-        *:) drift="这个版本的第 ${ln} 行是空行或不存在" ;;
-        python:'#'*|[!p]*:'//'*|[!p]*:'/*'*|java:'* '*|node:'* '*|*:'*/'|java:'import '*|java:'package '*|*:'}'|*:'};'|*:'})'|*:'});'|*:'{')
-            drift="这个版本的第 ${ln} 行是 $(tick "$text")，不会在这里出错" ;;
+    # 语言和源码分开判断：拼成一个串再匹配的话，源码自己带冒号（for x in y:、https://…）会被认错
+    bad=0
+    case "$text" in
+        '') drift="这个版本的第 ${ln} 行是空行或不存在" ;;
+        '}'|'};'|'})'|'});'|'{'|'*/') bad=1 ;;
+        '#'*) [ "$lg" = python ] && bad=1 ;;
+        '//'*|'/*'*) [ "$lg" = python ] || bad=1 ;;
+        '* '*) case "$lg" in java|node) bad=1 ;; esac ;;
+        'import '*|'package '*) [ "$lg" = java ] && bad=1 ;;
     esac
+    [ "$bad" = 1 ] && drift="这个版本的第 ${ln} 行是 $(tick "$text")，不会在这里出错"
     if [ -z "$drift" ] && [ "$lg" = python ] && [ -n "$src" ] && [ "$(printf '%s' "$src" | cut -c1-300)" != "$text" ]; then drift="堆栈里这一行是 $(tick "$src")，这个版本里不是"; fi
     if [ -z "$drift" ] && [ -n "$names" ] && [ "$names" != "<module>" ]; then
         if mentioned "$ln"; then named=1
