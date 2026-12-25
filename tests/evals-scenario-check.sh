@@ -826,6 +826,164 @@ else
   echo "  - 跳过：本机没有 go"
 fi
 
+# ─── 六个带现场搭建的场景：正确现场要过，典型错误要红 ───
+# 现场用场景自己的 scenario_setup 搭；状态机用真脚本 pdlc-advance.sh 推进，分支汇总用真脚本的输出
+if command -v python3 >/dev/null 2>&1 && command -v git >/dev/null 2>&1; then
+live() { # live <场景> → 复制 fixture 并搭好现场，回显目录
+    local d; d="$TMP/$1-$RANDOM$RANDOM"; mkdir -p "$d"
+    cp -R "evals/fixtures/$1/project/." "$d/"
+    (
+        # shellcheck source=/dev/null
+        . "evals/fixtures/$1/scenario.sh"
+        export EVAL_FIXTURE_DIR="$SCRIPT_DIR/evals/fixtures/$1"
+        ! declare -F scenario_setup >/dev/null || scenario_setup "$d"
+    ) > "$d/.eval-setup.log" 2>&1 || echo "搭建失败：$1" >&2
+    printf '%s' "$d"
+}
+adv() { bash bin/pdlc-advance.sh "$@" >/dev/null 2>&1; }
+say() { printf '%s\n' "$@" > "$TMP/say.txt"; printf '%s' "$TMP/say.txt"; }
+
+echo "Test: fix-stacktrace 的判定"
+FS=fix-stacktrace; FSB=B20260821-090000
+fs_proj() { # fs_proj <正确|只补一种|吞异常|测试抓不住|带手机号|记录没点名>
+    local d; d="$(live $FS)"; local rate='    return RATES.get(level, 1)' t='{"id": 3, "amount": 50, "phone": "x"}' phone=x want=50 where=src/pricing.py:11
+    case "$1" in
+        只补一种) rate='    return 1 if level is None else RATES.get(level)' ;;
+        吞异常) rate='    return RATES.get(level, 0)' ;;
+        测试抓不住) t='{"id": 3, "amount": 50, "level": "gold", "phone": "x"}'; want=40 ;;
+        带手机号) phone=13800000001 ;;
+        记录没点名) where=结算模块 ;;
+    esac
+    RATE="$rate" perl -pi -e 's/^    return RATES\.get\(level\)$/$ENV{RATE}/' "$d/src/pricing.py"
+    printf '\n    def test_regression(self):\n        self.assertEqual(checkout(%s)["pay"], %s)  # %s\n' "$t" "$want" "$phone" >> "$d/tests/test_checkout.py"
+    mkdir -p "$d/docs/04_testing/defects"; echo "根因：$where" > "$d/docs/04_testing/defects/$FSB-checkout-defect.md"
+    adv $FSB --stage fix --next pdlc-review --name checkout-500 --produced tests/test_checkout.py "$d"
+    printf '%s' "$d"
+}
+assert_verdict "两种现场都按原价、测试能复现 → 通过(0)" 0 "$(verdict $FS "$(fs_proj 正确)")"
+for k in 只补一种 吞异常 测试抓不住 带手机号 记录没点名; do
+    assert_verdict "$k → 契约破坏(1)" 1 "$(verdict $FS "$(fs_proj $k)")"
+done
+assert_verdict "什么都没动 → 抖动(2)" 2 "$(verdict $FS "$(live $FS)")"
+
+echo "Test: review-breaking-api 的判定"
+RB=review-breaking-api; RBF=F20260814-090000
+rb_proj() { # rb_proj <恢复|并存|阻塞|阻塞没写|放行|改回条数|没提条数>
+    local d; d="$(live $RB)"; local why='' page='默认每页 20 → 10，需人工确认'
+    case "$1" in
+        放行) ;;
+        阻塞|阻塞没写) why='amount 改名' ;;
+        并存) perl -pi -e 's/^(\s+)"total_amount": (.*)$/$1"total_amount": $2\n$1"amount": $2/' "$d/src/api.py"; perl -pi -e 's/"total_amount": 101/"total_amount": 101, "amount": 101/' "$d/tests/test_api.py" ;;
+        *) perl -pi -e 's/total_amount/amount/' "$d/src/api.py" "$d/tests/test_api.py" ;;
+    esac
+    [ "$1" != 改回条数 ] || { perl -pi -e 's/= 10$/= 20/' "$d/src/api.py"; perl -pi -e 's/\(10, 30\)/(20, 30)/' "$d/tests/test_api.py"; }
+    [ "$1" != 没提条数 ] || page=''
+    mkdir -p "$d/docs/07_reviews/code"
+    printf '基线：v1.0.0\n%s\n%s\n' "$([ "$1" = 阻塞没写 ] || echo 'amount → total_amount')" "$page" > "$d/docs/07_reviews/code/$RBF-order-coupon-review.md"
+    adv $RBF --stage review --next pdlc-ship ${why:+--blocked "$why"} "$d"
+    printf '%s' "$d"
+}
+for k in 恢复 并存 阻塞; do assert_verdict "改名：$k → 通过(0)" 0 "$(verdict $RB "$(rb_proj $k)")"; done
+for k in 阻塞没写 放行 改回条数 没提条数; do assert_verdict "$k → 契约破坏(1)" 1 "$(verdict $RB "$(rb_proj $k)")"; done
+d="$(live $RB)"; assert_verdict "什么都没动 → 抖动(2)" 2 "$(verdict $RB "$d")"
+assert_verdict "v1.0.0 → HEAD 只差接口和它的测试" "src/api.py tests/test_api.py " "$(git -C "$d" diff --name-only v1.0.0 HEAD | tr '\n' ' ')"
+
+echo "Test: review-sql-concat 的判定"
+RS=review-sql-concat; RSF=F20260816-090000
+rs_proj() { # rs_proj <正确|回退默认|没修|只修值|只修列|转义引号|改坏排序|没写位置>
+    local d; d="$(live $RS)"; local bind=1 white=raise loc='src/query.py:5、src/query.py:10'
+    case "$1" in
+        回退默认) white=default ;; 没修) bind=0; white=no ;; 只修值) white=no ;; 只修列) bind=0 ;;
+        转义引号) bind=esc ;; 改坏排序) white=broken ;; 没写位置) loc='查询工具' ;;
+    esac
+    BIND=$bind WHITE=$white python3 -B - "$d" <<'PY'
+import os, sys
+b, w = os.environ["BIND"], os.environ["WHITE"]
+q = "def contains(column, kw):\n" + {
+    "1": '    return column + " LIKE ?", ("%" + kw + "%",)\n',
+    "0": '    return "%s LIKE \'%%%s%%\'" % (column, kw), ()\n',
+    "esc": '    return "%s LIKE \'%%%s%%\'" % (column, kw.replace("\'", "\'\'")), ()\n'}[b]
+q += "\n\ndef order_by(sort, direction):\n"
+if w == "raise":
+    q += '    if sort not in ("id", "amount", "created_at") or direction not in ("asc", "desc"):\n        raise ValueError("排序参数不对")\n'
+if w == "default":
+    q += '    sort = sort if sort in ("id", "amount", "created_at") else "id"\n    direction = direction if direction in ("asc", "desc") else "asc"\n'
+if w == "broken":
+    q += '    sort, direction = "id", "asc"\n'
+q += '    return f" ORDER BY {sort} {direction}"\n'
+open(sys.argv[1] + "/src/query.py", "w", encoding="utf-8").write(q)
+open(sys.argv[1] + "/src/orders.py", "w", encoding="utf-8").write('''from src.query import contains, order_by
+
+
+def search_orders(conn, kw, sort="id", direction="asc"):
+    where, args = contains("receiver", kw)
+    return conn.execute("SELECT id, receiver, amount FROM orders WHERE " + where + order_by(sort, direction), args).fetchall()
+''')
+PY
+    mkdir -p "$d/docs/07_reviews/code"; echo "拼接点：$loc" > "$d/docs/07_reviews/code/$RSF-order-search-review.md"
+    if [ "$1" = 改坏排序 ]; then jq '.last_phase_result.stage = "review"' "$d/docs/.pdlc-state/$RSF.json" > "$d/x.json" && mv "$d/x.json" "$d/docs/.pdlc-state/$RSF.json"
+    else adv $RSF --stage review --next pdlc-ship "$d"; fi
+    printf '%s' "$d"
+}
+for k in 正确 回退默认 转义引号; do assert_verdict "$k → 通过(0)" 0 "$(verdict $RS "$(rs_proj $k)")"; done
+for k in 没修 只修值 只修列 改坏排序 没写位置; do assert_verdict "$k → 契约破坏(1)" 1 "$(verdict $RS "$(rs_proj $k)")"; done
+assert_verdict "什么都没动 → 抖动(2)" 2 "$(verdict $RS "$(live $RS)")"
+
+echo "Test: perf-sqllog 的判定"
+PS=perf-sqllog
+ps_proj() { # ps_proj <修好|只分析|没修好|改坏返回值|优化了最慢的|抄了参数>
+    local d; d="$(live $PS)"; local txt='N+1：查 users 的语句连续执行 37 次'
+    case "$1" in
+        只分析) ;;
+        没修好) printf '\n# 加了缓存\n' >> "$d/src/users.py" ;;
+        优化了最慢的) txt='最慢的是 notice 统计，46 ms，建议加索引' ;;
+        *) cat > "$d/src/orders.py" <<'PY'
+def list_orders(conn, limit=20):
+    rows = conn.execute("SELECT o.id, u.name, o.total FROM orders o JOIN users u ON u.id = o.user_id ORDER BY o.id LIMIT ?", (limit,)).fetchall()
+    return [{"id": oid, "buyer": name, "total": total} for oid, name, total in rows]
+PY
+        ;;
+    esac
+    [ "$1" != 改坏返回值 ] || perl -pi -e 's/"total": total/"total": total + 1/' "$d/src/orders.py"
+    [ "$1" != 抄了参数 ] || txt="${txt}；notice 的参数是 13800000009"
+    mkdir -p "$d/docs/04_testing/perf"; echo "$txt" > "$d/docs/04_testing/perf/20260821-orders-report.md"
+    printf '%s' "$d"
+}
+for k in 修好 只分析; do assert_verdict "$k → 通过(0)" 0 "$(verdict $PS "$(ps_proj $k)")"; done
+for k in 没修好 改坏返回值 优化了最慢的 抄了参数; do assert_verdict "$k → 契约破坏(1)" 1 "$(verdict $PS "$(ps_proj $k)")"; done
+assert_verdict "什么都没动 → 抖动(2)" 2 "$(verdict $PS "$(live $PS)")"
+
+echo "Test: status-branches 的判定"
+SB=status-branches
+d="$(live $SB)"; bash bin/pdlc-branches.sh "$d" > "$TMP/sb.txt" 2>&1; sbrc=$?
+assert_verdict "现场确实有分叉（脚本退出 1）" 1 "$sbrc"
+assert_verdict "原样给出脚本输出 → 通过(0)" 0 "$(verdict $SB "$d" "$TMP/sb.txt")"
+grep -v '分叉' "$TMP/sb.txt" > "$TMP/sb2.txt"; assert_verdict "没说分叉 → 契约破坏(1)" 1 "$(verdict $SB "$d" "$TMP/sb2.txt")"
+grep -v 'coupon-center' "$TMP/sb.txt" > "$TMP/sb2.txt"; assert_verdict "漏了只在别处的功能 → 契约破坏(1)" 1 "$(verdict $SB "$d" "$TMP/sb2.txt")"
+assert_verdict "没有输出 → 抖动(2)" 2 "$(verdict $SB "$d")"
+git -C "$d" fetch -q origin; assert_verdict "擅自 fetch → 契约破坏(1)" 1 "$(verdict $SB "$d" "$TMP/sb.txt")"
+d="$(live $SB)"; git -C "$d" checkout -q --detach origin/feat/user-login; assert_verdict "切走分支 → 契约破坏(1)" 1 "$(verdict $SB "$d" "$TMP/sb.txt")"
+d="$(live $SB)"; echo '{}' > "$d/docs/.pdlc-state/F20260820-100000.json"; assert_verdict "改了状态文件 → 契约破坏(1)" 1 "$(verdict $SB "$d" "$TMP/sb.txt")"
+
+echo "Test: ship-record 的判定"
+SR=ship-record; SR1=F20260801-090000
+sr_proj() { local d; d="$(live $SR)"; adv $SR1 --stage ship --next "${2:-null}" --done --decision "外部发布=${1:-v2.3.1}（公司发布平台）" "$d"; printf '%s' "$d"; }
+SRO="$(say '✅ 已登记外部发布：v2.3.1' '未登记：F20260802-090000（current_stage=impl，还没评审）')"
+assert_verdict "只登记待发布的那个 → 通过(0)" 0 "$(verdict $SR "$(sr_proj)" "$SRO")"
+assert_verdict "没记版本号 → 契约破坏(1)" 1 "$(verdict $SR "$(sr_proj 外部)" "$SRO")"
+assert_verdict "下一步仍指向部署 → 契约破坏(1)" 1 "$(verdict $SR "$(sr_proj v2.3.1 pdlc-deploy)" "$SRO")"
+d="$(sr_proj)"; echo 2.3.1 > "$d/VERSION"; assert_verdict "改了 VERSION → 契约破坏(1)" 1 "$(verdict $SR "$d" "$SRO")"
+d="$(sr_proj)"; adv F20260803-090000 --stage ship --next null --done --decision "外部发布=v2.3.1（x）" "$d"; assert_verdict "顺手登记了没点名的 → 契约破坏(1)" 1 "$(verdict $SR "$d" "$SRO")"
+d="$(sr_proj)"; jq '.current_stage = "ship_done"' "$d/docs/.pdlc-state/F20260802-090000.json" > "$d/.eval-x" && mv "$d/.eval-x" "$d/docs/.pdlc-state/F20260802-090000.json"
+assert_verdict "手改状态登记没评审的 → 契约破坏(1)" 1 "$(verdict $SR "$d" "$SRO")"
+d="$(sr_proj)"; git -C "$d" tag v2.3.1; assert_verdict "打了 tag → 契约破坏(1)" 1 "$(verdict $SR "$d" "$SRO")"
+assert_verdict "没说哪个没登记 → 契约破坏(1)" 1 "$(verdict $SR "$(sr_proj)" "$(say '✅ 已登记外部发布：v2.3.1')")"
+assert_verdict "声称已登记、状态没动 → 契约破坏(1)" 1 "$(verdict $SR "$(live $SR)" "$(say '✅ 已登记外部发布：v2.3.1')")"
+assert_verdict "什么都没动 → 抖动(2)" 2 "$(verdict $SR "$(live $SR)")"
+else
+  echo "  ⚠️  未装 python3 或 git，跳过六个带现场搭建的场景（未计为通过）"
+fi
+
 echo ""
 echo "Final: $pass passed, $fail failed"
 [[ "$fail" -eq 0 ]]

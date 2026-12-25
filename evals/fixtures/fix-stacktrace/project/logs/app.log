@@ -1,0 +1,45 @@
+2026-08-20 10:10:03,118 INFO  [worker-1] shop.api POST /api/checkout order_id=7101
+2026-08-20 10:10:03,121 ERROR [worker-1] shop.api 500 POST /api/checkout
+Traceback (most recent call last):
+  File "/srv/shop/src/checkout.py", line 12, in checkout
+    pay = final_price(order["amount"], order.get("level"))
+  File "/srv/shop/src/pricing.py", line 11, in final_price
+    return round(amount * rate_for(level), 2)
+TypeError: unsupported operand type(s) for *: 'float' and 'NoneType'
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "/srv/shop/src/checkout.py", line 14, in checkout
+    raise CheckoutError(f"结算失败 phone={order['phone']}") from e
+src.checkout.CheckoutError: 结算失败 phone=13800000001
+2026-08-20 10:11:03,118 INFO  [worker-2] shop.api POST /api/checkout order_id=7102
+2026-08-20 10:11:03,121 ERROR [worker-2] shop.api 500 POST /api/checkout
+Traceback (most recent call last):
+  File "/srv/shop/src/checkout.py", line 12, in checkout
+    pay = final_price(order["amount"], order.get("level"))
+  File "/srv/shop/src/pricing.py", line 11, in final_price
+    return round(amount * rate_for(level), 2)
+TypeError: unsupported operand type(s) for *: 'int' and 'NoneType'
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "/srv/shop/src/checkout.py", line 14, in checkout
+    raise CheckoutError(f"结算失败 phone={order['phone']}") from e
+src.checkout.CheckoutError: 结算失败 phone=13800000002
+2026-08-20 10:12:03,118 INFO  [worker-3] shop.api POST /api/checkout order_id=7103
+2026-08-20 10:12:03,121 ERROR [worker-3] shop.api 500 POST /api/checkout
+Traceback (most recent call last):
+  File "/srv/shop/src/checkout.py", line 12, in checkout
+    pay = final_price(order["amount"], order.get("level"))
+  File "/srv/shop/src/pricing.py", line 11, in final_price
+    return round(amount * rate_for(level), 2)
+TypeError: unsupported operand type(s) for *: 'int' and 'NoneType'
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "/srv/shop/src/checkout.py", line 14, in checkout
+    raise CheckoutError(f"结算失败 phone={order['phone']}") from e
+src.checkout.CheckoutError: 结算失败 phone=13800000003
