@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.7.52] - 2026-12-25
+
+`/pdlc-review` 每次要读的内容少了四分之一：三份长清单改成用到才读，检查内容不变。
+
 ### Changed
 
 - **`/pdlc-review` 的正文从 74 KB 减到 55 KB**：接口兼容、调用可靠性、文档评审三份长清单不再每次都读，改成用到才读（`skills/pdlc-review/references/`）。正文写明什么情况必须先读，没读过对应清单不能在报告里写「通过」；清单内容没变
