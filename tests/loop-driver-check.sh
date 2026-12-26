@@ -518,6 +518,21 @@ P="$ROOT/orphan"; mkstate "$P" F20261220-130001 impl pdlc-review
 dpid=$!
 sleep 1; kill -TERM "$dpid"; wait "$dpid"; sleep 3
 [[ ! -e "$P/LATE_WRITE" ]] && ok "中断后孙进程也被结束，不会在锁删掉后接着写" || bad "孙进程在中断后还写了文件"
+# 上面只试了一个时刻；中断恰好落在子进程刚启动时最容易漏，换 24 个时刻、6 个一批各试一次
+orphan_at() {  # orphan_at <秒>
+    local d="$ROOT/orphan-$1" p
+    mkstate "$d" F20261220-130001 impl pdlc-review
+    ( cd "$d" && PATH="$BIN:$PATH" PDLC_LOOP_POLL=0.2 exec "$SH" "$DRIVER" F20261220-130001 --platform custom \
+        --cmd 'bash -c "touch STARTED; sleep 3; touch LATE_WRITE" {stage} {id} --autonomous' > "$d.out" 2>&1 ) &
+    p=$!; sleep "$1"; kill -TERM "$p" 2>/dev/null; wait "$p"
+}
+i=0
+for t in 0.30 0.34 0.38 0.42 0.46 0.50 0.54 0.58 0.62 0.66 0.70 0.74 0.78 0.82 0.86 0.90 0.94 0.98 1.02 1.06 1.10 1.14 1.18 1.22; do
+    orphan_at "$t" & i=$((i + 1)); [[ $((i % 6)) -eq 0 ]] && wait
+done
+sleep 3.2
+late="$(find "$ROOT"/orphan-* -name LATE_WRITE | wc -l | tr -d ' ')"; begun="$(find "$ROOT"/orphan-* -name STARTED | wc -l | tr -d ' ')"
+[[ "$late" -eq 0 && "$begun" -gt 0 ]] && ok "24 个中断时刻都没有漏网的孙进程" || bad "24 个中断时刻都没有漏网的孙进程" "漏网 ${late} 个，子进程启动过 ${begun} 次"
 # 锁目录在、pid 还没写：等一会儿，pid 一直不来才接管
 P="$ROOT/lock2"; mkstate "$P" F20261220-140001 impl pdlc-review
 mkdir -p "$P/docs/.pdlc-state/_loop/lock"

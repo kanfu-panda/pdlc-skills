@@ -134,7 +134,7 @@ shellcheck install.sh tests/*.sh bin/*.sh adapters/*.sh evals/run.sh \
   evals/fixtures/*/scenario.sh .githooks/pre-commit docs/assets/demo/*.sh
 ```
 
-**All nineteen count** — 2838 assertions at the time of writing; run them for the current number rather
+**All nineteen count** — 2916 assertions at the time of writing; run them for the current number rather
 than trusting this one. The list above once named only two, which quietly documented a 221/304 gate;
 if you add a script under `tests/`, add it here too.
 
@@ -170,7 +170,7 @@ Each `skills/pdlc-<name>/SKILL.md` has:
 - Markdown body — the workflow Claude follows when the slash command fires
 - Shared prompt fragments (IRON LAW, handoff, self-audit, state update, …) — authored once in `references/templates/prompts/<x>.md`, referenced as `<!-- @include templates/prompts/<x>.md -->`, and **inlined at build time** by `adapters/sync_skills.py` between generated begin / end markers
 - `assets/` / `scripts/` next to `SKILL.md` — copies of the templates and `bin/` scripts the body references as `` `assets/<file>` `` / `` `scripts/<file>` ``, synced the same way
-- `references/` next to `SKILL.md` — long checklists only some runs need (today: `pdlc-review`'s API compatibility, call reliability and document review). The source is still a fragment under `references/templates/prompts/`; the body names it as `` `references/<x>.md` `` instead of `@include`-ing it, and must state **when it has to be read**. Everything a run always needs stays inlined
+- `references/` next to `SKILL.md` — long checklists only some runs need (today: `pdlc-review`'s API compatibility, call reliability and document review; `pdlc-refactor` reuses the first). The source is still a fragment under `references/templates/prompts/`; the body names it as `` `references/<x>.md` `` instead of `@include`-ing it, and must state **when it has to be read**. Everything a run always needs stays inlined
 
 Why build-time: when a skill fires, the model is handed the skill's base directory and the body — nothing else. It doesn't see the frontmatter (verified), and nothing tells it where `references/` or `bin/` live, so a runtime "go read the fragment" convention was followed only some of the time. Everything the model needs therefore lives inside the skill folder, which is also what the Agent Skills open standard asks for. For the 11 state-writing skills, the sync step also writes the frontmatter's `stage` / `next_step` into the body as a `pdlc:meta` block.
 

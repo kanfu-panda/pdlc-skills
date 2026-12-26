@@ -641,16 +641,19 @@ proc_tree() {  # proc_tree <pid> → 它和它的全部子孙进程（先父后�
 on_interrupt() {
     local id p tree="" q n
     command -v pgrep >/dev/null 2>&1 || echo "⚠️ 找不到 pgrep，改用 ps 找子进程；Ctrl-C 时可能留下子进程，请自行检查" >&2
-    for id in $IDS; do
-        if alive_worker "$id"; then
-            p="$(cat "$(pidfile "$id")")"
-            # 以前只杀 worker 的直接子进程：custom 的 bash -c、claude / codex 自己起的进程成了孤儿，锁删了它们还在写状态机
-            tree="$tree $(proc_tree "$p" | tr '\n' ' ')"
-            rec_upd "$id" --argjson t "$(now)" '.status="stopped" | .rc=4 | .note="被中断" | .finished_ts=$t'
-        fi
+    # 从 jobs 取 worker，不看 pid 文件：中断可能正好落在「已启动、pid 还没写」之间。
+    # 先 STOP 整棵树再列子进程，列到两遍一样为止：只列一遍的话，列完才 fork 出来的进程会漏掉，锁删了它还在写
+    p="" q="-"
+    while [[ "$p" != "$q" ]]; do
+        q="$p"; tree=""
+        for id in $(jobs -pr); do tree="$tree $(proc_tree "$id" | tr '\n' ' ')"; done
+        # shellcheck disable=SC2086  # tree 是空白分隔的 pid 列表
+        [[ -n "${tree// /}" ]] && kill -STOP $tree 2>/dev/null
+        p="$tree"
     done
-    # shellcheck disable=SC2086  # tree 是空白分隔的 pid 列表
-    [[ -n "${tree// /}" ]] && kill -TERM $tree 2>/dev/null
+    # 停住的进程收到 TERM 不会动，要 CONT 才会去处理它
+    # shellcheck disable=SC2086
+    [[ -n "${tree// /}" ]] && { kill -TERM $tree 2>/dev/null; kill -CONT $tree 2>/dev/null; }
     # 确认都退出了再删锁；5 秒还不走的补一刀 KILL
     for n in $(seq 1 25); do
         q=""; for p in $tree; do kill -0 "$p" 2>/dev/null && q="$q $p"; done
@@ -658,6 +661,10 @@ on_interrupt() {
         # shellcheck disable=SC2086  # q 是空白分隔的 pid 列表
         [[ "$n" -eq 25 ]] && { echo "⚠️ 这些进程 5 秒内没退出，已强制结束：$q" >&2; kill -KILL $q 2>/dev/null; }
         sleep 0.2
+    done
+    # worker 都停了再改记录，不会和它们同时写同一个文件；自己跑完的已经不是 running
+    for id in $IDS; do
+        [[ "$(rec_get "$id" .status)" == running ]] && rec_upd "$id" --argjson t "$(now)" '.status="stopped" | .rc=4 | .note="被中断" | .finished_ts=$t'
     done
     jq --argjson t "$(now)" '.finished_ts=$t | .exit_code=130' "$RUN_DIR/run.json" > "$RUN_DIR/run.json.tmp" \
         && mv "$RUN_DIR/run.json.tmp" "$RUN_DIR/run.json"

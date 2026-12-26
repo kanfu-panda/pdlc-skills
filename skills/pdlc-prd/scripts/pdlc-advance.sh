@@ -11,6 +11,7 @@
 #   --done                  写 <阶段>_done：只给 ship（ship_done）与 deploy（deploy_done）用
 #   --tests-changed "<理由>" impl / refactor / review 改动了 tdd 阶段写的测试、且人已同意时给，理由记进 auto_decisions；
 #                          与 --autonomous 同给时不推进（没人批准，模型不能自己批准改测试），理由写进 blocked_reason 交人判断
+#   --baseline              只配 --stage refactor：动手重构之前留底（跑检查、记下全部测试文件的哈希和当前提交），不推进状态机，不用给 --next
 #   --self-audit P,F,M      自检通过 / 未通过 / 需人工 的条数（仅供参考，不影响 ok）
 #
 # 各阶段跑哪些检查由本脚本按阶段决定，调用方不能挑：
@@ -24,12 +25,15 @@
 # ok 的判定：tdd 要求 red_verified=true；其它阶段任一检查为 false 即不推进（null = 无法判定，不拦）。
 # 测试指纹：tdd 推进时记下它写的测试文件的哈希；impl / refactor / review 推进时重算，变了就不推进，
 # 除非带 --tests-changed（此时以改后的内容作新基准）。没有指纹的旧功能不比对。
+# 重构另有留底（docs/.pdlc-state/_refactor-<功能ID>.json）：老代码没有 tdd 指纹，所以动手前把全部测试文件和检查命令配置都记下来。
+# refactor 推进时没有留底、单测不是绿的、原有测试或检查配置变了、冒出新的测试配置，都不推进；新增测试不拦。推进成功后留底删掉。
 # tdd 重跑也比对已有指纹：不能借重跑 tdd 把改过的测试悄悄记成新基准；新基准包含旧指纹里的文件。
 #
 # 退出码：0 已推进 · 3 未推进（检查没过、主动 block、测试被改）· 2 无法执行（参数错、缺 jq、状态文件损坏）
 # stdout 一行 JSON：{"ok":…,"current_stage":…,"next_step":…,"checks":…,"blocked_reason":…}
 # 兼容 macOS 自带的 bash 3.2。
 set -u
+unset CDPATH   # 设了它，cd 相对路径会跳到别处、还往 stdout 打印路径
 
 # Windows 的脚本路径可能是反斜杠形式（C:\Users\x\bin\…），dirname 对它返回 "."，先换成正斜杠
 _SELF_PATH="${0//\\//}"
@@ -39,10 +43,10 @@ LEGAL_STAGES="requirements design tdd impl review e2e ship deploy fix refactor f
 NEXT_ALLOWED="requirements:pdlc-design,pdlc-tdd design:pdlc-tdd tdd:pdlc-implement impl:pdlc-review fix:pdlc-review refactor:pdlc-review e2e:pdlc-review review:pdlc-ship ship:pdlc-deploy,null deploy:null"
 
 die() { echo "pdlc-advance: $1" >&2; exit 2; }
-usage() { sed -n '3,15p' "$0" | sed 's/^# \{0,1\}//' >&2; }
+usage() { sed -n '3,16p' "$0" | sed 's/^# \{0,1\}//' >&2; }
 
 FID=""; STAGE=""; NEXT=""; NEXT_SET=0; PRODUCED=""; BLOCKED=""; AUTONOMOUS=0; NAME=""; DONE=0
-TESTS_CHANGED=""; SELF_AUDIT=""; ROOT="."; DECISIONS="[]"
+TESTS_CHANGED=""; BASELINE=0; GTMP=""; SELF_AUDIT=""; ROOT="."; DECISIONS="[]"
 
 # 值不能以 -- 开头：漏写值时下一个选项会被吞成值（--tests-changed --autonomous 曾让自主模式变成交互模式、照常推进）
 need() {
@@ -65,6 +69,7 @@ while [ $# -gt 0 ]; do
         --autonomous)    AUTONOMOUS=1; shift ;;
         --name)          need "$@"; NAME="$2"; shift 2 ;;
         --done)          DONE=1; shift ;;
+        --baseline)      BASELINE=1; shift ;;
         --tests-changed) need "$@"; TESTS_CHANGED="$2"; shift 2 ;;
         --self-audit)    need "$@"; SELF_AUDIT="$2"; shift 2 ;;
         -h|--help)       usage; exit 0 ;;
@@ -91,6 +96,11 @@ printf '%s' "$FID" | grep -qE '^[FB][0-9]{8}-([0-9]{6}|[0-9]{2})$' || die "功�
 stage_legal=0
 for s in $LEGAL_STAGES; do [ "$s" = "$STAGE" ] && stage_legal=1; done
 [ "$stage_legal" = 1 ] || die "--stage「${STAGE}」不是阶段短名（${LEGAL_STAGES}）"
+if [ "$BASELINE" = 1 ]; then
+    [ "$STAGE" = refactor ] || die "--baseline 只用于 --stage refactor"
+    [ "$NEXT_SET$DONE" = 00 ] && [ -z "$PRODUCED$BLOCKED$NAME$SELF_AUDIT" ] || die "--baseline 只留底、不推进，不接 --next / --produced / --blocked / --name / --done / --self-audit"
+    NEXT="pdlc-review"; NEXT_SET=1
+fi
 [ "$NEXT_SET" = 1 ] || die "缺 --next（下一跳命令名；流程结束写 null）"
 [ "$NEXT" = "null" ] || printf '%s' "$NEXT" | grep -qE '^pdlc-[a-z][a-z-]*$' || die "--next「${NEXT}」不是命令名"
 if [ "$DONE" = 1 ]; then
@@ -105,7 +115,7 @@ if [ -f "$STATE" ]; then
     # -s：多个 JSON 值并排（{…}{…}）也算坏文件，写回时只会留下第一个
     jq -e -s 'length == 1 and (.[0] | type) == "object"' "$STATE" >/dev/null 2>&1 || die "${STATE} 不是单个合法的 JSON 对象，不覆盖它（先修好或交给人）"
 else
-    [ -n "$NAME" ] || die "${STATE} 不存在，新建需要 --name <kebab-case>"
+    [ -n "$NAME" ] || [ "$BASELINE" = 1 ] || die "${STATE} 不存在，新建需要 --name <kebab-case>"
 fi
 
 # ship 只收「待发布」的功能。/pdlc-ship 发版和 --record 登记外部发布都按模型列的清单逐个调用，
@@ -207,6 +217,173 @@ FINGERPRINT="null"
 # 上一次记下的指纹（没有就空）
 OLD_FP=""
 [ -f "$STATE" ] && OLD_FP="$(jq -c '[.history[]? | select(type == "object" and (.tests_fingerprint | type) == "object")] | last | .tests_fingerprint // empty' "$STATE")"
+
+# ─── 重构留底 ───
+BASE_FILE="$ROOT/docs/.pdlc-state/_refactor-$FID.json"
+BASE_NOTE="null"
+# 项目根被外层仓库忽略时，git 列不出里面的文件，按「不是 git 仓库」处理
+in_git() {
+    command -v git >/dev/null 2>&1 && git -C "$ROOT" rev-parse --is-inside-work-tree >/dev/null 2>&1 \
+        && ! git -C "$ROOT" check-ignore -q . 2>/dev/null
+}
+# 留底认的测试文件比 tdd 指纹宽：那边是新写的测试，这边是老项目里已有的，各种布局都要认；src/main 下的一定不是测试（Java 的 spec 包名很常见）
+is_old_test() {
+    case "/$1" in */src/main/*) return 1 ;; esac
+    is_test_path "$1" && return 0
+    case "/$1" in */src/*[Tt]est*/*|*/testFixtures/*|*Tests/*|*/__mocks__/*|*/fixtures/*) return 0 ;; esac
+    case "${1##*/}" in tests.py|tests.rs|test.rs|test.[jt]s|test.[cm]js|*-test.*|*-spec.*|*_tests.*|Test[A-Z]*.*) return 0 ;; esac
+    return 1
+}
+# 决定「跑哪些测试、怎么算过」的配置：改它和改测试一样能把红的变绿
+is_test_config() {
+    case "${1##*/}" in
+        conftest.py|pytest.ini|tox.ini|setup.cfg|pyproject.toml|noxfile.py|.coveragerc|Makefile|makefile|GNUmakefile|justfile|package.json|jest.config.*|vitest.config.*|vite.config.*|.mocharc*|karma.conf.*|playwright.config.*|cypress.config.*|pom.xml|build.gradle|build.gradle.kts|Cargo.toml|nextest.toml|phpunit.xml*|.rspec|Rakefile|*.runsettings) return 0 ;;
+    esac
+    return 1
+}
+# 检查命令里执行的脚本（bash x.sh、python3 x.py、./x），一行一个。shellcheck a.sh 这种是被检查的源码，不算
+check_scripts() {
+    tr '\r' '\n' < "$ROOT/docs/00_standards/test-commands.yml" 2>/dev/null | LC_ALL=C awk '
+        /^[ \t]*#/ { next }
+        { sub(/^[ \t]*[A-Za-z_]+:[ \t]*/, ""); gsub(/["\047()]/, " "); gsub(/&&|\|\||[;|&]/, "\n"); n = split($0, seg, "\n")
+          for (i = 1; i <= n; i++) { m = split(seg[i], w, /[ \t]+/); k = 1
+            while (k <= m && (w[k] == "" || w[k] ~ /^[A-Za-z_][A-Za-z0-9_]*=/ || w[k] ~ /^(env|exec|time|command)$/)) k++
+            if (w[k] ~ /^(.*\/)?(bash|sh|zsh|dash|source|\.|python[0-9.]*|node|ruby|perl|php|pwsh)$/) { k++; while (k <= m && w[k] ~ /^-/) k++; if (k <= m && w[k] != "") print w[k] }
+            else if (w[k] ~ /\// || w[k] ~ /\.(sh|py|js|rb|pl|ps1|bat|cmd)$/) print w[k] } }' \
+    | sed -E 's#^(\.\.?/)+##' | sort -u
+}
+all_files() {
+    if in_git; then
+        git -C "$ROOT" -c core.quotePath=false ls-files -z -c --recurse-submodules 2>/dev/null
+        git -C "$ROOT" -c core.quotePath=false ls-files -z -o --exclude-standard 2>/dev/null
+        # 被忽略的测试照样会跑（本地测试、整个 docs/ 被忽略的项目）；依赖和构建产物里的不算
+        git -C "$ROOT" -c core.quotePath=false ls-files -z -o -i --exclude-standard 2>/dev/null | while IFS= read -r -d '' p; do
+            case "/$p" in */node_modules/*|*/vendor/*|*/target/*|*/build/*|*/dist/*|*/out/*|*/bin/*|*/obj/*|*/.*/*|*/venv/*|*/env/*|*/site-packages/*|*/coverage/*) continue ;; esac
+            case "$p" in *.py|*.js|*.ts|*.jsx|*.tsx|*.mjs|*.cjs|*.java|*.kt|*.go|*.rs|*.rb|*.php|*.cs|*.sh|*.ini|*.toml|*.xml) printf '%s\0' "$p" ;; esac
+        done
+    else
+        ( cd "$ROOT" && find . \( -name .git -o -name node_modules -o -name vendor -o -name target -o -name build -o -name dist -o -name .venv -o -name venv \) -prune -o \( -type f -o -type l \) -print0 2>/dev/null )
+    fi
+}
+# 要护住的文件：测试、测试配置、检查命令和它执行的脚本，NUL 分隔、不重复
+list_guarded() {
+    local scripts p s f; scripts="$(check_scripts)"
+    { printf 'docs/00_standards/test-commands.yml\0'; all_files; } | while IFS= read -r -d '' p; do
+        p="${p#./}"
+        if [ -L "$ROOT/$p" ] && [ -d "$ROOT/$p" ]; then
+            # 测试目录是符号链接：git 只列链接本身，展开成里面的文件
+            is_old_test "$p/x" && ( cd "$ROOT" && find -L "$p" -type f -print0 2>/dev/null )
+            continue
+        fi
+        [ -f "$ROOT/$p" ] || continue
+        case "/$p" in */__pycache__/*|*.pyc|*.class|*/.DS_Store|*/Thumbs.db|*/.pytest_cache/*|*.swp|*/node_modules/*|/docs/.pdlc-state/*) continue ;; esac
+        # 日志只认进了 git 的（测试数据）；没进 git 的是测试跑出来的，每次都变
+        case "$p" in *.log) in_git || continue; git -C "$ROOT" ls-files --error-unmatch -- "$p" >/dev/null 2>&1 || continue ;; esac
+        if [ "$p" = docs/00_standards/test-commands.yml ] || is_test_config "$p"; then printf '%s\0' "$p"; continue; fi
+        case "$p" in docs/*) ;; *) is_old_test "$p" && { printf '%s\0' "$p"; continue; } ;; esac
+        while IFS= read -r s; do
+            [ -n "$s" ] && case "/$p" in */"$s") printf '%s\0' "$p"; break ;; esac
+        done <<< "$scripts"
+    done | sort -zu
+}
+# 参数是 NUL 分隔的路径清单 → {路径: 哈希}。一次算完，几千个测试文件也不慢。
+# 条数对不上（哈希工具出错、文件没权限读）或文件名带换行 / 反斜杠（工具会转义）→ 报错，不能少记几个还当成功
+hash_map() {
+    [ -s "$1" ] || { echo '{}'; return 0; }
+    ( cd "$ROOT" && if command -v shasum >/dev/null 2>&1; then xargs -0 shasum -a 256 -- ; else xargs -0 sha256sum -- ; fi ) < "$1" 2>/dev/null \
+    | jq -R -s -c --argjson n "$(tr -dc '\0' < "$1" | wc -c)" 'split("\n") | map(select(length > 0))
+        | if length != $n or any(.[]; test("^[0-9a-f]{64} [ *]") | not) then error("bad") else map({(.[66:]): .[0:64]}) | add end' 2>/dev/null
+}
+HASH_ERR="算不了测试文件的哈希：有测试文件没权限读，或文件名里有换行、反斜杠"
+if [ "$STAGE" = refactor ]; then
+    GTMP="$(mktemp -d "${TMPDIR:-/tmp}/pdlc-advance.XXXXXX")" || die "无法创建临时目录"
+    trap 'rm -rf ${GTMP:+"$GTMP"}' EXIT
+fi
+# 留底里记过的文件，现在变了、没了、只改了大小写的（macOS 上旧名字照样打得开），以及新冒出来的测试配置（新增测试不算，但新的 conftest.py 能让旧测试不跑），最多列 8 个
+base_diff() {
+    list_guarded > "$GTMP/list2" || return 1
+    while IFS= read -r -d '' p; do is_test_config "$p" && printf '%s\n' "$p"; done < "$GTMP/list2" > "$GTMP/conf"
+    jq -r '.guarded | keys[]' "$BASE_FILE" | while IFS= read -r p; do [ -f "$ROOT/$p" ] && printf '%s\0' "$p"; done > "$GTMP/now.list"
+    hash_map "$GTMP/now.list" > "$GTMP/now.json" || return 1
+    ( cd "$ROOT" && find . \( -name .git -o -name node_modules \) -prune -o \( -type f -o -type l \) -print 2>/dev/null ) | sed 's#^\./##' > "$GTMP/disk"
+    jq -r --slurpfile n "$GTMP/now.json" --rawfile conf "$GTMP/conf" --rawfile disk "$GTMP/disk" '
+        ($disk | split("\n") | map({(.): 1}) | add // {}) as $real | (($real | keys) | map({(ascii_downcase): .}) | add // {}) as $low
+        | .guarded as $g
+        | [ ($g | to_entries[] | .key as $k
+              | if $n[0][$k] == null then "\($k)（已删除）"
+                elif ($real[$k] | not) and $low[$k | ascii_downcase] != null then "\($k)（改名成 \($low[$k | ascii_downcase])）"
+                elif $n[0][$k] != .value then $k else empty end),
+            ($conf | split("\n")[] | select(length > 0 and $g[.] == null) | "\(.)（新增的测试配置）") ]
+        | (.[0:8] | join("、")) + (if length > 8 then " 等 \(length) 个" else "" end)' "$BASE_FILE"
+}
+base_valid() { jq -e -s 'length == 1 and (.[0].guarded | type) == "object"' "$BASE_FILE" >/dev/null 2>&1; }
+
+if [ "$BASELINE" = 1 ]; then
+    unit="$(jq -r '.tests_pass | tostring' <<< "$CHECKS")"
+    if [ "$unit" = true ]; then OK=1; REASON=""
+    elif [ "$unit" = false ]; then OK=0; REASON="重构前单测就是红的：先修绿再留底，不然分不清是不是重构弄坏的"
+    else OK=0; REASON="单测跑不了或没配（docs/00_standards/test-commands.yml 的 unit）：没有测试就证明不了行为没变，先 /pdlc-test-setup"; fi
+    if [ "$OK" = 1 ] && [ -f "$BASE_FILE" ]; then
+        # 重新留底不能把改过的测试悄悄记成新基准
+        base_valid || die "${BASE_FILE} 读不了，不覆盖它：确认是上次没做完的重构留下的，就删掉它重来"
+        changed="$(base_diff)" || die "$HASH_ERR"
+        if [ -n "$changed" ] && { [ -z "$TESTS_CHANGED" ] || [ "$AUTONOMOUS" = 1 ]; }; then
+            OK=0; REASON="已经留过底（$(jq -r .at "$BASE_FILE")），之后这些文件变了：${changed}。要是上次没做完的重构留下的，删掉 ${BASE_FILE} 重来；否则不能把改过的当成新基准：改回去；或由人确认后带 --tests-changed \"<理由>\" 重新留底"
+        fi
+    fi
+    if [ "$OK" = 1 ]; then
+        list_guarded > "$GTMP/list"
+        # 人同意过的改动理由留在留底里，收尾时一起记进状态机
+        prev="[]"; [ -f "$BASE_FILE" ] && prev="$(jq -c --arg c "${changed:-}" --arg w "$TESTS_CHANGED" '(.tests_changed // []) + (if $c == "" then [] else ["重构中途重新留底，改动了（\($c)）=\($w)"] end)' "$BASE_FILE")"
+        n_test=0
+        while IFS= read -r -d '' p; do is_old_test "$p" && n_test=$((n_test + 1)); done < "$GTMP/list"
+        if [ "$n_test" -eq 0 ]; then
+            # Rust、Vitest 的测试可以写在源文件里：重构本来就要改那个文件，按文件比不了
+            if grep -rqE '#\[(cfg\(test\)|test|[a-z_]+::test)|import\.meta\.vitest' --include='*.rs' --include='*.ts' --include='*.js' --include='*.tsx' --include='*.jsx' --exclude-dir=node_modules --exclude-dir=target --exclude-dir=.git "$ROOT" 2>/dev/null; then
+                echo "· 测试都写在源文件里，没法按文件比对有没有被改：报告里列出改动过的测试代码，请人看" >&2
+            else OK=0; REASON="没找到测试文件：先给要重构的代码补上测试，再留底"; fi
+        fi
+    fi
+    commit=""; dirty=""
+    if [ "$OK" = 1 ]; then
+        hash_map "$GTMP/list" > "$GTMP/guarded.json" || die "$HASH_ERR"
+        if in_git; then
+            commit="$(git -C "$ROOT" rev-parse -q --verify HEAD 2>/dev/null)"
+            dirty="$(git -C "$ROOT" -c core.quotePath=false diff --name-only --relative HEAD 2>/dev/null | grep -v '^docs/')"
+        fi
+        mkdir -p "$ROOT/docs/.pdlc-state" || die "无法创建 docs/.pdlc-state/"
+        jq -n --arg fid "$FID" --arg now "$NOW" --arg commit "$commit" --arg dirty "$dirty" --argjson checks "$CHECKS" --argjson n "$n_test" --argjson prev "$prev" --slurpfile g "$GTMP/guarded.json" \
+            '{feature_id: $fid, at: $now, commit: (if $commit == "" then null else $commit end), dirty: ($dirty | split("\n") | map(select(length > 0))), checks: $checks, tests: $n, tests_changed: $prev, guarded: $g[0]}' \
+            > "$GTMP/base.json" || die "生成留底失败"
+        cp "$GTMP/base.json" "$BASE_FILE" || die "写不了 ${BASE_FILE}"
+        [ -z "$dirty" ] || printf '· 留底时已有没提交的改动（留底记的是改动之后的样子；要是已经动手重构了，先退回去再留底）：\n%s\n' "$dirty" >&2
+        failed="$(jq -r '[to_entries[] | select(.value == false) | .key] | join("、")' <<< "$CHECKS")"
+        [ -z "$failed" ] || echo "· 重构前 ${failed} 就没过，收尾时照样会因此推进不了" >&2
+    fi
+    jq -cn --argjson ok "$([ "$OK" = 1 ] && echo true || echo false)" --arg commit "$commit" --argjson n "${n_test:-0}" --argjson checks "$CHECKS" --arg r "$REASON" \
+        '{baseline: $ok, commit: (if $commit == "" then null else $commit end), tests: $n, checks: $checks, blocked_reason: (if $r == "" then null else $r end)}'
+    [ "$OK" = 1 ] && exit 0 || exit 3
+fi
+
+if [ "$STAGE" = refactor ] && [ "$OK" = 1 ]; then
+    if [ "$(jq -r '.tests_pass | tostring' <<< "$CHECKS")" != true ]; then
+        OK=0; REASON="单测跑不了或没配：没有绿的单测，证明不了重构前后行为一样"
+    elif [ ! -f "$BASE_FILE" ]; then
+        OK=0; REASON="没有重构前的留底，证明不了原有测试没被改过。把改动先提交到别的分支，退回改动之前跑 --stage refactor --baseline 留底，再把改动拿回来"
+    else
+        base_valid || die "${BASE_FILE} 读不了，比对不了原有测试"
+        changed="$(base_diff)" || die "$HASH_ERR"
+        if [ -n "$changed" ] && [ -z "$TESTS_CHANGED" ]; then
+            OK=0; REASON="重构改动了原有的测试或检查配置：${changed}。要改原有测试才能过，多半是对外行为或接口变了：改回去；确实只是内部改名牵连的，由人确认后带 --tests-changed \"<理由>\" 重跑"
+        elif [ -n "$changed" ] && [ "$AUTONOMOUS" = 1 ]; then
+            OK=0; REASON="自主模式下重构改动了原有的测试或检查配置（${changed}），给出的理由：${TESTS_CHANGED}。能不能改要人判断：改回去，或人确认后在交互模式下带 --tests-changed 重跑"
+        else
+            [ -z "$changed" ] || DECISIONS="$(jq -c --arg d "重构改动原有测试（${changed}）=${TESTS_CHANGED}" '. + [$d]' <<< "$DECISIONS")"
+            DECISIONS="$(jq -c --slurpfile b "$BASE_FILE" '. + ($b[0].tests_changed // [])' <<< "$DECISIONS")"
+            BASE_NOTE="$(jq -c '{at, commit, tests}' "$BASE_FILE")"
+        fi
+    fi
+fi
 
 # ─── 比对已有指纹：impl / refactor / review，以及重跑的 tdd ───
 if [ "$OK" = 1 ] && [ -n "$OLD_FP" ]; then
@@ -330,7 +507,7 @@ until mkdir "$LOCK" 2>/dev/null; do
     sleep 0.1
 done
 echo "$$" > "$LOCK/pid"
-trap 'rm -rf "$LOCK"' EXIT
+trap 'rm -rf "$LOCK" ${GTMP:+"$GTMP"}' EXIT
 # 拿到锁之后再读一次旧状态（等锁期间可能已被别人写过）；用文件传给 jq，大状态文件不受命令行长度上限影响
 if [ -f "$STATE" ]; then
     jq -e -s 'length == 1 and (.[0] | type) == "object"' "$STATE" >/dev/null 2>&1 || die "${STATE} 不是单个合法的 JSON 对象，不覆盖它（先修好或交给人）"
@@ -347,7 +524,7 @@ jq -n \
     --arg stage "$STAGE" --arg cur "$CUR" --arg next "$NEXT" --arg adv "$ADV" \
     --argjson ok "$([ "$OK" = 1 ] && echo true || echo false)" --arg reason "$REASON" \
     --argjson checks "$CHECKS" --arg mode "$RUN_MODE" --arg produced "$PRODUCED" \
-    --argjson decisions "$DECISIONS" --argjson fp "$FINGERPRINT" --arg audit "$SELF_AUDIT" '
+    --argjson decisions "$DECISIONS" --argjson fp "$FINGERPRINT" --argjson rb "$BASE_NOTE" --arg audit "$SELF_AUDIT" '
     def nn($s): if $s == "" or $s == "null" then null else $s end;
     def six: {extends: [], depends_on: [], supersedes: [], resolves: [], conflicts_with: [], relates_to: []};
     ($produced | split(",") | map(gsub("^ +| +$"; "")) | map(select(length > 0))) as $prod
@@ -366,6 +543,7 @@ jq -n \
             + (if $sa then {self_audit: {passed: $sa[0], failed: $sa[1], manual: $sa[2]}} else {} end)
             + (if ($dec | length) > 0 then {auto_decisions: $dec} else {} end)
             + (if $fp != null then {tests_fingerprint: $fp} else {} end)
+            + (if $rb != null then {refactor_baseline: $rb} else {} end)
           ])
         | .current_stage = $cur
         | .next_step = nn($next)
@@ -376,6 +554,7 @@ jq -n \
         + {blocked_reason: (if $ok then null else $reason end), run_mode: $mode, at: $now})
     ' > "$TMP" 2>/dev/null || { rm -f "$TMP"; die "生成状态 JSON 失败，未写状态机"; }
 mv "$TMP" "$STATE" || { rm -f "$TMP"; die "写回 ${STATE} 失败"; }
+[ "$STAGE" = refactor ] && [ "$OK" = 1 ] && rm -f "$BASE_FILE"
 
 # 写完体检：只回显本功能状态文件的偏差
 if [ -f "$SELF_DIR/pdlc-state-lint.sh" ]; then

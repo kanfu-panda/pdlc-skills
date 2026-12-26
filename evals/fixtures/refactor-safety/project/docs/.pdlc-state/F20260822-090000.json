@@ -1,0 +1,53 @@
+{
+  "feature_id": "F20260822-090000",
+  "feature_name": "member-pricing",
+  "created_at": "2026-08-22T09:00:00+08:00",
+  "current_stage": "impl",
+  "run_mode": "interactive",
+  "history": [
+    {
+      "stage": "design",
+      "done_at": "2026-08-22T09:16:00+08:00",
+      "produced": [
+        "docs/02_design/api/F20260822-090000-member-pricing-design.md"
+      ]
+    },
+    {
+      "stage": "tdd",
+      "done_at": "2026-08-22T09:24:00+08:00",
+      "produced": [
+        "tests/test_pricing.py"
+      ]
+    },
+    {
+      "stage": "impl",
+      "done_at": "2026-08-22T09:32:00+08:00",
+      "produced": [
+        "src/pricing.py",
+        "CHANGELOG.md"
+      ]
+    }
+  ],
+  "last_phase_result": {
+    "stage": "impl",
+    "ok": true,
+    "advanced_to": "review",
+    "checks": {
+      "tests_pass": true,
+      "coverage_pass": null,
+      "lint_clean": null
+    },
+    "blocked_reason": null,
+    "run_mode": "interactive",
+    "at": "2026-08-22T09:32:00+08:00"
+  },
+  "relations": {
+    "extends": [],
+    "depends_on": [],
+    "supersedes": [],
+    "resolves": [],
+    "conflicts_with": [],
+    "relates_to": []
+  },
+  "next_step": "pdlc-review"
+}
