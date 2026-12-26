@@ -1,0 +1,99 @@
+2026-12-26 00:48:11.940 UTC [61] LOG:  starting PostgreSQL 17.11 (Debian 17.11-1.pgdg13+2) on aarch64-unknown-linux-gnu, compiled by gcc (Debian 14.2.0-19) 14.2.0, 64-bit
+2026-12-26 00:48:11.942 UTC [61] LOG:  listening on Unix socket "/var/run/postgresql/.s.PGSQL.5432"
+2026-12-26 00:48:11.947 UTC [65] LOG:  database system was shut down at 2026-12-26 00:48:11 UTC
+2026-12-26 00:48:11.949 UTC [61] LOG:  database system is ready to accept connections
+2026-12-26 00:48:12.058 UTC [71] LOG:  duration: 0.665 ms  statement: SELECT 1 FROM pg_database WHERE datname = 'postgres' ;
+2026-12-26 00:48:12.059 UTC [61] LOG:  received fast shutdown request
+2026-12-26 00:48:12.060 UTC [61] LOG:  aborting any active transactions
+2026-12-26 00:48:12.062 UTC [61] LOG:  background worker "logical replication launcher" (PID 68) exited with exit code 1
+2026-12-26 00:48:12.062 UTC [63] LOG:  shutting down
+2026-12-26 00:48:12.063 UTC [63] LOG:  checkpoint starting: shutdown immediate
+2026-12-26 00:48:12.067 UTC [63] LOG:  checkpoint complete: wrote 3 buffers (0.0%); 0 WAL file(s) added, 0 removed, 0 recycled; write=0.002 s, sync=0.001 s, total=0.006 s; sync files=2, longest=0.001 s, average=0.001 s; distance=0 kB, estimate=0 kB; lsn=0/14EF770, redo lsn=0/14EF770
+2026-12-26 00:48:12.070 UTC [61] LOG:  database system is shut down
+2026-12-26 00:48:12.176 UTC [1] LOG:  starting PostgreSQL 17.11 (Debian 17.11-1.pgdg13+2) on aarch64-unknown-linux-gnu, compiled by gcc (Debian 14.2.0-19) 14.2.0, 64-bit
+2026-12-26 00:48:12.176 UTC [1] LOG:  listening on IPv4 address "0.0.0.0", port 5432
+2026-12-26 00:48:12.176 UTC [1] LOG:  listening on IPv6 address "::", port 5432
+2026-12-26 00:48:12.178 UTC [1] LOG:  listening on Unix socket "/var/run/postgresql/.s.PGSQL.5432"
+2026-12-26 00:48:12.182 UTC [77] LOG:  database system was shut down at 2026-12-26 00:48:12 UTC
+2026-12-26 00:48:12.184 UTC [1] LOG:  database system is ready to accept connections
+2026-12-26 00:48:12.318 UTC [87] FATAL:  role "root" does not exist
+2026-12-26 00:48:12.408 UTC [94] LOG:  duration: 2.541 ms  statement: create table acct(id int primary key, bal int, note text);
+2026-12-26 00:48:12.409 UTC [94] LOG:  duration: 0.719 ms  statement: insert into acct select g,100,'n' from generate_series(1,50) g;
+2026-12-26 00:48:12.411 UTC [94] LOG:  duration: 1.682 ms  statement: create table "订单"(id int primary key, acct_id int references acct(id), "备 注" text);
+2026-12-26 00:48:12.411 UTC [94] LOG:  duration: 0.359 ms  statement: select * from acct where note = 'a,"b",''c''' and id in (1,2,3);
+2026-12-26 00:48:12.411 UTC [94] LOG:  duration: 0.073 ms  statement: select id,
+		bal   -- 注释, 带 "引号"
+	from acct
+	where note = 'x
+	y,2026-12-26 01:02:03.004 UTC,"z"';
+2026-12-26 00:48:12.412 UTC [94] LOG:  duration: 0.606 ms  statement: insert into "订单" values (1,1,'中文，"引号" 和 \ 反斜杠');
+2026-12-26 00:48:12.412 UTC [94] LOG:  duration: 0.053 ms  statement: select '{"a": "b\n"}'::json;
+2026-12-26 00:48:12.412 UTC [94] LOG:  duration: 0.028 ms  parse <unnamed>: select "备 注" from "订单" where id = 1 
+2026-12-26 00:48:12.412 UTC [94] LOG:  duration: 0.067 ms  bind <unnamed>: select "备 注" from "订单" where id = 1 
+2026-12-26 00:48:12.412 UTC [94] LOG:  duration: 0.006 ms  execute <unnamed>: select "备 注" from "订单" where id = 1 
+2026-12-26 00:48:12.413 UTC [94] LOG:  duration: 0.038 ms  parse <unnamed>: select * from acct where id = $1 and note = $2 
+2026-12-26 00:48:12.413 UTC [94] LOG:  duration: 0.035 ms  bind <unnamed>: select * from acct where id = $1 and note = $2 
+2026-12-26 00:48:12.413 UTC [94] DETAIL:  Parameters: $1 = '7', $2 = 'it''s "q", ok'
+2026-12-26 00:48:12.413 UTC [94] LOG:  duration: 0.006 ms  execute <unnamed>: select * from acct where id = $1 and note = $2 
+2026-12-26 00:48:12.413 UTC [94] DETAIL:  Parameters: $1 = '7', $2 = 'it''s "q", ok'
+2026-12-26 00:48:12.413 UTC [94] LOG:  duration: 0.198 ms  statement: select $tag$ LOG:  duration: 5 ms  statement: x $tag$;
+2026-12-26 00:48:12.413 UTC [94] ERROR:  division by zero
+2026-12-26 00:48:12.413 UTC [94] STATEMENT:  select 1/0;
+2026-12-26 00:48:12.413 UTC [94] ERROR:  syntax error at or near "selec" at character 1
+2026-12-26 00:48:12.413 UTC [94] STATEMENT:  selec 错误;
+2026-12-26 00:48:12.508 UTC [101] LOG:  duration: 0.336 ms  statement: prepare p(int,text) as select * from acct where id=$1 and note=$2
+2026-12-26 00:48:12.509 UTC [101] LOG:  duration: 0.328 ms  statement: execute p(3,'z')
+2026-12-26 00:48:12.509 UTC [101] DETAIL:  prepare: prepare p(int,text) as select * from acct where id=$1 and note=$2
+2026-12-26 00:48:13.823 UTC [115] LOG:  process 115 still waiting for ShareLock on transaction 743 after 200.875 ms
+2026-12-26 00:48:13.823 UTC [115] DETAIL:  Process holding the lock: 114. Wait queue: 115.
+2026-12-26 00:48:13.823 UTC [115] CONTEXT:  while updating tuple (0,1) in relation "acct"
+2026-12-26 00:48:13.823 UTC [115] STATEMENT:  begin; update acct set bal=1 where id=2; select pg_sleep(1); update acct set bal=1 where id=1; commit
+2026-12-26 00:48:13.823 UTC [114] LOG:  process 114 detected deadlock while waiting for ShareLock on transaction 744 after 200.874 ms
+2026-12-26 00:48:13.823 UTC [114] DETAIL:  Process holding the lock: 115. Wait queue: .
+2026-12-26 00:48:13.823 UTC [114] CONTEXT:  while updating tuple (0,2) in relation "acct"
+2026-12-26 00:48:13.823 UTC [114] STATEMENT:  begin; update acct set bal=1 where id=1; select pg_sleep(1); update acct set bal=1 where id=2; commit
+2026-12-26 00:48:13.823 UTC [114] ERROR:  deadlock detected
+2026-12-26 00:48:13.823 UTC [114] DETAIL:  Process 114 waits for ShareLock on transaction 744; blocked by process 115.
+	Process 115 waits for ShareLock on transaction 743; blocked by process 114.
+	Process 114: begin; update acct set bal=1 where id=1; select pg_sleep(1); update acct set bal=1 where id=2; commit
+	Process 115: begin; update acct set bal=1 where id=2; select pg_sleep(1); update acct set bal=1 where id=1; commit
+2026-12-26 00:48:13.823 UTC [114] HINT:  See server log for query details.
+2026-12-26 00:48:13.823 UTC [114] CONTEXT:  while updating tuple (0,2) in relation "acct"
+2026-12-26 00:48:13.823 UTC [114] STATEMENT:  begin; update acct set bal=1 where id=1; select pg_sleep(1); update acct set bal=1 where id=2; commit
+2026-12-26 00:48:13.823 UTC [115] LOG:  process 115 acquired ShareLock on transaction 743 after 201.026 ms
+2026-12-26 00:48:13.823 UTC [115] CONTEXT:  while updating tuple (0,1) in relation "acct"
+2026-12-26 00:48:13.823 UTC [115] STATEMENT:  begin; update acct set bal=1 where id=2; select pg_sleep(1); update acct set bal=1 where id=1; commit
+2026-12-26 00:48:13.825 UTC [115] LOG:  duration: 1209.491 ms  statement: begin; update acct set bal=1 where id=2; select pg_sleep(1); update acct set bal=1 where id=1; commit
+2026-12-26 00:48:14.459 UTC [148] ERROR:  could not obtain lock on row in relation "acct"
+2026-12-26 00:48:14.459 UTC [148] STATEMENT:  select * from acct where id=3 for update nowait
+2026-12-26 00:48:14.564 UTC [129] LOG:  process 129 still waiting for ShareLock on transaction 745 after 205.403 ms
+2026-12-26 00:48:14.564 UTC [129] DETAIL:  Process holding the lock: 122. Wait queue: 129.
+2026-12-26 00:48:14.564 UTC [129] CONTEXT:  while updating tuple (0,3) in relation "acct"
+2026-12-26 00:48:14.564 UTC [129] STATEMENT:  update acct set bal=3
+	 where id=3 -- "w", x
+2026-12-26 00:48:14.669 UTC [149] LOG:  process 149 still waiting for ExclusiveLock on tuple (0,3) of relation 16384 of database 5 after 208.211 ms
+2026-12-26 00:48:14.669 UTC [149] DETAIL:  Process holding the lock: 129. Wait queue: 149.
+2026-12-26 00:48:14.669 UTC [149] STATEMENT:  set lock_timeout='500ms'; update acct set bal=4 where id=3
+2026-12-26 00:48:14.682 UTC [150] LOG:  process 150 still waiting for AccessExclusiveLock on relation 16384 of database 5 after 201.005 ms
+2026-12-26 00:48:14.682 UTC [150] DETAIL:  Processes holding the lock: 122, 129, 149. Wait queue: 150.
+2026-12-26 00:48:14.682 UTC [150] STATEMENT:  set statement_timeout='600ms'; alter table acct add column z int
+2026-12-26 00:48:14.968 UTC [149] ERROR:  canceling statement due to lock timeout
+2026-12-26 00:48:14.968 UTC [149] STATEMENT:  set lock_timeout='500ms'; update acct set bal=4 where id=3
+2026-12-26 00:48:15.082 UTC [150] ERROR:  canceling statement due to statement timeout
+2026-12-26 00:48:15.082 UTC [150] STATEMENT:  set statement_timeout='600ms'; alter table acct add column z int
+2026-12-26 00:48:15.430 UTC [122] LOG:  duration: 1503.737 ms  statement: begin; update acct set bal=2 where id=3; select pg_sleep(1.5); commit
+2026-12-26 00:48:15.430 UTC [129] LOG:  process 129 acquired ShareLock on transaction 745 after 1071.450 ms
+2026-12-26 00:48:15.430 UTC [129] CONTEXT:  while updating tuple (0,3) in relation "acct"
+2026-12-26 00:48:15.430 UTC [129] STATEMENT:  update acct set bal=3
+	 where id=3 -- "w", x
+2026-12-26 00:48:15.431 UTC [129] LOG:  duration: 1072.833 ms  statement: update acct set bal=3
+	 where id=3 -- "w", x
+2026-12-26 00:48:15.515 UTC [156] ERROR:  update or delete on table "acct" violates foreign key constraint "订单_acct_id_fkey" on table "订单"
+2026-12-26 00:48:15.515 UTC [156] DETAIL:  Key (id)=(1) is still referenced from table "订单".
+2026-12-26 00:48:15.515 UTC [156] STATEMENT:  delete from acct where id=1
+2026-12-26 00:48:15.712 UTC [163] ERROR:  canceling statement due to statement timeout
+2026-12-26 00:48:15.712 UTC [163] STATEMENT:  set statement_timeout=100; select pg_sleep(1)
+2026-12-26 00:48:15.806 UTC [170] LOG:  duration: 0.061 ms  statement: set idle_in_transaction_session_timeout='300ms';
+2026-12-26 00:48:15.806 UTC [170] LOG:  duration: 0.008 ms  statement: begin;
+2026-12-26 00:48:15.806 UTC [170] LOG:  duration: 0.114 ms  statement: select 1;
+2026-12-26 00:48:16.109 UTC [170] FATAL:  terminating connection due to idle-in-transaction timeout

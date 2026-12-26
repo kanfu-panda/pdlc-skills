@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **慢查询汇总和锁检查认 PostgreSQL 的 csvlog / jsonlog**：以前只认文本日志，用 CSV 或 JSON 日志的要先改数据库配置再等问题重现。现在直接给文件就行，`/pdlc-adopt --slow-log`、`--locks`、`/pdlc-perf`、`/pdlc-review` 都能用
+  - 日志被截断、有记录读不全时会写明条数；锁检查没查出问题但有记录读不全时判「无法判定」，不说没问题
+  - 同一服务器同时写了几种格式的，慢查询汇总要求只给一种，免得重复计数
+
 ## [1.7.53] - 2026-12-26
 
 重构老代码有了安全网：动手前先留底，收尾时核对原有测试没被改过。另外修了循环驱动中断时漏杀子进程的问题。

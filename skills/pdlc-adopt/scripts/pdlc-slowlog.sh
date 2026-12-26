@@ -4,7 +4,7 @@
 # 用法：bash pdlc-slowlog.sh [--top N | --sample K] [--format auto|mysql|pg] <日志文件>...
 #
 #   mysql  MySQL / MariaDB 慢查询日志（slow_query_log）：「# Query_time: … Rows_examined: …」后跟语句
-#   pg     PostgreSQL 服务日志（log_min_duration_statement）：「duration: 123.4 ms  statement: …」
+#   pg     PostgreSQL 服务日志（log_min_duration_statement）：「duration: 123.4 ms  statement: …」；文本、csvlog、jsonlog 都认
 #   auto   按内容判断（默认）
 #   --sample K  不出表，只输出第 K 名里耗时最长那一次的原句（以分号结尾），拿去库上跑 EXPLAIN。
 #               PostgreSQL 扩展协议的 $1 换成紧跟其后的「DETAIL:  Parameters:」里的值（日志里没有就原样留着）。
@@ -15,15 +15,17 @@
 # IN (…) 列表折成 (?+)，批量 VALUES 只留第一组，空白合并、转小写——
 # 同一条语句换了参数算同一行。只读给定的文件，不连库、不执行任何 SQL。
 # 扩展协议的 parse / bind 耗时计入同一语句的总耗时，次数只按 execute / statement 算。
-# 逐个文件判格式：空文件跳过，MySQL 与 PostgreSQL 混着给报错；csvlog / jsonlog 不支持（请改用 stderr 文本日志）。
+# 逐个文件判格式：空文件跳过，MySQL 与 PostgreSQL 混着给报错；csvlog / jsonlog 先由同目录的 pdlc-pglog.sh 还原成文本再读。
+# PostgreSQL 的文本、csv、json 日志不能混着给：服务器会把同一条记录同时写进几种格式，混着读会重复计数。
 #
 # 输出（stdout）：Markdown 表，按原始精度的总耗时降序。读不懂的记录不静默丢弃：汇总行写明「跳过 N 条（原因）」，
 # 疑似被截断的末条在表后标出。列：排名 / 次数 / 总耗时 s / 平均 ms / 最大 ms / 平均扫描行数 / 指纹。
 # 「平均扫描行数」只有 MySQL 日志有（Rows_examined），PostgreSQL 写 —。
 #
-# 退出码：0 已输出 · 1 没识别出任何慢查询条目（格式不对、csv / json、日志为空），或 --sample 超出语句种数 · 2 参数错误、文件读不了、文件格式不一致。
+# 退出码：0 已输出 · 1 没识别出任何慢查询条目（格式不对、日志为空），或 --sample 超出语句种数 · 2 参数错误、文件读不了、文件格式不一致。
 # 兼容 macOS 自带的 bash 3.2 与 BSD awk（只用 POSIX awk）。
 set -u
+unset CDPATH   # 设了它，cd 会把目录打印进 SELF_DIR
 export LC_ALL=C   # 排序与小数点按 C 语言环境，不受用户 locale 影响
 
 TOP=10
@@ -31,6 +33,8 @@ SAMPLE=""
 FORMAT=auto
 FILES=""
 
+_SELF_PATH="${0//\\//}"   # Windows 的脚本路径可能是反斜杠形式
+SELF_DIR="$(cd "$(dirname "$_SELF_PATH")" && pwd)"
 usage() { sed -n '3,11p' "$0" | sed 's/^# \{0,1\}//' >&2; }
 die() { echo "pdlc-slowlog: $1" >&2; exit 2; }
 
@@ -52,8 +56,8 @@ case "$FORMAT" in auto|mysql|pg) ;; *) die "--format 只支持 auto / mysql / pg
 
 # 判断一个文件的格式：mysql / pg / csv / json / none（csvlog 与 jsonlog 的行里也有「duration: … statement:」，要先排除）
 detect() {
-    if grep -qE '^\{.*"message" *: *"duration: [0-9.]+ ms' "$1" 2>/dev/null; then echo json
-    elif grep -qE '^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9:.]+( [A-Za-z0-9+-]+)?,.*,[0-9A-Z]{5},"duration: [0-9.]+ ms' "$1" 2>/dev/null; then echo csv
+    local s; s="$(bash "$SELF_DIR/pdlc-pglog.sh" --kind "$1" 2>/dev/null)"
+    if [ -n "$s" ] && [ "$s" != none ]; then echo "$s"
     elif grep -q '^# Query_time:' "$1" 2>/dev/null; then echo mysql
     elif grep -qE 'duration: [0-9.]+ ms +(statement|execute [^:]*|parse [^:]*|bind [^:]*):' "$1" 2>/dev/null; then echo pg
     else echo none
@@ -61,16 +65,34 @@ detect() {
 }
 
 # 逐个文件判格式：空文件跳过；csv / json 不支持；认不出的退出 1；MySQL 与 PostgreSQL 混着给退出 2
+[ -f "$SELF_DIR/pdlc-pglog.sh" ] || die "找不到同目录的 pdlc-pglog.sh"
+TMP="$(mktemp "${TMPDIR:-/tmp}/pdlc-slowlog.XXXXXX")" || die "无法创建临时文件"
+trap 'rm -f "$TMP" "$TMP".*' EXIT
+: > "$TMP.bad"
 USE=""
 SEEN=""
+SHAPES=""   # PostgreSQL 日志的写法：text / csv / json（要用 wc -w 数，GNU wc 在 C 语言环境下不把中文算成词）
+nconv=0
 while IFS= read -r f; do
     [ -n "$f" ] || continue
     grep -q '[^[:space:]]' "$f" 2>/dev/null || { echo "pdlc-slowlog: 跳过空文件 ${f}" >&2; continue; }
     k="$(detect "$f")"
     case "$k" in
-        csv|json)
-            echo "pdlc-slowlog: ${f} 是 PostgreSQL 的 ${k}log，暂不支持：请把 log_destination 改回 stderr 文本日志再汇总" >&2
+        "csv?")
+            echo "pdlc-slowlog: ${f} 像 PostgreSQL 的 csvlog，但列对不上（被改写过？），读不了：给服务器写的原始文件" >&2
             exit 1 ;;
+        csv|json)
+            [ "$FORMAT" != mysql ] || die "${f} 是 PostgreSQL 的 ${k}log，不是 MySQL 慢日志"
+            nconv=$((nconv + 1))
+            bash "$SELF_DIR/pdlc-pglog.sh" "$f" > "$TMP.conv$nconv" 2> "$TMP.err"; rc=$?
+            case "$rc" in
+                0) ;;
+                3) awk '{ for (i = 0; i < $1; i++) print "S\t日志记录读不全" }' "$TMP.err" >> "$TMP.bad" ;;
+                *) die "${f}：$(cat "$TMP.err")" ;;
+            esac
+            case " $SHAPES " in *" $k "*) ;; *) SHAPES="$SHAPES $k" ;; esac
+            f="$TMP.conv$nconv"; k=pg ;;
+        pg) case " $SHAPES " in *" text "*) ;; *) SHAPES="$SHAPES text" ;; esac ;;
     esac
     if [ "$FORMAT" = auto ]; then
         if [ "$k" = none ]; then
@@ -80,6 +102,7 @@ while IFS= read -r f; do
         case " $SEEN " in *" $k "*) ;; *) SEEN="$SEEN $k" ;; esac
         [ "$(printf '%s' "$SEEN" | wc -w | tr -d ' ')" -le 1 ] || die "文件格式不一致（${SEEN# }）：MySQL 与 PostgreSQL 的日志请分开汇总"
     fi
+    [ "$(printf '%s' "$SHAPES" | wc -w | tr -d ' ')" -le 1 ] || die "PostgreSQL 日志的几种格式混着给了（${SHAPES/ text/ 文本}）：服务器可能把同一条记录写进了每一种，混着汇总会重复计数，只给一种"
     USE="$USE
 $f"
 done <<EOF
@@ -341,17 +364,16 @@ records() {
     END { flush() }'
 }
 
-TMP="$(mktemp "${TMPDIR:-/tmp}/pdlc-slowlog.XXXXXX")" || die "无法创建临时文件"
-trap 'rm -f "$TMP" "$TMP.agg" "$TMP.skip"' EXIT
 records > "$TMP"
+cat "$TMP.bad" >> "$TMP"
 
 # 跳过的记录按原因汇总：「总数 TAB 管理命令 1 条、只有头没有语句 2 条」
 awk -F '\t' '
     $1 == "S" { c[$2]++; t++ }
     END {
         if (!t) exit
-        split("管理命令 只有头没有语句 语句为空", ord, " ")
-        for (i = 1; i <= 3; i++) if (c[ord[i]]) s = s (s == "" ? "" : "、") ord[i] " " c[ord[i]] " 条"
+        split("管理命令 只有头没有语句 语句为空 日志记录读不全", ord, " ")
+        for (i = 1; i <= 4; i++) if (c[ord[i]]) s = s (s == "" ? "" : "、") ord[i] " " c[ord[i]] " 条"
         printf "%d\t%s\n", t, s
     }' "$TMP" > "$TMP.skip"
 skipn=0; skipwhy=""
