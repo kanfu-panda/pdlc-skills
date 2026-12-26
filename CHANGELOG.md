@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.7.57] - 2026-12-26
+
+Java 服务卡死、CPU 飙高、内存溢出时，不用再翻几千行线程快照：导出文件交给 `/pdlc-fix`，它指出该看哪几行代码。
+
 ### Added
 
 - **Java 服务卡死、CPU 飙高、内存溢出的排查**：`/pdlc-fix` 先给出该导哪些文件的命令，再由新脚本 `pdlc-jvm.sh`（只读、不连服务器）从线程快照、`top -H`、对象统计和内存溢出日志里
