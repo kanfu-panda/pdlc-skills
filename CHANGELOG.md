@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.7.56] - 2026-12-26
+
+每条验收标准都要对得上测试：漏测哪一条，脚本会点名，不再靠 AI 自己数。
+
 ### Added
 
 - **验收标准逐条对得上测试**：以前「每条验收标准都有测试」只靠 AI 自己数，漏了也没人发现。现在 PRD 里每条验收标准带编号（`AC-1`、`AC-2`），测试上方标明对应哪一条，脚本逐条核对，漏了的点名、不推进
