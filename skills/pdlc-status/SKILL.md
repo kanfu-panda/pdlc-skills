@@ -167,6 +167,14 @@ terminal_state: null
 有评审通过、待发布的功能（`next_step` 为 `pdlc-ship`，且 `last_phase_result.ok` 不是 `false`）时，「待办建议」里给每个这样的功能写一条上面那样的提示：
 很多团队用自己的流程发版，不跑 `/pdlc-ship`，功能就一直停在待发布。
 
+### 3.4 需求或设计改过、下游没跟上的
+
+运行 `bash <本 skill 目录>/scripts/pdlc-docs.sh --all .`（脚本随本 skill 分发：`scripts/pdlc-docs.sh`，只读）。每行是「功能ID、制表符、说明」：
+
+- 退出码 `0`、没有输出 → 跳过本节
+- 有输出 → 在「进行中」对应的功能后面标「⚠️ 需求已变更」，「待办建议」里照抄说明，并提示 `/pdlc-prd <功能ID> --change "<改了什么>"`；只是错字、措辞的，重跑当前阶段时说明理由即可
+- 退出码 `2` → 有功能判断不了，照抄原因，不当作没改过
+
 ### 3.5 关系树视图（RFC#6）
 
 若存在 `docs/.pdlc-state/_relations.json`，附加关系视图（读其 index 的 inbound/outbound）：

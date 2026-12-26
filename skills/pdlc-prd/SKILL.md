@@ -1,7 +1,7 @@
 ---
 name: pdlc-prd
-description: 创建 PRD 文档（自动化生成 + 自检 + handoff）
-argument-hint: "<功能描述 | 已有需求文档路径> [--autonomous]"
+description: 创建 PRD 文档（自动化生成 + 自检 + handoff）；功能做到一半需求要改时用 <功能ID> --change，列出影响、由人确认从哪一步重做
+argument-hint: "<功能描述 | 已有需求文档路径> [--autonomous] | <功能ID> --change \"<改了什么>\""
 allowed-tools: Read, Write, Edit, Glob, Grep, Bash
 layer: 2
 stage: requirements
@@ -30,6 +30,12 @@ terminal_state: prd_done
 
 **违反任一条 = 立即中止当前命令，输出违规详情，等待人工介入。**
 <!-- @include-end templates/prompts/iron-law.md -->
+
+## 先分流：新建还是需求变更
+
+参数带 `--change`（功能做到一半，需求要改）→ 先读 `references/requirement-change.md`（在本 skill 目录下，和本文件同级的 `references/` 里），再按它做，**下面的段一～段四都不适用**。
+参数是已有功能的 ID 却没带 `--change`，而且状态文件显示已经做过 PRD 之后的阶段 → 多半是想改需求：问一句，确认后同样按它做；`--autonomous` 下不问，停下说明。
+其余情况从段一开始。
 
 ## 段一：生成 PRD
 
@@ -329,6 +335,9 @@ bash <本 skill 目录>/scripts/pdlc-advance.sh <功能ID> --stage <本阶段短
   review 再加 e2e、perf、migration_lint；e2e 只跑 e2e；文档类阶段不跑），据此判 `ok`、整段写入 history 与 `last_phase_result`，
   写完调用 `scripts/pdlc-state-lint.sh` 体检。**不要**自己先写 `checks`，也不要挑检查项
 - tdd 阶段的 `--produced` 必须列出写的测试文件：脚本记下它们的指纹，之后 impl / refactor / review 推进时比对。只有路径像测试的文件记指纹（`test/`、`tests/`、`spec/`、`__tests__/` 目录下，或 `*_test.*`、`*Test.*`、`*.spec.*` 这类文件名）；为了让红灯测试编译通过而写的空壳实现不记，实现阶段照常改；项目是 git 仓库时，工作区里改动过或新增、路径像测试却没列进 `--produced` 的文件，脚本也会一并记指纹并在 stderr 提示，但仍应自己列全
+- **PRD、设计文档也记指纹**：脚本调用同目录的 `scripts/pdlc-docs.sh`，照它做出来的设计 / 测试 / 代码已经有了、文档又改了，就不推进。
+  本阶段自己补了设计文档（实现时发现设计漏了一处、评审时补查询清单）→ 加 `--docs-changed "<补了什么、为什么>"`，`--autonomous` 下也可以；
+  PRD 不许自己改，发现 PRD 有问题按「真需人判断」交还
 - 主动交还人类（命中人工点、评审有阻塞项、测试本身有矛盾等）→ 加 `--blocked "<原因>"`：脚本照跑检查、如实记录，但不推进，原因写进 `blocked_reason`
 - `/pdlc-ship` 写 `ship_done`、`/pdlc-deploy` 写 `deploy_done` → 加 `--done`（只有这两个命令能用）
 
@@ -337,12 +346,15 @@ bash <本 skill 目录>/scripts/pdlc-advance.sh <功能ID> --stage <本阶段短
 | 退出码 | 含义 | 你要做的 |
 |---|---|---|
 | `0` | 已推进 | 交接里引用 stdout 那行 JSON（`checks`、`current_stage`、`next_step`） |
-| `3` | 未推进：检查没过 / 红灯没验证 / 主动 block / tdd 写的测试被改 | 把 stdout 里的 `blocked_reason` 原样写进报告，按阻塞收尾。**不要为了让它推进去改测试或改检查命令** |
+| `3` | 未推进：检查没过 / 红灯没验证 / 主动 block / tdd 写的测试被改 / PRD 或设计在下游做出来之后又改了 | 把 stdout 里的 `blocked_reason` 原样写进报告，按阻塞收尾。**不要为了让它推进去改测试或改检查命令** |
 | `2` | 脚本跑不了（参数错、缺 jq、状态文件损坏） | 参数错就改正重跑；缺 jq 才按下面的格式手写，并在报告里写明「状态机未经脚本写入」 |
 
 > 退出码 `3` 且原因是「tdd 阶段写的测试被改动」：实现阶段不改测试。测试是否真的写错了（与设计 / PRD 矛盾），**只有人能判断**：
 > - 交互模式：先把矛盾讲清楚、问人；人同意后再带 `--tests-changed "<理由>"` 重跑，理由记进 `auto_decisions`
 > - `--autonomous`：没有人可问，**不要改测试**，带 `--blocked "<矛盾在哪>"` 收尾。自主模式下带 `--tests-changed` 脚本也不推进
+>
+> 退出码 `3` 且原因是「文档在下游做出来之后又改了」：不是你这一步改的，就不要自己写 `--docs-changed`。交互模式把改了什么讲给人听：
+> 需求真的变了用 `/pdlc-prd <功能ID> --change "<改了什么>"`，只是措辞才带人给的理由重跑；`--autonomous` 直接按阻塞收尾。
 >
 > 项目开了 PDLC 护栏（`docs/00_standards/pdlc-hooks.yml`）时，用 Write / Edit 直接写状态文件会被拦下。
 

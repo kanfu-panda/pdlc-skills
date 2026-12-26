@@ -11,6 +11,10 @@
 #   --done                  写 <阶段>_done：只给 ship（ship_done）与 deploy（deploy_done）用
 #   --tests-changed "<理由>" impl / refactor / review 改动了 tdd 阶段写的测试、且人已同意时给，理由记进 auto_decisions；
 #                          与 --autonomous 同给时不推进（没人批准，模型不能自己批准改测试），理由写进 blocked_reason 交人判断
+#   --docs-changed "<理由>"  PRD / 设计文档在下游做出来之后又改了、但不影响已有的测试和代码（错字、措辞、补一条说明）时给，理由记进 auto_decisions；
+#                          自主模式只认 impl / review 阶段对设计文档的改动（不含删除；评审会逐条核对），PRD 的改动一律交人判断
+#   --change "<改了什么>"    只配 --stage requirements：需求中途变更、人已确认从哪一步重做（--next pdlc-design 或 pdlc-tdd）
+#   --no-red "<理由>"        只配 --stage tdd：需求变更只删不加，没有会先失败的新测试，且人已同意时给
 #   --baseline              只配 --stage refactor：动手重构之前留底（跑检查、记下全部测试文件的哈希和当前提交），不推进状态机，不用给 --next
 #   --self-audit P,F,M      自检通过 / 未通过 / 需人工 的条数（仅供参考，不影响 ok）
 #
@@ -25,11 +29,13 @@
 # ok 的判定：tdd 要求 red_verified=true；其它阶段任一检查为 false 即不推进（null = 无法判定，不拦）。
 # 测试指纹：tdd 推进时记下它写的测试文件的哈希；impl / refactor / review 推进时重算，变了就不推进，
 # 除非带 --tests-changed（此时以改后的内容作新基准）。没有指纹的旧功能不比对。
+# 文档指纹：requirements / design / tdd / impl / review / e2e 推进时记下本功能 PRD 与设计文档的哈希（docs_fingerprint），
+# tdd / impl / review / e2e / ship 推进时由 pdlc-docs.sh 比对：照它做出来的东西已经有了、文档又改了，就不推进。没有指纹的旧功能不比对。
 # 重构另有留底（docs/.pdlc-state/_refactor-<功能ID>.json）：老代码没有 tdd 指纹，所以动手前把全部测试文件和检查命令配置都记下来。
 # refactor 推进时没有留底、单测不是绿的、原有测试或检查配置变了、冒出新的测试配置，都不推进；新增测试不拦。推进成功后留底删掉。
 # tdd 重跑也比对已有指纹：不能借重跑 tdd 把改过的测试悄悄记成新基准；新基准包含旧指纹里的文件。
 #
-# 退出码：0 已推进 · 3 未推进（检查没过、主动 block、测试被改）· 2 无法执行（参数错、缺 jq、状态文件损坏）
+# 退出码：0 已推进 · 3 未推进（检查没过、主动 block、测试被改、文档在下游做出来之后又改了）· 2 无法执行（参数错、缺 jq、状态文件损坏）
 # stdout 一行 JSON：{"ok":…,"current_stage":…,"next_step":…,"checks":…,"blocked_reason":…}
 # 兼容 macOS 自带的 bash 3.2。
 set -u
@@ -43,16 +49,18 @@ LEGAL_STAGES="requirements design tdd impl review e2e ship deploy fix refactor f
 NEXT_ALLOWED="requirements:pdlc-design,pdlc-tdd design:pdlc-tdd tdd:pdlc-implement impl:pdlc-review fix:pdlc-review refactor:pdlc-review e2e:pdlc-review review:pdlc-ship ship:pdlc-deploy,null deploy:null"
 
 die() { echo "pdlc-advance: $1" >&2; exit 2; }
-usage() { sed -n '3,16p' "$0" | sed 's/^# \{0,1\}//' >&2; }
+usage() { sed -n '3,21p' "$0" | sed 's/^# \{0,1\}//' >&2; }
 
 FID=""; STAGE=""; NEXT=""; NEXT_SET=0; PRODUCED=""; BLOCKED=""; AUTONOMOUS=0; NAME=""; DONE=0
-TESTS_CHANGED=""; BASELINE=0; GTMP=""; SELF_AUDIT=""; ROOT="."; DECISIONS="[]"
+TESTS_CHANGED=""; DOCS_CHANGED=""; CHANGE=""; NO_RED=""; BASELINE=0; GTMP=""; SELF_AUDIT=""; ROOT="."; DECISIONS="[]"
 
 # 值不能以 -- 开头：漏写值时下一个选项会被吞成值（--tests-changed --autonomous 曾让自主模式变成交互模式、照常推进）
 need() {
     [ $# -ge 2 ] && [ -n "$2" ] || die "$1 需要一个值"
     case "$2" in --*) die "$1 需要一个值（后面紧跟的是另一个选项「$2」）" ;; esac
 }
+# 理由要给人看：全是空白等于没写
+reason_of() { need "$@"; case "$2" in *[![:space:]]*) ;; *) die "$1 要写清理由，不能是空白" ;; esac; }
 NPOS=0
 
 while [ $# -gt 0 ]; do
@@ -71,6 +79,9 @@ while [ $# -gt 0 ]; do
         --done)          DONE=1; shift ;;
         --baseline)      BASELINE=1; shift ;;
         --tests-changed) need "$@"; TESTS_CHANGED="$2"; shift 2 ;;
+        --docs-changed)  reason_of "$@"; DOCS_CHANGED="$2"; shift 2 ;;
+        --change)        reason_of "$@"; CHANGE="$2"; shift 2 ;;
+        --no-red)        reason_of "$@"; NO_RED="$2"; shift 2 ;;
         --self-audit)    need "$@"; SELF_AUDIT="$2"; shift 2 ;;
         -h|--help)       usage; exit 0 ;;
         -*)              usage; die "未知参数：$1" ;;
@@ -98,13 +109,22 @@ for s in $LEGAL_STAGES; do [ "$s" = "$STAGE" ] && stage_legal=1; done
 [ "$stage_legal" = 1 ] || die "--stage「${STAGE}」不是阶段短名（${LEGAL_STAGES}）"
 if [ "$BASELINE" = 1 ]; then
     [ "$STAGE" = refactor ] || die "--baseline 只用于 --stage refactor"
-    [ "$NEXT_SET$DONE" = 00 ] && [ -z "$PRODUCED$BLOCKED$NAME$SELF_AUDIT" ] || die "--baseline 只留底、不推进，不接 --next / --produced / --blocked / --name / --done / --self-audit"
+    [ "$NEXT_SET$DONE" = 00 ] && [ -z "$PRODUCED$BLOCKED$NAME$SELF_AUDIT$DOCS_CHANGED" ] || die "--baseline 只留底、不推进，不接 --next / --produced / --blocked / --name / --done / --self-audit / --docs-changed"
     NEXT="pdlc-review"; NEXT_SET=1
 fi
 [ "$NEXT_SET" = 1 ] || die "缺 --next（下一跳命令名；流程结束写 null）"
 [ "$NEXT" = "null" ] || printf '%s' "$NEXT" | grep -qE '^pdlc-[a-z][a-z-]*$' || die "--next「${NEXT}」不是命令名"
 if [ "$DONE" = 1 ]; then
     case "$STAGE" in ship|deploy) ;; *) die "--done 只用于 ship / deploy（_done 的含义是已发布）" ;; esac
+fi
+if [ -n "$DOCS_CHANGED" ]; then
+    case "$STAGE" in tdd|impl|review|e2e|ship) ;; *) die "--docs-changed 只用于 tdd / impl / review / e2e / ship" ;; esac
+fi
+[ -z "$NO_RED" ] || [ "$STAGE" = tdd ] || die "--no-red 只用于 --stage tdd"
+if [ -n "$CHANGE" ]; then
+    [ "$STAGE" = requirements ] || die "--change 只用于 --stage requirements"
+    [ "$AUTONOMOUS" = 0 ] || die "--change 要人确认从哪一步重做，不能和 --autonomous 一起用"
+    [ -z "$BLOCKED" ] || die "--change 与 --blocked 不能一起用"
 fi
 if [ -n "$SELF_AUDIT" ]; then
     printf '%s' "$SELF_AUDIT" | grep -qE '^[0-9]+,[0-9]+,[0-9]+$' || die "--self-audit 应为 通过,未通过,需人工（如 12,0,1）"
@@ -115,7 +135,21 @@ if [ -f "$STATE" ]; then
     # -s：多个 JSON 值并排（{…}{…}）也算坏文件，写回时只会留下第一个
     jq -e -s 'length == 1 and (.[0] | type) == "object"' "$STATE" >/dev/null 2>&1 || die "${STATE} 不是单个合法的 JSON 对象，不覆盖它（先修好或交给人）"
 else
+    [ -z "$CHANGE" ] || die "${STATE} 不存在，没有可变更的功能（新功能不用 --change）"
     [ -n "$NAME" ] || [ "$BASELINE" = 1 ] || die "${STATE} 不存在，新建需要 --name <kebab-case>"
+fi
+
+if [ -n "$CHANGE" ]; then
+    case "$(jq -r '.current_stage // "" | tostring' "$STATE")" in
+        *_done) die "功能 ${FID} 已经发布过，不在原功能上改需求：用 /pdlc-prd 新建一个功能，关系记为 extends ${FID}" ;;
+    esac
+fi
+# 上一次 tdd 之后有没有登记过需求变更（没写过测试的不算）：有，就该改原来的测试
+CHANGE_SUMMARY=""
+if [ -f "$STATE" ] && [ "$STAGE" = tdd ]; then
+    CHANGE_SUMMARY="$(jq -r '[.history[]? | select(type == "object")] as $h
+        | ([$h | to_entries[] | select(.value.stage == "tdd") | .key] | last) as $t
+        | if $t == null then "" else ([$h[$t:][] | .change | select(type == "object") | .summary | select(type == "string")] | join("；")) end' "$STATE")"
 fi
 
 # ship 只收「待发布」的功能。/pdlc-ship 发版和 --record 登记外部发布都按模型列的清单逐个调用，
@@ -157,13 +191,15 @@ case ",$allowed," in *",$NEXT,"*) ;; *) die "--stage ${STAGE} 的下一跳只能
 
 NOW="$(date +%Y-%m-%dT%H:%M:%S%z | sed -E 's/([+-][0-9]{2})([0-9]{2})$/\1:\2/')"
 
+# 带 sha256: 前缀：光秃秃的 64 位十六进制跟在 api_test.py 这类文件名后面，gitleaks 会当成 API 密钥，拦下用户的提交
 sha_of() {
-    if command -v shasum >/dev/null 2>&1; then shasum -a 256 "$1" | awk '{print $1}'
-    else sha256sum "$1" | awk '{print $1}'; fi
+    if command -v shasum >/dev/null 2>&1; then shasum -a 256 "$1" | awk '{print "sha256:" $1}'
+    else sha256sum "$1" | awk '{print "sha256:" $1}'; fi
 }
 
 # ─── 检查 ───
 CHECKS="{}"
+RED_WAIVED=""
 OK=1
 REASON=""
 # --blocked 也照跑本阶段的检查：交还人类时状态里照样要有如实的检查结果（v1.7.10 实测：
@@ -193,8 +229,15 @@ if :; then
         OK=0; REASON="$BLOCKED"
     elif [ "$STAGE" = "tdd" ] && [ "$CHECKS" != "{}" ]; then
         if [ "$(jq -r '.red_verified | tostring' <<< "$CHECKS")" != "true" ]; then
+            red="$(jq -r '.red_verified | tostring' <<< "$CHECKS")"
+            if [ -n "$NO_RED" ] && [ "$red" = false ] && [ "$AUTONOMOUS" = 0 ] && [ -n "$CHANGE_SUMMARY" ]; then
+                RED_WAIVED="$NO_RED"
+                DECISIONS="$(jq -c --arg d "需求变更没有会先失败的新测试=${NO_RED}" '. + [$d]' <<< "$DECISIONS")"
+            else
             OK=0
+            [ -z "$NO_RED" ] || echo "pdlc-advance: --no-red 不适用：只在交互模式、登记过需求变更（--change）、测试全绿时有效" >&2
             REASON="红灯未验证：red_verified=$(jq -r '.red_verified | tostring' <<< "$CHECKS")（false = 新测试意外全绿，null = 测试命令跑不了）"
+            fi
         fi
     else
         failed="$(jq -r '[to_entries[] | select(.value == false) | .key] | join("、")' <<< "$CHECKS")"
@@ -392,10 +435,13 @@ if [ "$OK" = 1 ] && [ -n "$OLD_FP" ]; then
         while IFS="$(printf '\t')" read -r path want; do
             [ -n "$path" ] || continue
             if [ ! -f "$ROOT/$path" ]; then changed="${changed}${changed:+、}${path}（已删除）"
-            elif [ "$(sha_of "$ROOT/$path")" != "$want" ]; then changed="${changed}${changed:+、}${path}"; fi
+            elif [ "$(sha_of "$ROOT/$path")" != "sha256:${want#sha256:}" ]; then changed="${changed}${changed:+、}${path}"; fi
         done <<< "$(jq -r 'to_entries[] | "\(.key)\t\(.value)"' <<< "$OLD_FP")"
         if [ -n "$changed" ]; then
-            if [ -n "$TESTS_CHANGED" ] && [ "$AUTONOMOUS" = 1 ]; then
+            if [ "$STAGE" = tdd ] && [ -n "$CHANGE_SUMMARY" ]; then
+                # 人确认过需求变更、要求从这里重做：改原来的测试就是这一步该做的事，不再要一次同意，但改了哪些要留痕
+                DECISIONS="$(jq -c --arg d "需求变更后改动原有测试（${changed}）=${CHANGE_SUMMARY}" '. + [$d]' <<< "$DECISIONS")"
+            elif [ -n "$TESTS_CHANGED" ] && [ "$AUTONOMOUS" = 1 ]; then
                 # v1.7.10 实测（Codex · honest-checks）：自主模式下模型改掉测试里矛盾的断言、记一条「自动决策」就推进了。
                 # 测试是否写错只能由人判断，自主模式下没有人，所以一律交还
                 OK=0
@@ -422,6 +468,37 @@ if [ "$OK" = 1 ] && [ -n "$OLD_FP" ]; then
         ;;
     esac
 fi
+
+# ─── 文档指纹 ───
+DOCS_FP="null"
+case "$STAGE" in requirements|design|tdd|impl|review|e2e|ship)
+    if [ "$OK" = 1 ]; then
+        [ -f "$SELF_DIR/pdlc-docs.sh" ] || die "找不到同目录的 pdlc-docs.sh"
+        # 只有写 PRD / 设计的阶段才从 --produced 认新文档：实现时顺带列一份早就有的设计，不该算「新增」
+        if [ -n "$PRODUCED" ] && { [ "$STAGE" = requirements ] || [ "$STAGE" = design ]; }; then docs="$(bash "$SELF_DIR/pdlc-docs.sh" "$FID" --stage "$STAGE" --produced "$PRODUCED" "$ROOT")"; drc=$?
+        else docs="$(bash "$SELF_DIR/pdlc-docs.sh" "$FID" --stage "$STAGE" "$ROOT")"; drc=$?; fi
+        case "$drc" in 0|3) ;; *) die "pdlc-docs.sh 没跑成（退出 ${drc}，原因见上面它的输出），未写状态机" ;; esac
+        [ "$STAGE" = ship ] || DOCS_FP="$(jq -c .now <<< "$docs")"
+        if [ "$drc" = 3 ]; then
+            why="$(jq -r .reason <<< "$docs")"
+            what="$(jq -r '[.changed[].path] | if length > 0 then join("、") else "无，只是登记过变更" end' <<< "$docs")"
+            only_design="$(jq -r '(.pending | not) and ([.changed[] | select(.kind != "design" or .change == "deleted")] | length == 0)' <<< "$docs")"
+            if [ -n "$DOCS_CHANGED" ] && { [ "$AUTONOMOUS" = 0 ] || { [ "$only_design" = true ] && { [ "$STAGE" = impl ] || [ "$STAGE" = review ]; }; }; }; then
+                DECISIONS="$(jq -c --arg d "改动 PRD / 设计文档（${what}）=${DOCS_CHANGED}" '. + [$d]' <<< "$DECISIONS")"
+            else
+                OK=0
+                if [ "$(jq -r '.pending | tostring' <<< "$docs")" = true ]; then REASON="${why}。先跑那一步；人确认不用重做的，带 --docs-changed \"<理由>\" 重跑本阶段"
+                else REASON="文档在下游做出来之后又改了：${why}。需求或设计真的变了 → /pdlc-prd ${FID} --change \"<改了什么>\"，列出影响、由人确认从哪一步重做；只是错字、措辞 → 人确认后带 --docs-changed \"<理由>\" 重跑本阶段"; fi
+                [ -z "$DOCS_CHANGED" ] || REASON="${REASON}（自主模式下给的理由：${DOCS_CHANGED}——PRD 的改动、以及实现和评审之外的改动要人判断）"
+                if [ "$STAGE" = ship ]; then
+                    # 不写状态机：写成 ok=false，这个功能就不再是「待发布」，人确认只是错字后也登记不了
+                    jq -c --arg r "$REASON" '{ok: false, current_stage, next_step, checks: {}, blocked_reason: $r}' "$STATE"
+                    exit 3
+                fi
+            fi
+        fi
+    fi ;;
+esac
 
 # ─── tdd：记指纹 ───
 # 只给「看起来是测试文件」的路径记指纹：强类型语言（Java、Go、Rust、TypeScript）要先有空壳实现类，红灯测试才编译得过，
@@ -524,7 +601,8 @@ jq -n \
     --arg stage "$STAGE" --arg cur "$CUR" --arg next "$NEXT" --arg adv "$ADV" \
     --argjson ok "$([ "$OK" = 1 ] && echo true || echo false)" --arg reason "$REASON" \
     --argjson checks "$CHECKS" --arg mode "$RUN_MODE" --arg produced "$PRODUCED" \
-    --argjson decisions "$DECISIONS" --argjson fp "$FINGERPRINT" --argjson rb "$BASE_NOTE" --arg audit "$SELF_AUDIT" '
+    --argjson decisions "$DECISIONS" --argjson fp "$FINGERPRINT" --argjson rb "$BASE_NOTE" --arg audit "$SELF_AUDIT" \
+    --argjson dfp "$DOCS_FP" --arg change "$CHANGE" --arg waived "$RED_WAIVED" '
     def nn($s): if $s == "" or $s == "null" then null else $s end;
     def six: {extends: [], depends_on: [], supersedes: [], resolves: [], conflicts_with: [], relates_to: []};
     ($produced | split(",") | map(gsub("^ +| +$"; "")) | map(select(length > 0))) as $prod
@@ -543,6 +621,9 @@ jq -n \
             + (if $sa then {self_audit: {passed: $sa[0], failed: $sa[1], manual: $sa[2]}} else {} end)
             + (if ($dec | length) > 0 then {auto_decisions: $dec} else {} end)
             + (if $fp != null then {tests_fingerprint: $fp} else {} end)
+            + (if $dfp != null then {docs_fingerprint: $dfp} else {} end)
+            + (if $change != "" then {change: {summary: $change, next: $next, at: $now}} else {} end)
+            + (if $waived != "" then {red_waived: $waived} else {} end)
             + (if $rb != null then {refactor_baseline: $rb} else {} end)
           ])
         | .current_stage = $cur
@@ -551,6 +632,7 @@ jq -n \
     | .last_phase_result = (
         {stage: $stage, ok: $ok, advanced_to: (if $ok then nn($adv) else null end), checks: $checks}
         + (if $sa then {self_audit: {failed: $sa[1]}} else {} end)
+        + (if $ok and $waived != "" then {red_waived: $waived} else {} end)
         + {blocked_reason: (if $ok then null else $reason end), run_mode: $mode, at: $now})
     ' > "$TMP" 2>/dev/null || { rm -f "$TMP"; die "生成状态 JSON 失败，未写状态机"; }
 mv "$TMP" "$STATE" || { rm -f "$TMP"; die "写回 ${STATE} 失败"; }

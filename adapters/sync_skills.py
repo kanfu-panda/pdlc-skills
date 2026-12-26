@@ -57,7 +57,8 @@ SOURCE_MARKER_RE = re.compile(r"^<!--.*?-->\n\n?", re.DOTALL)
 ASSET_RE = re.compile(r"`assets/([a-z0-9.-]+)`")
 SCRIPT_RE = re.compile(r"`scripts/(pdlc-[a-z0-9-]+\.sh)`")
 # 脚本自己要调的同目录脚本：引用了前者的 skill 一并带上后者（正文不用提，模型也不需要知道）
-SCRIPT_DEPS = {"pdlc-slowlog.sh": ["pdlc-pglog.sh"], "pdlc-locks.sh": ["pdlc-pglog.sh"]}
+SCRIPT_DEPS = {"pdlc-slowlog.sh": ["pdlc-pglog.sh"], "pdlc-locks.sh": ["pdlc-pglog.sh"],
+               "pdlc-advance.sh": ["pdlc-checks.sh", "pdlc-docs.sh", "pdlc-state-lint.sh"], "pdlc-loop.sh": ["pdlc-docs.sh"]}
 REF_RE = re.compile(r"`references/([a-z0-9-]+)\.md`")
 # 仓库文档里由片段生成的区块：(文档, 片段名)。片段改了重跑同步即刷新，--check 报漂移
 DOC_REGIONS = [(REPO / "docs" / "usage-guide.md", "scenario-map")]

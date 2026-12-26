@@ -150,7 +150,7 @@ eq "交互模式（人已同意）带 --tests-changed → 退出 0" 0 "$rc"
 grep -q '改动 tdd 写的测试' <<< "$(st "$P" '.history[-1].auto_decisions[0].point')" && ok "改测试的理由记进 auto_decisions" || bad "理由没记进 auto_decisions"
 eq "null（coverage 未配置）不拦" null "$(st "$P" .last_phase_result.checks.coverage_pass)"
 eq "lint 通过" true "$(st "$P" .last_phase_result.checks.lint_clean)"
-eq "认可改动后以改后内容作新基准" "$(shasum -a 256 "$P/tests/test_a.sh" 2>/dev/null | awk '{print $1}' || sha256sum "$P/tests/test_a.sh" | awk '{print $1}')" \
+eq "认可改动后以改后内容作新基准" "sha256:$(shasum -a 256 "$P/tests/test_a.sh" 2>/dev/null | awk '{print $1}' || sha256sum "$P/tests/test_a.sh" | awk '{print $1}')" \
     "$(st "$P" '.history[-1].tests_fingerprint["tests/test_a.sh"]')"
 
 echo "Test: review——主动 block 与 lint 红"
@@ -723,7 +723,7 @@ grep -q 'pdlc-state-lint.sh' <<< "$(jq -r '.reason // empty' <<< "$out")" && ok 
 
 echo "Test: Windows——pdlc-advance.sh 以反斜杠路径调用时仍找得到同目录的 pdlc-checks.sh"
 AD="$TMP/adv-home"; mkdir -p "$AD/bin"
-cp bin/pdlc-advance.sh bin/pdlc-checks.sh bin/pdlc-state-lint.sh "$AD/bin/"; cp bin/pdlc-advance.sh "$AD/"'bin\pdlc-advance.sh'
+cp bin/pdlc-advance.sh bin/pdlc-checks.sh bin/pdlc-docs.sh bin/pdlc-state-lint.sh "$AD/bin/"; cp bin/pdlc-advance.sh "$AD/"'bin\pdlc-advance.sh'
 WA="$(mkproj)"
 ( cd "$WA" && "$BASH_BIN" "$ADV" "$FID" --stage requirements --next pdlc-design --name winx . ) >/dev/null 2>&1
 echo 1 > "$WA/.unit_rc"
