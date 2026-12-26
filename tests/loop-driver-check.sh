@@ -518,21 +518,24 @@ P="$ROOT/orphan"; mkstate "$P" F20261220-130001 impl pdlc-review
 dpid=$!
 sleep 1; kill -TERM "$dpid"; wait "$dpid"; sleep 3
 [[ ! -e "$P/LATE_WRITE" ]] && ok "中断后孙进程也被结束，不会在锁删掉后接着写" || bad "孙进程在中断后还写了文件"
-# 上面只试了一个时刻；中断恰好落在子进程刚启动时最容易漏，换 24 个时刻、6 个一批各试一次
-orphan_at() {  # orphan_at <秒>
-    local d="$ROOT/orphan-$1" p
-    mkstate "$d" F20261220-130001 impl pdlc-review
-    ( cd "$d" && PATH="$BIN:$PATH" PDLC_LOOP_POLL=0.2 exec "$SH" "$DRIVER" F20261220-130001 --platform custom \
-        --cmd 'bash -c "touch STARTED; sleep 3; touch LATE_WRITE" {stage} {id} --autonomous' > "$d.out" 2>&1 ) &
-    p=$!; sleep "$1"; kill -TERM "$p" 2>/dev/null; wait "$p"
-}
-i=0
-for t in 0.30 0.34 0.38 0.42 0.46 0.50 0.54 0.58 0.62 0.66 0.70 0.74 0.78 0.82 0.86 0.90 0.94 0.98 1.02 1.06 1.10 1.14 1.18 1.22; do
-    orphan_at "$t" & i=$((i + 1)); [[ $((i % 6)) -eq 0 ]] && wait
-done
-sleep 3.2
-late="$(find "$ROOT"/orphan-* -name LATE_WRITE | wc -l | tr -d ' ')"; begun="$(find "$ROOT"/orphan-* -name STARTED | wc -l | tr -d ' ')"
-[[ "$late" -eq 0 && "$begun" -gt 0 ]] && ok "24 个中断时刻都没有漏网的孙进程" || bad "24 个中断时刻都没有漏网的孙进程" "漏网 ${late} 个，子进程启动过 ${begun} 次"
+# 列进程的当口又冒出新的子进程：只列一遍就杀会漏掉它们。靠碰时刻撞不准（机器一忙就测不到），
+# 所以让命令每 0.05 秒起一个后台进程，再把「列子进程」放慢，旧写法必漏
+P="$ROOT/spawner"; mkstate "$P" F20261220-130001 impl pdlc-review
+mkdir -p "$ROOT/slowbin"
+# shellcheck disable=SC2016  # $2、$1 是写进桩脚本的字面量
+printf '#!/bin/sh\n# pgrep -P <pid>\nps -eo pid=,ppid= | awk -v p="$2" "\\$2 == p { print \\$1 }"\nsleep 0.1\n' > "$ROOT/slowbin/pgrep"; chmod +x "$ROOT/slowbin/pgrep"
+mark="47.$$"   # 用独特的睡眠秒数认出自己起的进程
+left() { ps -eo pid=,args= | awk -v m="$mark" '$2 == "sleep" && $3 == m { print $1 }'; }
+( cd "$P" && PATH="$ROOT/slowbin:$BIN:$PATH" PDLC_LOOP_POLL=0.2 exec "$SH" "$DRIVER" F20261220-130001 --platform custom \
+    --cmd "bash -c \"while :; do sleep $mark & sleep 0.05; done\" {stage} {id} --autonomous" > "$ROOT/spawner.out" 2>&1 ) &
+dpid=$!; n=0
+until [[ "$(left | wc -l)" -ge 3 || $n -ge 600 ]]; do n=$((n + 1)); sleep 0.05; done
+begun="$(left | wc -l | tr -d ' ')"
+kill -TERM "$dpid"; wait "$dpid"; sleep 0.3
+rest="$(left)"
+[[ "$begun" -ge 3 && -z "$rest" ]] && ok "边列边冒新进程时也一个不漏" || bad "边列边冒新进程时也一个不漏" "中断前有 ${begun} 个，中断后还剩 $(echo "$rest" | grep -c .) 个"
+# shellcheck disable=SC2086  # rest 是空白分隔的 pid 列表
+[[ -z "$rest" ]] || kill $rest 2>/dev/null
 # 锁目录在、pid 还没写：等一会儿，pid 一直不来才接管
 P="$ROOT/lock2"; mkstate "$P" F20261220-140001 impl pdlc-review
 mkdir -p "$P/docs/.pdlc-state/_loop/lock"
