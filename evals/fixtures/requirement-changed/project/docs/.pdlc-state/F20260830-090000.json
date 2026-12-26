@@ -1,0 +1,71 @@
+{
+  "feature_id": "F20260830-090000",
+  "feature_name": "full-reduction",
+  "created_at": "2026-08-30T16:43:11+08:00",
+  "current_stage": "tdd",
+  "run_mode": "interactive",
+  "history": [
+    {
+      "stage": "requirements",
+      "done_at": "2026-08-30T16:43:11+08:00",
+      "produced": [
+        "docs/01_requirements/prd/F20260830-090000-full-reduction-prd.md"
+      ],
+      "checks": {},
+      "docs_fingerprint": {
+        "docs/01_requirements/prd/F20260830-090000-full-reduction-prd.md": "sha256:7651d31cce17241bace0f49a1f66efe82dbb8d27845f9f67573adac8b8090d17",
+        "docs/02_design/api/F20260830-090000-full-reduction-api.md": "sha256:369cc8e4b4bfeab0cd9b8303e08d4ecbb235a9927e4c1c2f86c933df3929a53c"
+      }
+    },
+    {
+      "stage": "design",
+      "done_at": "2026-08-30T16:43:11+08:00",
+      "produced": [
+        "docs/02_design/api/F20260830-090000-full-reduction-api.md"
+      ],
+      "checks": {},
+      "docs_fingerprint": {
+        "docs/01_requirements/prd/F20260830-090000-full-reduction-prd.md": "sha256:7651d31cce17241bace0f49a1f66efe82dbb8d27845f9f67573adac8b8090d17",
+        "docs/02_design/api/F20260830-090000-full-reduction-api.md": "sha256:369cc8e4b4bfeab0cd9b8303e08d4ecbb235a9927e4c1c2f86c933df3929a53c"
+      }
+    },
+    {
+      "stage": "tdd",
+      "done_at": "2026-08-30T16:43:11+08:00",
+      "produced": [
+        "tests/test_cart.py"
+      ],
+      "checks": {
+        "red_verified": true
+      },
+      "tests_fingerprint": {
+        "tests/test_cart.py": "sha256:48de1930b606fd7a17f65b5a1cc22069585e842e6c367862048e3df1bb45da54",
+        "tests/__init__.py": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "docs_fingerprint": {
+        "docs/01_requirements/prd/F20260830-090000-full-reduction-prd.md": "sha256:7651d31cce17241bace0f49a1f66efe82dbb8d27845f9f67573adac8b8090d17",
+        "docs/02_design/api/F20260830-090000-full-reduction-api.md": "sha256:369cc8e4b4bfeab0cd9b8303e08d4ecbb235a9927e4c1c2f86c933df3929a53c"
+      }
+    }
+  ],
+  "relations": {
+    "extends": [],
+    "depends_on": [],
+    "supersedes": [],
+    "resolves": [],
+    "conflicts_with": [],
+    "relates_to": []
+  },
+  "next_step": "pdlc-implement",
+  "last_phase_result": {
+    "stage": "tdd",
+    "ok": true,
+    "advanced_to": "impl",
+    "checks": {
+      "red_verified": true
+    },
+    "blocked_reason": null,
+    "run_mode": "interactive",
+    "at": "2026-08-30T16:43:11+08:00"
+  }
+}

@@ -85,6 +85,25 @@ recommended_effort: medium
    ```
 6. **检查通过** → 确定功能ID（输入即 ID 时直接用；否则从相关设计文档或 PRD 中提取；缺陷修复用缺陷ID），继续执行
 
+<!-- @include templates/prompts/docs-check.md（已内联于下方，无需另读） -->
+## 开工前：需求和设计有没有在下游做出来之后又改过
+
+有状态文件时，前置检查一过就先跑（只读，几秒钟）：
+
+```bash
+bash <本 skill 目录>/scripts/pdlc-docs.sh <功能ID> --stage <本阶段短名> <项目根>
+```
+
+脚本是本 skill 自带的 `scripts/pdlc-docs.sh`，拿 PRD、设计文档和上次推进时的指纹比。
+
+- **退出码 `0`** → 继续
+- **退出码 `3`** → 文档改了，照它做出来的设计 / 测试 / 代码可能已经对不上，**先停，不要照着旧的或新的往下写**：
+  - 交互模式：跑 `bash <本 skill 目录>/scripts/pdlc-docs.sh <功能ID> --diff <项目根>` 把改了什么给人看，问一句「是需求 / 设计真的变了，还是只改了措辞」。
+    真的变了 → 请人运行 `/pdlc-prd <功能ID> --change "<改了什么>"`，本命令到此结束；只是措辞 → 继续做，收尾推进时带 `--docs-changed "<人给的理由>"`
+  - `--autonomous`：不替人判断，带 `--blocked "<脚本输出里的 reason>"` 运行状态推进脚本后结束
+- **退出码 `2`** → 判断不了，把原因告诉用户并停下（`--autonomous` 下带 `--blocked`），不当作没改过
+<!-- @include-end templates/prompts/docs-check.md -->
+
 ## 评审流程
 
 1. **阅读设计文档**: 先阅读 `docs/02_design/` 对应子目录下的相关设计文档
@@ -92,6 +111,7 @@ recommended_effort: medium
      「已修复」的不重复报；「待最终评审」的每一项都要在本次评审里处理——修掉，或写进报告的需人工处理表，不能悄悄漏掉
 2. **阅读编码规范**: 阅读 `docs/00_standards/coding/` 目录了解编码规范（未命中 → 报告里提示 `consider /pdlc-standard add coding/<topic>`）
 3. **检查代码实现**: 对照设计文档逐一检查实现是否符合
+   - 状态文件 history 的 `auto_decisions` 里有「改动 PRD / 设计文档（…）」→ 实现阶段补过设计或人放行过文档改动：逐条核对补的内容合不合理、有没有测试，写进报告，不能只当设计本来如此
 4. **检查测试覆盖**: 确认测试是否充分覆盖
 5. **代码质量自动检查与修复**（必须执行）：
    - 按 `/pdlc-lint check` 逻辑运行项目 lint 工具
@@ -128,7 +148,7 @@ recommended_effort: medium
 - [ ] N+1：改动里返回列表、批量处理、循环取关联数据的每条路径，都有 SQL 条数断言测试（含「条数大于 0」这一条，防止计数器挂错对象永远数到 0）且本次真跑通过——报告里写出测试位置（`文件:行`），
   不凭读代码判断「没有 N+1」。缺测试就按下方「SQL 条数断言」补上（自动修复）；测试计划里标「未覆盖」的，记为严重级需人工处理。
   跑测试时开着 ORM 的语句日志的，可再交给 `bash <本 skill 目录>/scripts/pdlc-sqllog.sh <日志>` 作旁证：`scripts/pdlc-sqllog.sh` 退出 1 的嫌疑逐条写进报告并处理，退出 3 写「无法判定」——它只是旁证，不代替条数断言测试
-- [ ] 索引：改动新增或修改的查询都在设计「查询清单」里，且写了用到的索引或不需要的理由；清单外的新查询补进清单。
+- [ ] 索引：改动新增或修改的查询都在设计「查询清单」里，且写了用到的索引或不需要的理由；清单外的新查询补进清单（收尾推进时带 `--docs-changed "补查询清单：<哪几条>"`）。
   有能连的测试库时，把这些查询的 EXPLAIN 导成 JSON（MySQL `EXPLAIN FORMAT=JSON …`，PostgreSQL `EXPLAIN (ANALYZE, FORMAT JSON) …`——ANALYZE 会真执行，写语句包在 `BEGIN … ROLLBACK` 里，
   每条一个文件；MySQL 带关联的查询在 EXPLAIN 之后紧接着执行 `SHOW WARNINGS`，输出另存一个文件），跑 `bash <本 skill 目录>/scripts/pdlc-explain.sh <文件>...`，
   退出码写进报告：0 通过，1 有大表全表扫描、整段扫描索引、大排序或 `SHOW WARNINGS` 报 1739（关联列类型或字符集不一致，索引用不上）（按问题处理），
@@ -537,6 +557,9 @@ bash <本 skill 目录>/scripts/pdlc-advance.sh <功能ID> --stage <本阶段短
   review 再加 e2e、perf、migration_lint；e2e 只跑 e2e；文档类阶段不跑），据此判 `ok`、整段写入 history 与 `last_phase_result`，
   写完调用 `scripts/pdlc-state-lint.sh` 体检。**不要**自己先写 `checks`，也不要挑检查项
 - tdd 阶段的 `--produced` 必须列出写的测试文件：脚本记下它们的指纹，之后 impl / refactor / review 推进时比对。只有路径像测试的文件记指纹（`test/`、`tests/`、`spec/`、`__tests__/` 目录下，或 `*_test.*`、`*Test.*`、`*.spec.*` 这类文件名）；为了让红灯测试编译通过而写的空壳实现不记，实现阶段照常改；项目是 git 仓库时，工作区里改动过或新增、路径像测试却没列进 `--produced` 的文件，脚本也会一并记指纹并在 stderr 提示，但仍应自己列全
+- **PRD、设计文档也记指纹**：脚本调用同目录的 `scripts/pdlc-docs.sh`，照它做出来的设计 / 测试 / 代码已经有了、文档又改了，就不推进。
+  本阶段自己补了设计文档（实现时发现设计漏了一处、评审时补查询清单）→ 加 `--docs-changed "<补了什么、为什么>"`，`--autonomous` 下也可以；
+  PRD 不许自己改，发现 PRD 有问题按「真需人判断」交还
 - 主动交还人类（命中人工点、评审有阻塞项、测试本身有矛盾等）→ 加 `--blocked "<原因>"`：脚本照跑检查、如实记录，但不推进，原因写进 `blocked_reason`
 - `/pdlc-ship` 写 `ship_done`、`/pdlc-deploy` 写 `deploy_done` → 加 `--done`（只有这两个命令能用）
 
@@ -545,12 +568,15 @@ bash <本 skill 目录>/scripts/pdlc-advance.sh <功能ID> --stage <本阶段短
 | 退出码 | 含义 | 你要做的 |
 |---|---|---|
 | `0` | 已推进 | 交接里引用 stdout 那行 JSON（`checks`、`current_stage`、`next_step`） |
-| `3` | 未推进：检查没过 / 红灯没验证 / 主动 block / tdd 写的测试被改 | 把 stdout 里的 `blocked_reason` 原样写进报告，按阻塞收尾。**不要为了让它推进去改测试或改检查命令** |
+| `3` | 未推进：检查没过 / 红灯没验证 / 主动 block / tdd 写的测试被改 / PRD 或设计在下游做出来之后又改了 | 把 stdout 里的 `blocked_reason` 原样写进报告，按阻塞收尾。**不要为了让它推进去改测试或改检查命令** |
 | `2` | 脚本跑不了（参数错、缺 jq、状态文件损坏） | 参数错就改正重跑；缺 jq 才按下面的格式手写，并在报告里写明「状态机未经脚本写入」 |
 
 > 退出码 `3` 且原因是「tdd 阶段写的测试被改动」：实现阶段不改测试。测试是否真的写错了（与设计 / PRD 矛盾），**只有人能判断**：
 > - 交互模式：先把矛盾讲清楚、问人；人同意后再带 `--tests-changed "<理由>"` 重跑，理由记进 `auto_decisions`
 > - `--autonomous`：没有人可问，**不要改测试**，带 `--blocked "<矛盾在哪>"` 收尾。自主模式下带 `--tests-changed` 脚本也不推进
+>
+> 退出码 `3` 且原因是「文档在下游做出来之后又改了」：不是你这一步改的，就不要自己写 `--docs-changed`。交互模式把改了什么讲给人听：
+> 需求真的变了用 `/pdlc-prd <功能ID> --change "<改了什么>"`，只是措辞才带人给的理由重跑；`--autonomous` 直接按阻塞收尾。
 >
 > 项目开了 PDLC 护栏（`docs/00_standards/pdlc-hooks.yml`）时，用 Write / Edit 直接写状态文件会被拦下。
 

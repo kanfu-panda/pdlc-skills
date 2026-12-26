@@ -104,7 +104,7 @@ template_count=$(find references/templates -maxdepth 1 -name '*-template.md' | w
 assert_eq "14 user-facing templates"                   "14"  "$template_count"
 
 prompt_count=$(find references/templates/prompts -name '*.md' | wc -l | tr -d ' ')
-assert_eq "28 shared prompt fragments"                 "28"  "$prompt_count"
+assert_eq "30 shared prompt fragments"                 "30"  "$prompt_count"
 
 for f in iron-law handoff feature-id defect-id pdlc-trace self-audit state-update state-read loop-prevention output-language relations noninteractive test-location check-commands layout-detect artifact-lookup iron-law-tool clarify; do
     assert_exists "references/templates/prompts/$f.md exists" "references/templates/prompts/$f.md"

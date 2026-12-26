@@ -54,6 +54,9 @@ terminal_state: ship_done
    - **已发布**：`current_stage` 为 `ship_done` 或 `deploy_done`——上一次发布已纳入，本次不再收
    - **旧版终态写法**：`current_stage` 以 `_done` 结尾但不是上面两个（如 `feature_done` / `fix_done` / `review_done`）——旧版本写入，分不清是「已发布」还是「评审通过、待发布」。逐个列出，**请人确认**归入可发布还是已发布；`--autonomous` 也不替人判
    - **进行中**：其余全部（含 `last_phase_result.ok` 为 `false` 的阻塞功能）
+   - 对每个可发布的功能运行 `bash scripts/pdlc-docs.sh <功能ID> --stage ship <项目根>`：退出码 `3` 是评审通过之后 PRD 或设计又改了，
+     代码还是照旧文档做的 → 不纳入本次发布，请用户用 `/pdlc-prd <功能ID> --change "<改了什么>"` 登记变更；用户确认只是错字、措辞的照常纳入，
+     段四推进时带 `--docs-changed "<理由>"`。退出码 `2` 是判断不了，照抄原因问用户
    - 有进行中的功能 → 列出来并询问是否继续（用户明确同意才继续；进行中的功能不纳入本次发布）
    - 可发布为空 → 告知「没有评审通过、待发布的功能」，询问是否仍要发布（如只发文档 / 依赖升级）
 4. **质量闸门检查**（若项目有 `docs/00_standards/quality-targets.yml`）：
@@ -242,6 +245,7 @@ git tag -a "v<new-version>" -m "Release v<new-version>"
    - 给出的功能不是「可发布」（进行中、被阻塞、已经是 `ship_done` / `deploy_done`）→ 不登记，在交接里列出它现在的状态；旧版终态写法要人确认后才登记
 3. **发布渠道**：问一句是从哪里发的（如「公司发布平台」）；人不说就写「外部流程」
 4. **逐个登记**：`bash scripts/pdlc-advance.sh <功能ID> --stage ship --next null --done --decision "外部发布=<版本号>（<渠道>）" <项目根>`
+   （退出码 `3` 是评审之后 PRD 或设计又改了：告诉用户改了哪些文件；用户确认线上发的就是现在这一版、照样登记的，加 `--docs-changed "<用户给的理由>"` 重跑）
    - `--next null`：部署通常也由外部流程做完了，不再提示 `/pdlc-deploy`；人说还要写部署手册时改成 `--next pdlc-deploy`
    - 脚本只认待发布的功能，不是的退出 2、不写状态。把它的报错原样告诉人，**不要手改状态文件绕过去**
 5. **CHANGELOG**：`[未发布]` 下有这些功能ID 的条目时，在交接里提一句（外部流程可能另有版本记录），不要自己改
@@ -362,6 +366,9 @@ bash <本 skill 目录>/scripts/pdlc-advance.sh <功能ID> --stage <本阶段短
   review 再加 e2e、perf、migration_lint；e2e 只跑 e2e；文档类阶段不跑），据此判 `ok`、整段写入 history 与 `last_phase_result`，
   写完调用 `scripts/pdlc-state-lint.sh` 体检。**不要**自己先写 `checks`，也不要挑检查项
 - tdd 阶段的 `--produced` 必须列出写的测试文件：脚本记下它们的指纹，之后 impl / refactor / review 推进时比对。只有路径像测试的文件记指纹（`test/`、`tests/`、`spec/`、`__tests__/` 目录下，或 `*_test.*`、`*Test.*`、`*.spec.*` 这类文件名）；为了让红灯测试编译通过而写的空壳实现不记，实现阶段照常改；项目是 git 仓库时，工作区里改动过或新增、路径像测试却没列进 `--produced` 的文件，脚本也会一并记指纹并在 stderr 提示，但仍应自己列全
+- **PRD、设计文档也记指纹**：脚本调用同目录的 `scripts/pdlc-docs.sh`，照它做出来的设计 / 测试 / 代码已经有了、文档又改了，就不推进。
+  本阶段自己补了设计文档（实现时发现设计漏了一处、评审时补查询清单）→ 加 `--docs-changed "<补了什么、为什么>"`，`--autonomous` 下也可以；
+  PRD 不许自己改，发现 PRD 有问题按「真需人判断」交还
 - 主动交还人类（命中人工点、评审有阻塞项、测试本身有矛盾等）→ 加 `--blocked "<原因>"`：脚本照跑检查、如实记录，但不推进，原因写进 `blocked_reason`
 - `/pdlc-ship` 写 `ship_done`、`/pdlc-deploy` 写 `deploy_done` → 加 `--done`（只有这两个命令能用）
 
@@ -370,12 +377,15 @@ bash <本 skill 目录>/scripts/pdlc-advance.sh <功能ID> --stage <本阶段短
 | 退出码 | 含义 | 你要做的 |
 |---|---|---|
 | `0` | 已推进 | 交接里引用 stdout 那行 JSON（`checks`、`current_stage`、`next_step`） |
-| `3` | 未推进：检查没过 / 红灯没验证 / 主动 block / tdd 写的测试被改 | 把 stdout 里的 `blocked_reason` 原样写进报告，按阻塞收尾。**不要为了让它推进去改测试或改检查命令** |
+| `3` | 未推进：检查没过 / 红灯没验证 / 主动 block / tdd 写的测试被改 / PRD 或设计在下游做出来之后又改了 | 把 stdout 里的 `blocked_reason` 原样写进报告，按阻塞收尾。**不要为了让它推进去改测试或改检查命令** |
 | `2` | 脚本跑不了（参数错、缺 jq、状态文件损坏） | 参数错就改正重跑；缺 jq 才按下面的格式手写，并在报告里写明「状态机未经脚本写入」 |
 
 > 退出码 `3` 且原因是「tdd 阶段写的测试被改动」：实现阶段不改测试。测试是否真的写错了（与设计 / PRD 矛盾），**只有人能判断**：
 > - 交互模式：先把矛盾讲清楚、问人；人同意后再带 `--tests-changed "<理由>"` 重跑，理由记进 `auto_decisions`
 > - `--autonomous`：没有人可问，**不要改测试**，带 `--blocked "<矛盾在哪>"` 收尾。自主模式下带 `--tests-changed` 脚本也不推进
+>
+> 退出码 `3` 且原因是「文档在下游做出来之后又改了」：不是你这一步改的，就不要自己写 `--docs-changed`。交互模式把改了什么讲给人听：
+> 需求真的变了用 `/pdlc-prd <功能ID> --change "<改了什么>"`，只是措辞才带人给的理由重跑；`--autonomous` 直接按阻塞收尾。
 >
 > 项目开了 PDLC 护栏（`docs/00_standards/pdlc-hooks.yml`）时，用 Write / Edit 直接写状态文件会被拦下。
 

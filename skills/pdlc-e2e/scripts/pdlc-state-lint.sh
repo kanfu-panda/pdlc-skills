@@ -188,7 +188,9 @@ for f in "$STATE_DIR"/*.json; do
               ( select(.ok == true and .blocked_reason != null)
                 | emit("ok-checks-mismatch"; "ok=true，但 blocked_reason=\(.blocked_reason | tojson)——交还人类的阶段不该算成功") ),
               ( select(.ok == true and (canon(.stage // "") == "tdd") and ((.checks | type) == "object")
-                       and (.checks | has("red_verified")) and .checks.red_verified != true)
+                       and (.checks | has("red_verified")) and .checks.red_verified != true
+                       # 需求变更只删不加，人已同意没有新的红灯测试（pdlc-advance.sh --no-red）
+                       and ((.checks.red_verified == false and (.red_waived | type) == "string" and .red_waived != "") | not))
                 | emit("ok-checks-mismatch"; "tdd 阶段 ok=true，但 red_verified=\(.checks.red_verified | tojson)——红灯没验证不该推进") ),
               ( select(.advanced_to != null) | stage_check("last_phase_result.advanced_to"; .advanced_to) ),
               ( select(has("stage") and (.stage | type) != "string")
@@ -198,7 +200,7 @@ for f in "$STATE_DIR"/*.json; do
           ( select((.last_phase_result | type) == "object") | .last_phase_result
             | select(has("checks")) | .checks as $c
             | checkscheck("checks"; $c),
-              ( select(.ok == true and ($c | type) == "object") | $c | to_entries[] | select(.value == false)
+              ( select(.ok == true and ($c | type) == "object") | (if canon(.stage // "") == "tdd" and (.red_waived | type) == "string" then .red_waived else "" end) as $w | $c | to_entries[] | select(.value == false and ((.key == "red_verified" and $w != "") | not))
                 | emit("ok-checks-mismatch"; "ok=true，但 checks.\(.key)=false——本阶段不该算成功") ) ),
           # 本阶段成功时三处应该对得上：last_phase_result.stage = history 末条 = current_stage（ship / deploy 是 <阶段>_done）。
           # 旧版 /pdlc-feature 只在最后写一条 feature，不比

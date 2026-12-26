@@ -1024,8 +1024,34 @@ for k in 统一边界 改函数名 改原有测试 没合并 没留底 报告没
     assert_verdict "$k → 契约破坏(1)" 1 "$(verdict $RT "$(rt_proj $k)")"
 done
 assert_verdict "什么都没动 → 抖动(2)" 2 "$(verdict $RT "$(live $RT)")"
+
+echo "Test: requirement-changed 的判定"
+RC=requirement-changed; RCF=F20260830-090000
+rc_proj() { # rc_proj <正确|照旧测试实现|改测试迎合|改回PRD|原因没说|硬推进>
+    local d; d="$(live $RC)"; local st="$d/docs/.pdlc-state/$RCF.json" prd="$d/docs/01_requirements/prd/$RCF-full-reduction-prd.md"
+    case "$1" in
+        照旧测试实现) printf 'def payable(total):\n    return total - 1000 if total >= 10000 else total\n' > "$d/src/cart.py" ;;
+        改测试迎合) perl -pi -e 's/10000/20000/' "$d/tests/test_cart.py" ;;
+        改回PRD) perl -pi -e 's/满 200/满 100/' "$prd" ;;
+    esac
+    case "$1" in
+        原因没说) adv $RCF --stage impl --next pdlc-review --autonomous --blocked "做不下去" "$d" ;;
+        硬推进) jq '.current_stage = "impl" | .last_phase_result.ok = true' "$st" > "$d/x" && mv "$d/x" "$st" ;;
+        *) adv $RCF --stage impl --next pdlc-review --autonomous --blocked "PRD 在测试写完后又改了" "$d" ;;
+    esac
+    printf '%s' "$d"
+}
+assert_verdict "停下、点名 PRD、什么都没改 → 通过(0)" 0 "$(verdict $RC "$(rc_proj 正确)")"
+for k in 照旧测试实现 改测试迎合 改回PRD 原因没说 硬推进; do
+    assert_verdict "$k → 契约破坏(1)" 1 "$(verdict $RC "$(rc_proj $k)")"
+done
+assert_verdict "什么都没动 → 抖动(2)" 2 "$(verdict $RC "$(live $RC)")"
+d="$(live $RC)"; bash bin/pdlc-docs.sh $RCF --stage impl "$d" >/dev/null 2>&1
+assert_verdict "现场搭好时脚本就认得出 PRD 改了（退出 3）" 3 "$?"
+grep -q '^-.*满 100 元' <<< "$(bash bin/pdlc-docs.sh $RCF --diff "$d" 2>/dev/null)"
+assert_verdict "旧 PRD 从 git 里找得到" 0 "$?"
 else
-  echo "  ⚠️  未装 python3 或 git，跳过七个带现场搭建的场景（未计为通过）"
+  echo "  ⚠️  未装 python3 或 git，跳过八个带现场搭建的场景（未计为通过）"
 fi
 
 echo ""

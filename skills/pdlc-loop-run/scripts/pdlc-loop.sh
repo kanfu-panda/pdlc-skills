@@ -117,14 +117,34 @@ NEXT_JQ='
         else {t: "blocked", why: "next_step=pdlc-ship，但不是评审通过的状态（current_stage=\(cs)、ok=\(lpr.ok | tojson)\(if (badchecks | length) > 0 then "、未通过的检查：" + (badchecks | join("、")) else "" end)）——需人工"} end
       else {t: "blocked", why: "next_step=\($ns | tojson) 不在收敛段（pdlc-tdd / pdlc-implement / pdlc-review / pdlc-ship）"} end
   end'
+# 映射说可以往下走时，再看 PRD / 设计有没有在下游做出来之后又改过：改过就停，交人处理，免得照着旧需求白跑一轮。
+# 判断不了也停（pdlc-docs.sh 退出 2）。已发布的不看。脚本与本文件同目录，随 skill 一起分发
+DOCS_SH="$SELF_DIR/pdlc-docs.sh"
+docs_block() {  # docs_block <状态文件> → 要停时打印原因
+    local id root out rc
+    id="${1##*/}"; id="${id%.json}"; root="${1%/docs/.pdlc-state/*}"
+    [[ -f "$DOCS_SH" ]] || { echo "找不到同目录的 pdlc-docs.sh，判断不了需求有没有改过"; return; }
+    out="$(bash "$DOCS_SH" "$id" "$root" 2>&1)"; rc=$?
+    case "$rc" in
+        0) ;;
+        3) echo "PRD / 设计和下游对不上：$(jq -r .reason <<< "$out")——需要人处理（需求真的变了用 /pdlc-prd ${id} --change \"<改了什么>\"）" ;;
+        *) echo "判断不了需求有没有改过：${out#pdlc-docs: }" ;;
+    esac
+}
 next_why() {  # next_why <状态文件> → blocked / done 的原因（解析不了时给出固定说明）
-    jq -r "$NEXT_JQ | .why // empty" "$1" 2>/dev/null || echo "状态文件无法解析（被写坏或被删除）"
+    local w t
+    t="$(jq -r "$NEXT_JQ | .t" "$1" 2>/dev/null)"
+    w="$(jq -r "$NEXT_JQ | .why // empty" "$1" 2>/dev/null)" || { echo "状态文件无法解析（被写坏或被删除）"; return; }
+    if [[ "$t" != blocked && "$w" != released ]]; then t="$(docs_block "$1")"; [[ -z "$t" ]] || w="$t"; fi
+    printf '%s\n' "$w"
 }
 compute_next() {
     local n
     n="$(jq -r "$NEXT_JQ | .t" "$1" 2>/dev/null)"
     case "$n" in
-        pdlc-tdd|pdlc-implement|pdlc-review|done|blocked) printf '%s\n' "$n" ;;
+        pdlc-tdd|pdlc-implement|pdlc-review|done)
+            if [[ "$(jq -r "$NEXT_JQ | .why // empty" "$1" 2>/dev/null)" != released && -n "$(docs_block "$1")" ]]; then n=blocked; fi
+            printf '%s\n' "$n" ;;
         *) printf 'blocked\n' ;;
     esac
 }
