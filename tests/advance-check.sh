@@ -570,8 +570,22 @@ eq "没列进 --produced 的中文、带空格路径都补记了指纹" '["tests
 echo "Test: 并发推进不丢 history"
 F="$(mkproj)"
 adv "$F" "$FID" --stage requirements --next pdlc-design --name audit >/dev/null
-for _ in 1 2 3 4 5 6 7 8; do ( cd "$F" && "$BASH_BIN" "$ADV" "$FID" --stage design --next pdlc-tdd . >/dev/null 2>&1 ) & done; wait
+for i in 1 2 3 4 5 6 7 8; do ( cd "$F" && "$BASH_BIN" "$ADV" "$FID" --stage design --next pdlc-tdd . >/dev/null 2>"$TMP/conc.$i"; echo "$?" >> "$TMP/conc.rc" ) & done; wait
 eq "8 个并发的 design 推进 → history 多出 8 条" 9 "$(st "$F" '.history | length')"
+eq "  每个都报成功（失败的话原因在这里）" "" "$(grep -v '^0$' "$TMP/conc.rc"; grep -h '^pdlc-advance' "$TMP"/conc.[0-9])"
+# 等锁的读到持有者编号之后、动手接管之前，持有者正常结束、锁换了人：以前会先把别人刚拿到的锁挪走再看，
+# 这一瞬间第三个进程就能进来，两个同时写。这里把空当撑到 2 秒，中途换人，看它碰不碰活人的锁
+mkdir "$TMP/wide" "$TMP/stub"; cp bin/pdlc-*.sh "$TMP/wide/"
+awk '{ print } index($0, "holder=\"$(cat \"$LOCK/pid\"") { print "    [ \"$holder\" != 999999 ] || { : > \"$SAW\"; sleep 2; }"; n++ } END { exit n != 1 }' bin/pdlc-advance.sh > "$TMP/wide/pdlc-advance.sh" || bad "没找到撑大空当的位置"
+for c in mv rm; do printf '#!/bin/sh\nfor a in "$@"; do case "$a" in *.json.lock) [ "$(cat "$a/pid" 2>/dev/null)" = "$LIVE" ] && echo "%s $a" >> "$TOUCHED" ;; esac; done\nexec %s "$@"\n' "$c" "$(command -v "$c")" > "$TMP/stub/$c"; done; chmod +x "$TMP/stub/"*
+F="$(mkproj)"; adv "$F" "$FID" --stage requirements --next pdlc-design --name audit >/dev/null
+LK="$F/docs/.pdlc-state/$FID.json.lock"; mkdir "$LK"; echo 999999 > "$LK/pid"
+( cd "$F" && PATH="$TMP/stub:$PATH" LIVE="$$" SAW="$TMP/saw" TOUCHED="$TMP/touched" "$BASH_BIN" "$TMP/wide/pdlc-advance.sh" "$FID" --stage design --next pdlc-tdd . >/dev/null 2>&1 ) & waiter=$!
+for _ in $(seq 1 200); do [ -e "$TMP/saw" ] && break; sleep 0.1; done
+echo "$$" > "$LK/pid"; sleep 3
+eq "接管前锁换了人 → 不碰活人的锁" "" "$(cat "$TMP/touched" 2>/dev/null)"
+eq "  也没趁机写" 1 "$(st "$F" '.history | length')"
+rm -r "${LK:?}"; wait "$waiter"; eq "  锁放开后照常推进" 2 "$(st "$F" '.history | length')"
 [ -e "$F/docs/.pdlc-state/$FID.json.lock" ] && bad "  锁没释放" || ok "  锁已释放"
 
 echo "Test: 大状态文件"
@@ -723,7 +737,7 @@ grep -q 'pdlc-state-lint.sh' <<< "$(jq -r '.reason // empty' <<< "$out")" && ok 
 
 echo "Test: Windows——pdlc-advance.sh 以反斜杠路径调用时仍找得到同目录的 pdlc-checks.sh"
 AD="$TMP/adv-home"; mkdir -p "$AD/bin"
-cp bin/pdlc-advance.sh bin/pdlc-checks.sh bin/pdlc-docs.sh bin/pdlc-state-lint.sh "$AD/bin/"; cp bin/pdlc-advance.sh "$AD/"'bin\pdlc-advance.sh'
+cp bin/pdlc-advance.sh bin/pdlc-ac.sh bin/pdlc-checks.sh bin/pdlc-docs.sh bin/pdlc-state-lint.sh "$AD/bin/"; cp bin/pdlc-advance.sh "$AD/"'bin\pdlc-advance.sh'
 WA="$(mkproj)"
 ( cd "$WA" && "$BASH_BIN" "$ADV" "$FID" --stage requirements --next pdlc-design --name winx . ) >/dev/null 2>&1
 echo 1 > "$WA/.unit_rc"

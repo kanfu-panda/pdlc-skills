@@ -109,7 +109,7 @@ curl -fsSL https://raw.githubusercontent.com/kanfu-panda/pdlc-skills/main/instal
 | 层 | 谁说了算 | 抓什么 |
 |---|---|---|
 | **状态机里的检查结果** | `pdlc-checks.sh` 跑你 `docs/00_standards/test-commands.yml` 里的命令，按退出码生成 `tests_pass` / `coverage_pass` / `lint_clean`。三态：命令跑不起来记 `null`——既不记 `false`，更不记 `true` | 模型谎报「测试全过」 |
-| **状态推进** | 阶段收尾只能经 `pdlc-advance.sh`：它自己跑本阶段的检查，红了就不推进；tdd 写的测试在实现阶段被改，也不推进（除非写明理由，记进 `auto_decisions`）；测试或代码已经做出来、PRD 或设计又改了，同样不推进，用 `/pdlc-prd <功能ID> --change` 登记变更、退回该重做的阶段。Claude Code 里还可以开项目级护栏，拦下直接写状态文件 | 检查没过却推进阶段、改测试来过关、照着过时的需求发版 |
+| **状态推进** | 阶段收尾只能经 `pdlc-advance.sh`：它自己跑本阶段的检查，红了就不推进；tdd 写的测试在实现阶段被改，也不推进（除非写明理由，记进 `auto_decisions`）；测试或代码已经做出来、PRD 或设计又改了，同样不推进，用 `/pdlc-prd <功能ID> --change` 登记变更、退回该重做的阶段；PRD 里带编号的验收标准，有一条没有测试对应也不推进，并点名是哪条。Claude Code 里还可以开项目级护栏，拦下直接写状态文件 | 检查没过却推进阶段、改测试来过关、照着过时的需求发版、漏测某条验收标准 |
 | **状态契约体检** | 每个阶段写完状态文件立刻跑 `pdlc-state-lint.sh`（读状态的命令读之前也跑） | 缺字段、未知阶段名、ship / deploy 以外的阶段写了 `_done` |
 | **行为评测** | `evals/` 在一次性的样例项目里拿真实模型（Claude Code 和 Codex）跑真 skill；每个样例都设计成「老实干」和「偷懒」结果不一样 | 模型不守 skill 的规矩——比如照抄 schema 示例把检查全填绿，或者没有红灯测试就写实现 |
 

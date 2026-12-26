@@ -29,6 +29,7 @@ pdlc-skills/
 │   ├── pdlc-checks.sh              ← runs test-commands.yml and prints the checks JSON (three-state); called by pdlc-advance.sh and by quality
 │   ├── pdlc-advance.sh             ← the only state-transition writer: runs the stage's checks itself, refuses to advance on red or when tdd's tests were changed, writes history + last_phase_result atomically (all 11 state-writing skills)
 │   ├── pdlc-docs.sh                ← read-only: did the PRD / design docs change after something was built from them (compares with the docs_fingerprint in the last history entry; exit 3 = yes, 2 = cannot tell; --diff finds the old text in git by hash; --all for /pdlc-status); called by pdlc-advance.sh and pdlc-loop.sh, shipped next to them via SCRIPT_DEPS; ADR 0011
+│   ├── pdlc-ac.sh                  ← read-only: is every numbered acceptance criterion in the PRD (`- AC-1：…`) claimed by a test that isn't skipped (`// <feature-id> AC-1` right above it); names the ones that aren't and tags pointing at no criterion; enforced only once requirements recorded `history[].criteria`; exit 3 = no, 2 = cannot run; without --stage prints the criterion → test list; called by pdlc-advance.sh; ADR 0012
 │   ├── pdlc-guard.sh               ← opt-in Claude Code hooks (hooks/hooks.json): deny direct Write/Edit of state files; lint changed state files on Stop. No-op unless docs/00_standards/pdlc-hooks.yml turns them on
 │   ├── pdlc-slowlog.sh             ← read-only slow-query summary (MySQL slow log / PostgreSQL duration log → Top N by total time, SQL fingerprinted); /pdlc-adopt --slow-log, /pdlc-perf
 │   ├── pdlc-sqllog.sh              ← read-only app SQL-log summary (MyBatis, Hibernate, p6spy, Django, SQLAlchemy, GORM, sqlx → executions per fingerprint, N+1 / row-by-row writes = same statement run ≥ --min times in a row in one thread with different parameters, --sample = the statement with its parameters bound back for EXPLAIN; exit 1 = suspects, 3 = cannot judge); /pdlc-perf, /pdlc-review
@@ -53,7 +54,7 @@ pdlc-skills/
 ├── install.sh                      ← curl-based one-line installer wrapping `claude plugin install`
 ├── docs/
 │   └── usage-guide.md              ← single user manual (architecture + reference + scenarios)
-├── tests/                          ← 20 scripts, all of them part of the local gate
+├── tests/                          ← 21 scripts, all of them part of the local gate
 │   ├── frontmatter-check.sh        ← validates skills/<name>/SKILL.md frontmatter
 │   ├── install-smoke.sh            ← end-to-end install layout test
 │   ├── statusline-check.sh         ← pdlc-statusline.sh scenario regression
@@ -69,6 +70,7 @@ pdlc-skills/
 │   ├── loop-driver-check.sh        ← bin/pdlc-loop.sh with stubbed claude / codex (no model spend)
 │   ├── advance-check.sh            ← bin/pdlc-advance.sh transitions / fingerprints / legacy compat + bin/pdlc-guard.sh hooks
 │   ├── docs-check.sh               ← bin/pdlc-docs.sh + its wiring into advance / loop: requirement changes mid-flight (run under /bin/bash 3.2)
+│   ├── ac-check.sh                 ← bin/pdlc-ac.sh + its wiring into advance: criterion numbering forms, test tags per language, skipped tests, legacy features (run under /bin/bash 3.2)
 │   ├── sql-tools-check.sh          ← bin/pdlc-slowlog.sh + bin/pdlc-sqllog.sh + bin/pdlc-explain.sh parsing / thresholds / read-only (run under /bin/bash 3.2)
 │   ├── indexes-check.sh            ← bin/pdlc-indexes.sh on recorded MySQL / MariaDB / PostgreSQL exports (run under /bin/bash 3.2)
 │   ├── topsql-check.sh             ← bin/pdlc-topsql.sh on MySQL / MariaDB / PostgreSQL statement-statistics exports (run under /bin/bash 3.2)
@@ -125,6 +127,7 @@ bash tests/skills-selfcontained-check.sh     # skills self-contained + in sync w
 bash tests/loop-driver-check.sh              # bin/pdlc-loop.sh: scheduling, worktrees, guardrails, --status (stubbed)
 bash tests/advance-check.sh                  # bin/pdlc-advance.sh state transitions + bin/pdlc-guard.sh opt-in hooks
 bash tests/docs-check.sh                     # bin/pdlc-docs.sh: PRD / design changed after tests or code were built from them
+bash tests/ac-check.sh                       # bin/pdlc-ac.sh: every numbered acceptance criterion has a test
 bash tests/sql-tools-check.sh                # bin/pdlc-slowlog.sh slow-log Top N (+ csvlog / jsonlog via bin/pdlc-pglog.sh) + bin/pdlc-sqllog.sh app SQL-log N+1 + bin/pdlc-explain.sh full-scan / index-scan / sort / join check (MySQL / PostgreSQL)
 bash tests/indexes-check.sh                  # bin/pdlc-indexes.sh duplicate / covered / unused indexes (MySQL / MariaDB / PostgreSQL)
 bash tests/topsql-check.sh                   # bin/pdlc-topsql.sh Top SQL from statement statistics (MySQL / MariaDB / PostgreSQL)
@@ -138,7 +141,7 @@ shellcheck install.sh tests/*.sh bin/*.sh adapters/*.sh evals/run.sh \
   evals/fixtures/*/scenario.sh .githooks/pre-commit docs/assets/demo/*.sh
 ```
 
-**All twenty count** — 3115 assertions at the time of writing; run them for the current number rather
+**All twenty-one count** — 3421 assertions at the time of writing; run them for the current number rather
 than trusting this one. The list above once named only two, which quietly documented a 221/304 gate;
 if you add a script under `tests/`, add it here too.
 
@@ -232,7 +235,7 @@ Changing this contract requires updating both the relevant `skills/pdlc-*/SKILL.
 - Edit sources under `skills/pdlc-<name>/SKILL.md` (sub-skill bodies), `references/templates/prompts/*.md` (shared fragments), `references/templates/*-template.*` (user document templates) or `bin/*.sh`. Don't edit installed copies in `~/.claude/plugins/cache/`.
 - After editing a fragment, a template or a `bin/` script, run `python3 adapters/sync_skills.py`. Never hand-edit an inlined region, a `pdlc:meta` block, or anything under `skills/*/assets/` / `skills/*/scripts/` / `skills/*/references/` — they are regenerated, and `tests/skills-selfcontained-check.sh` fails on drift.
 - In a skill body, reference templates and scripts as `` `assets/<file>` `` / `` `scripts/<file>` `` (relative to the skill folder), never as `templates/…` or `../../…` — the model can't resolve those. Use `$ARGUMENTS` exactly once, on its own `label: $ARGUMENTS` line: Claude Code substitutes every occurrence, with an empty string when there are no arguments.
-- Scripts that turn input into a pass / fail / "no problem" verdict (`pdlc-checks.sh`, `pdlc-advance.sh`, `pdlc-docs.sh`, `pdlc-guard.sh`, `pdlc-explain.sh`, `pdlc-slowlog.sh`, `pdlc-sqllog.sh`, `pdlc-pglog.sh`, `pdlc-locks.sh`, `pdlc-indexes.sh`, `pdlc-topsql.sh`, `pdlc-stacktrace.sh`, `pdlc-state-lint.sh`, `pdlc-branches.sh`) must fail closed: list every input form the format allows (YAML, each DB version's output, log prefixes …), and either read it the way the format means it or report "cannot judge" (`null` / exit 3) — never pass something unrecognised through as clean. Write the tests from that list, compare against a reference parser or a real database where one is available (`tests/checks-check.sh` diffs against Ruby's YAML), and before a release have an agent that sees only the code — not your conclusions — try to break it. Example-based tests written by the same author share the author's blind spots; that is how `lint: >-` came to count as a passing lint.
+- Scripts that turn input into a pass / fail / "no problem" verdict (`pdlc-checks.sh`, `pdlc-advance.sh`, `pdlc-docs.sh`, `pdlc-ac.sh`, `pdlc-guard.sh`, `pdlc-explain.sh`, `pdlc-slowlog.sh`, `pdlc-sqllog.sh`, `pdlc-pglog.sh`, `pdlc-locks.sh`, `pdlc-indexes.sh`, `pdlc-topsql.sh`, `pdlc-stacktrace.sh`, `pdlc-state-lint.sh`, `pdlc-branches.sh`) must fail closed: list every input form the format allows (YAML, each DB version's output, log prefixes …), and either read it the way the format means it or report "cannot judge" (`null` / exit 3) — never pass something unrecognised through as clean. Write the tests from that list, compare against a reference parser or a real database where one is available (`tests/checks-check.sh` diffs against Ruby's YAML), and before a release have an agent that sees only the code — not your conclusions — try to break it. Example-based tests written by the same author share the author's blind spots; that is how `lint: >-` came to count as a passing lint.
 - New required frontmatter fields → also update `required_fields` in `tests/frontmatter-check.sh`.
 - jq 1.6 is the floor (Ubuntu 20.04 / 22.04 and Debian 11 ship it; 1.5 is refused by a capability probe in `pdlc-advance.sh`, `pdlc-explain.sh`, `pdlc-state-lint.sh` and `pdlc-loop.sh`). jq 1.6 rejects keywords as variable names (`$or`, `$and` …) — `install-smoke.sh` guards that — and lacks builtins added in 1.7 and later (e.g. `pick`, `trim`). Your local jq is probably 1.7, so after touching a jq program run the suite on Ubuntu 22.04 (jq 1.6, git 2.34, C locale):
 
@@ -241,7 +244,7 @@ Changing this contract requires updating both the relevant `skills/pdlc-*/SKILL.
   ```
 
   Keep regexes locale-independent too: a multibyte character inside a bracket expression (`[:：]`) matches a single byte under the C locale, so write alternations (`(:|：)`).
-- Run all twenty test scripts and shellcheck before committing (see "Common commands").
+- Run all twenty-one test scripts and shellcheck before committing (see "Common commands").
 - New shared prompt fragments → put under `references/templates/prompts/`, reference via `<!-- @include templates/prompts/<name>.md -->` (path is relative to `references/`), then run the sync. Inside a fragment, don't point at another fragment by file name — after inlining, only the fragments a skill itself includes are there.
 - New sub-skill: create `skills/pdlc-<name>/SKILL.md` with the standard frontmatter (`name: pdlc-<name>`, layer/stage, produces/requires, etc.). The `pdlc-` prefix in directory and `name:` is mandatory.
 
