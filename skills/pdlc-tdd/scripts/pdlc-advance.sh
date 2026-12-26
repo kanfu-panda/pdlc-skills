@@ -31,11 +31,13 @@
 # 除非带 --tests-changed（此时以改后的内容作新基准）。没有指纹的旧功能不比对。
 # 文档指纹：requirements / design / tdd / impl / review / e2e 推进时记下本功能 PRD 与设计文档的哈希（docs_fingerprint），
 # tdd / impl / review / e2e / ship 推进时由 pdlc-docs.sh 比对：照它做出来的东西已经有了、文档又改了，就不推进。没有指纹的旧功能不比对。
+# 验收标准：PRD 里带编号的（AC-1、AC-2…）在 requirements 推进时记进 history[].criteria，之后 tdd / impl / e2e / review / ship 推进时由
+# pdlc-ac.sh 核对每条都有测试标着它，漏了的点名、不推进。没记过的旧功能不核对；自主模式下不能新标「人工验证」、不能删条目。
 # 重构另有留底（docs/.pdlc-state/_refactor-<功能ID>.json）：老代码没有 tdd 指纹，所以动手前把全部测试文件和检查命令配置都记下来。
 # refactor 推进时没有留底、单测不是绿的、原有测试或检查配置变了、冒出新的测试配置，都不推进；新增测试不拦。推进成功后留底删掉。
 # tdd 重跑也比对已有指纹：不能借重跑 tdd 把改过的测试悄悄记成新基准；新基准包含旧指纹里的文件。
 #
-# 退出码：0 已推进 · 3 未推进（检查没过、主动 block、测试被改、文档在下游做出来之后又改了）· 2 无法执行（参数错、缺 jq、状态文件损坏）
+# 退出码：0 已推进 · 3 未推进（检查没过、主动 block、测试被改、文档在下游做出来之后又改了、有验收标准没测到）· 2 无法执行（参数错、缺 jq、状态文件损坏）
 # stdout 一行 JSON：{"ok":…,"current_stage":…,"next_step":…,"checks":…,"blocked_reason":…}
 # 兼容 macOS 自带的 bash 3.2。
 set -u
@@ -500,6 +502,47 @@ case "$STAGE" in requirements|design|tdd|impl|review|e2e|ship)
     fi ;;
 esac
 
+# ─── 验收标准对测试 ───
+CRITERIA="null"
+case "$STAGE" in requirements|design|tdd|impl|review|e2e|ship)
+    if [ "$OK" = 1 ]; then
+        [ -f "$SELF_DIR/pdlc-ac.sh" ] || die "找不到同目录的 pdlc-ac.sh"
+        if [ -n "$PRODUCED" ] && { [ "$STAGE" = requirements ] || [ "$STAGE" = design ]; }; then ac="$(bash "$SELF_DIR/pdlc-ac.sh" "$FID" --stage "$STAGE" --produced "$PRODUCED" "$ROOT")"; arc=$?
+        else ac="$(bash "$SELF_DIR/pdlc-ac.sh" "$FID" --stage "$STAGE" "$ROOT")"; arc=$?; fi
+        case "$arc" in 0|3) ;; *) die "pdlc-ac.sh 没跑成（退出 ${arc}，原因见上面它的输出），未写状态机" ;; esac
+        enforced="$(jq -r '.enforced | tostring' <<< "$ac")"
+        new_manual="$(jq -r '. as $a | [.new_manual[] | "\(.)（\($a.manual[.])）"] | join("、")' <<< "$ac")"
+        removed="$(jq -r '.removed | join("、")' <<< "$ac")"
+        [ -n "$CHANGE" ] && removed=""   # 登记变更时人已经确认过
+        if [ "$arc" = 3 ]; then OK=0; REASON="$(jq -r .reason <<< "$ac")"
+        elif [ "$enforced" = true ] && [ "$AUTONOMOUS" = 1 ] && [ -n "$new_manual" ]; then
+            OK=0; REASON="自主模式下把验收标准标成了人工验证，或改了标过的那条：${new_manual}。测不测得了要人判断：改成能测的写法，或由人确认后在交互模式下重跑本阶段"
+        elif [ "$enforced" = true ] && [ "$AUTONOMOUS" = 1 ] && [ -n "$removed" ]; then
+            OK=0; REASON="自主模式下删掉了验收标准：${removed}。需求去不去掉要人判断：加回来，或由人确认后在交互模式下重跑本阶段"
+        elif [ "$enforced" = true ]; then
+            [ -z "$new_manual" ] || { DECISIONS="$(jq -c --arg d "验收标准不写测试、改由人工验证=${new_manual}" '. + [$d]' <<< "$DECISIONS")"; echo "· 这几条不要求有测试，由人工验证：${new_manual}" >&2; }
+            [ -n "$CHANGE" ] || [ "$(jq -r '.changed | length' <<< "$ac")" = 0 ] || DECISIONS="$(jq -c --argjson a "$ac" '. + [$a.changed[] | "改了验收标准 \(.id)=「\(.was)」→「\(.now)」"]' <<< "$DECISIONS")"
+            [ -z "$removed" ] || DECISIONS="$(jq -c --arg d "删掉验收标准=${removed}" '. + [$d]' <<< "$DECISIONS")"
+        fi
+        if [ "$OK" = 0 ] && [ "$STAGE" = ship ]; then
+            # 同文档比对：不写状态机，补上之后还能照常发版
+            jq -c --arg r "$REASON" '{ok: false, current_stage, next_step, checks: {}, blocked_reason: $r}' "$STATE"
+            exit 3
+        fi
+        if [ "$OK" = 1 ] && [ "$enforced" = true ] && [ "$(jq -r '.total > 0' <<< "$ac")" = true ]; then
+            CRITERIA="$(jq -c '{items: .texts, manual}' <<< "$ac")"
+            # 和上次记的一样就不重复写
+            [ ! -f "$STATE" ] || [ "$(jq -cS '[.history[]? | objects | .criteria | objects] | last' "$STATE")" != "$(jq -cS . <<< "$CRITERIA")" ] || CRITERIA="null"
+        elif [ "$OK" = 1 ] && [ "$STAGE" = requirements ]; then
+            echo "· PRD 里没有带编号的验收标准（写成「- AC-1：…」），后面核对不了哪条没测到" >&2
+        fi
+        jq -r '.notes[] | "· " + .' <<< "$ac" >&2
+        if [ "$enforced" = true ] && [ "$OK" = 1 ] && [ "$(jq -r '.deferred | length' <<< "$ac")" != 0 ]; then
+            echo "· 还欠端到端测试的验收标准：$(jq -r '.deferred | join("、")' <<< "$ac")。评审前要补上" >&2
+        fi
+    fi ;;
+esac
+
 # ─── tdd：记指纹 ───
 # 只给「看起来是测试文件」的路径记指纹：强类型语言（Java、Go、Rust、TypeScript）要先有空壳实现类，红灯测试才编译得过，
 # tdd 阶段顺手列进 --produced 的空壳一旦被记指纹，实现阶段必然被拦（Java + MySQL 真机实测踩到）。
@@ -571,16 +614,16 @@ lock_n=0
 until mkdir "$LOCK" 2>/dev/null; do
     holder="$(cat "$LOCK/pid" 2>/dev/null)"
     if [ -n "$holder" ] && ! kill -0 "$holder" 2>/dev/null; then
-        # 持有者已死：先原子地挪走再删。两个等锁的同时发现时只有一个挪得动；
-        # 挪走的若不是刚查过的那把（别人已接管、写了新 pid），就挪回去
-        stale="$LOCK.stale.$$"
-        if mv "$LOCK" "$stale" 2>/dev/null; then
-            if [ "$(cat "$stale/pid" 2>/dev/null)" = "$holder" ]; then rm -rf "$stale"; else mv "$stale" "$LOCK" 2>/dev/null; fi
+        # 持有者已死才接管。读到编号之后它可能刚好正常结束、锁已经换了人，所以接管前先拿一把「接管锁」再读一遍：
+        # 死人的锁只有接管的人会动，此时编号没变就可以放心删，不会误删别人刚拿到的锁
+        if mkdir "$LOCK.steal" 2>/dev/null; then
+            [ "$(cat "$LOCK/pid" 2>/dev/null)" != "$holder" ] || rm -rf "$LOCK"
+            rmdir "$LOCK.steal" 2>/dev/null
+            continue
         fi
-        continue
     fi
     lock_n=$((lock_n + 1))
-    [ "$lock_n" -ge 100 ] && die "另一个进程正在写 ${STATE}（锁 ${LOCK}，持有者 ${holder:-未知}），等了 10 秒仍未释放；确认没有别的推进在跑后删掉这个目录重试"
+    [ "$lock_n" -ge 100 ] && die "另一个进程正在写 ${STATE}（锁 ${LOCK}，持有者 ${holder:-未知}），等了 10 秒仍未释放；确认没有别的推进在跑后删掉这个目录（以及 ${LOCK}.steal，如果有）重试"
     sleep 0.1
 done
 echo "$$" > "$LOCK/pid"
@@ -602,7 +645,7 @@ jq -n \
     --argjson ok "$([ "$OK" = 1 ] && echo true || echo false)" --arg reason "$REASON" \
     --argjson checks "$CHECKS" --arg mode "$RUN_MODE" --arg produced "$PRODUCED" \
     --argjson decisions "$DECISIONS" --argjson fp "$FINGERPRINT" --argjson rb "$BASE_NOTE" --arg audit "$SELF_AUDIT" \
-    --argjson dfp "$DOCS_FP" --arg change "$CHANGE" --arg waived "$RED_WAIVED" '
+    --argjson dfp "$DOCS_FP" --arg change "$CHANGE" --arg waived "$RED_WAIVED" --argjson crit "$CRITERIA" '
     def nn($s): if $s == "" or $s == "null" then null else $s end;
     def six: {extends: [], depends_on: [], supersedes: [], resolves: [], conflicts_with: [], relates_to: []};
     ($produced | split(",") | map(gsub("^ +| +$"; "")) | map(select(length > 0))) as $prod
@@ -622,6 +665,7 @@ jq -n \
             + (if ($dec | length) > 0 then {auto_decisions: $dec} else {} end)
             + (if $fp != null then {tests_fingerprint: $fp} else {} end)
             + (if $dfp != null then {docs_fingerprint: $dfp} else {} end)
+            + (if $crit != null then {criteria: $crit} else {} end)
             + (if $change != "" then {change: {summary: $change, next: $next, at: $now}} else {} end)
             + (if $waived != "" then {red_waived: $waived} else {} end)
             + (if $rb != null then {refactor_baseline: $rb} else {} end)
