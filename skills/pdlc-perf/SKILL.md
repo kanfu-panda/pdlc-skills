@@ -73,6 +73,8 @@ terminal_state: null
    - 写入慢、索引很多的表，或打算再加一个索引之前：`bash <本 skill 目录>/scripts/pdlc-indexes.sh --sql mysql`（或 `pg`）打印一段只读查询，请用户在主库和每个从库上各执行一次、存成文件，
      再跑 `bash <本 skill 目录>/scripts/pdlc-indexes.sh <文件>...`。它列出重复、被最左前缀覆盖、统计满 30 天仍没用到的索引。`scripts/pdlc-indexes.sh` 退出 3 是「无法判定」，不是没问题。
      删之前先在代码里搜索引名（`FORCE INDEX` 写死名字的会报错），MySQL 8 先设为不可见观察一段时间；新加的 `(a, b)` 覆盖了旧的 `(a)` 时，同一次优化里把旧的列为待删
+   - 慢在 Java 进程自己（CPU 高、线程都在等、垃圾回收频繁，而数据库不慢）：`bash <本 skill 目录>/scripts/pdlc-jvm.sh --how` 打印导出命令，请用户在压测或变慢的当下执行，
+     再跑 `bash <本 skill 目录>/scripts/pdlc-jvm.sh --root <项目根> <文件>...`，点名最耗 CPU 的代码、一直没放的锁、借光的连接池、在涨的对象。`scripts/pdlc-jvm.sh` 退出 3 是「无法判定」，不是没问题。改完后同样并发下再导一次对比
    - 加索引、改表结构要写成迁移，走 `/pdlc-db-migrate`（它会对照迁移安全清单，大表加索引不锁写）
 4. **一次只改一项**：按投入产出比排序，逐项实施
 5. **复测**：同一命令、同一环境、同样次数，并记下复测时的 `PDLC-PERF-CONDITIONS:` 行，与基线那一行的 `cache`、`dataset` 对照——冷热或数据不同的前后两次不可比，要先对齐再下结论；**没有可测提升的改动回退**，不留「理论上更快」的改动
