@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.7.53] - 2026-12-26
+
+重构老代码有了安全网：动手前先留底，收尾时核对原有测试没被改过。另外修了循环驱动中断时漏杀子进程的问题。
+
 ### Added
 
 - **`/pdlc-refactor` 加安全网**：以前拿老代码来重构，没有东西能证明原有测试没被改过，改了测试照样推进
