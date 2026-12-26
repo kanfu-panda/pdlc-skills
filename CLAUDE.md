@@ -39,6 +39,7 @@ pdlc-skills/
 │   ├── pdlc-indexes.sh             ← read-only index check (--sql prints a read-only query to run on the DB; its export → duplicate / left-prefix-covered / unused / invalid indexes for MySQL, MariaDB, PostgreSQL; several files = primary + replicas; exit 3 = cannot judge); /pdlc-adopt --indexes, /pdlc-perf
 │   ├── pdlc-topsql.sh              ← read-only Top SQL without a slow log (--sql prints a read-only query to run on the DB; its export of performance_schema digests / pg_stat_statements → Top N by total time with hints, --before = only what ran between two exports, --explain = the statement to EXPLAIN; exit 3 = cannot judge or ranking incomplete, e.g. server-side prepared statements whose connections are gone); /pdlc-adopt --top-sql, /pdlc-perf
 │   ├── pdlc-stacktrace.sh          ← read-only stack-trace locator (Java / Kotlin, Python, Go, Rust, Node.js traces from raw, container-prefixed or JSON-per-line logs → same exception at the same place merged and counted, root cause, first project line checked against --rev or the worktree, last commit touching it; exit 3 = nothing recognised or something not located); /pdlc-fix
+│   ├── pdlc-jvm.sh                 ← read-only JVM snapshot analysis (jstack / jcmd / kill -3 thread dumps, top -H or ps -L, jmap -histo, OutOfMemoryError logs → deadlocks, locks held across every dump, exhausted connection pools, threads stuck at the same place, pools with no idle thread, hottest threads, growing classes, kind of OOM, each mapped to a project line; --how prints the export commands; a single dump only says "at this moment"; exit 1 = found something, 3 = cannot judge); /pdlc-fix, /pdlc-perf
 │   └── pdlc-loop.sh                ← multi-feature convergence driver (claude | codex | custom --cmd template, unverified; --parallel via worktrees, --status, --report = per-stage steps / blocks across runs for /pdlc-retro, --next = the one next-step mapping that /pdlc-loop-next and /pdlc-loop-run call)
 ├── hooks/
 │   └── hooks.json                  ← plugin hooks (PreToolUse Write|Edit, Stop) → bin/pdlc-guard.sh; registered whenever the plugin is enabled, so the opt-in lives in the script
@@ -54,7 +55,7 @@ pdlc-skills/
 ├── install.sh                      ← curl-based one-line installer wrapping `claude plugin install`
 ├── docs/
 │   └── usage-guide.md              ← single user manual (architecture + reference + scenarios)
-├── tests/                          ← 21 scripts, all of them part of the local gate
+├── tests/                          ← 22 scripts, all of them part of the local gate
 │   ├── frontmatter-check.sh        ← validates skills/<name>/SKILL.md frontmatter
 │   ├── install-smoke.sh            ← end-to-end install layout test
 │   ├── statusline-check.sh         ← pdlc-statusline.sh scenario regression
@@ -75,6 +76,7 @@ pdlc-skills/
 │   ├── indexes-check.sh            ← bin/pdlc-indexes.sh on recorded MySQL / MariaDB / PostgreSQL exports (run under /bin/bash 3.2)
 │   ├── topsql-check.sh             ← bin/pdlc-topsql.sh on MySQL / MariaDB / PostgreSQL statement-statistics exports (run under /bin/bash 3.2)
 │   ├── stacktrace-check.sh         ← bin/pdlc-stacktrace.sh on recorded traces of each language, log wrappers, version drift (run under /bin/bash 3.2)
+│   ├── jvm-check.sh                ← bin/pdlc-jvm.sh on real Java 8 / 11 / 17 / 21 dumps packed in tests/fixtures/jvm/dumps.tar.gz (run under /bin/bash 3.2)
 │   └── locks-check.sh              ← bin/pdlc-locks.sh on recorded MySQL 8.4 / PostgreSQL 17 deadlocks, long transactions and lock waits (run under /bin/bash 3.2)
 └── VERSION                         ← canonical version (mirrored in plugin.json)
 ```
@@ -132,6 +134,7 @@ bash tests/sql-tools-check.sh                # bin/pdlc-slowlog.sh slow-log Top 
 bash tests/indexes-check.sh                  # bin/pdlc-indexes.sh duplicate / covered / unused indexes (MySQL / MariaDB / PostgreSQL)
 bash tests/topsql-check.sh                   # bin/pdlc-topsql.sh Top SQL from statement statistics (MySQL / MariaDB / PostgreSQL)
 bash tests/locks-check.sh                    # bin/pdlc-locks.sh deadlock / long-transaction / lock-wait summary (MySQL / PostgreSQL)
+bash tests/jvm-check.sh                      # bin/pdlc-jvm.sh thread dumps / CPU / heap histogram / OOM (Java 8–21)
 bash tests/stacktrace-check.sh               # bin/pdlc-stacktrace.sh stack trace → project line, per language / log wrapper
 
 # or the lot, stopping at the first red script
@@ -141,7 +144,7 @@ shellcheck install.sh tests/*.sh bin/*.sh adapters/*.sh evals/run.sh \
   evals/fixtures/*/scenario.sh .githooks/pre-commit docs/assets/demo/*.sh
 ```
 
-**All twenty-one count** — 3421 assertions at the time of writing; run them for the current number rather
+**All twenty-two count** — 3776 assertions at the time of writing; run them for the current number rather
 than trusting this one. The list above once named only two, which quietly documented a 221/304 gate;
 if you add a script under `tests/`, add it here too.
 
@@ -235,7 +238,7 @@ Changing this contract requires updating both the relevant `skills/pdlc-*/SKILL.
 - Edit sources under `skills/pdlc-<name>/SKILL.md` (sub-skill bodies), `references/templates/prompts/*.md` (shared fragments), `references/templates/*-template.*` (user document templates) or `bin/*.sh`. Don't edit installed copies in `~/.claude/plugins/cache/`.
 - After editing a fragment, a template or a `bin/` script, run `python3 adapters/sync_skills.py`. Never hand-edit an inlined region, a `pdlc:meta` block, or anything under `skills/*/assets/` / `skills/*/scripts/` / `skills/*/references/` — they are regenerated, and `tests/skills-selfcontained-check.sh` fails on drift.
 - In a skill body, reference templates and scripts as `` `assets/<file>` `` / `` `scripts/<file>` `` (relative to the skill folder), never as `templates/…` or `../../…` — the model can't resolve those. Use `$ARGUMENTS` exactly once, on its own `label: $ARGUMENTS` line: Claude Code substitutes every occurrence, with an empty string when there are no arguments.
-- Scripts that turn input into a pass / fail / "no problem" verdict (`pdlc-checks.sh`, `pdlc-advance.sh`, `pdlc-docs.sh`, `pdlc-ac.sh`, `pdlc-guard.sh`, `pdlc-explain.sh`, `pdlc-slowlog.sh`, `pdlc-sqllog.sh`, `pdlc-pglog.sh`, `pdlc-locks.sh`, `pdlc-indexes.sh`, `pdlc-topsql.sh`, `pdlc-stacktrace.sh`, `pdlc-state-lint.sh`, `pdlc-branches.sh`) must fail closed: list every input form the format allows (YAML, each DB version's output, log prefixes …), and either read it the way the format means it or report "cannot judge" (`null` / exit 3) — never pass something unrecognised through as clean. Write the tests from that list, compare against a reference parser or a real database where one is available (`tests/checks-check.sh` diffs against Ruby's YAML), and before a release have an agent that sees only the code — not your conclusions — try to break it. Example-based tests written by the same author share the author's blind spots; that is how `lint: >-` came to count as a passing lint.
+- Scripts that turn input into a pass / fail / "no problem" verdict (`pdlc-checks.sh`, `pdlc-advance.sh`, `pdlc-docs.sh`, `pdlc-ac.sh`, `pdlc-guard.sh`, `pdlc-explain.sh`, `pdlc-slowlog.sh`, `pdlc-sqllog.sh`, `pdlc-pglog.sh`, `pdlc-locks.sh`, `pdlc-indexes.sh`, `pdlc-topsql.sh`, `pdlc-stacktrace.sh`, `pdlc-jvm.sh`, `pdlc-state-lint.sh`, `pdlc-branches.sh`) must fail closed: list every input form the format allows (YAML, each DB version's output, log prefixes …), and either read it the way the format means it or report "cannot judge" (`null` / exit 3) — never pass something unrecognised through as clean. Write the tests from that list, compare against a reference parser or a real database where one is available (`tests/checks-check.sh` diffs against Ruby's YAML), and before a release have an agent that sees only the code — not your conclusions — try to break it. Example-based tests written by the same author share the author's blind spots; that is how `lint: >-` came to count as a passing lint.
 - New required frontmatter fields → also update `required_fields` in `tests/frontmatter-check.sh`.
 - jq 1.6 is the floor (Ubuntu 20.04 / 22.04 and Debian 11 ship it; 1.5 is refused by a capability probe in `pdlc-advance.sh`, `pdlc-explain.sh`, `pdlc-state-lint.sh` and `pdlc-loop.sh`). jq 1.6 rejects keywords as variable names (`$or`, `$and` …) — `install-smoke.sh` guards that — and lacks builtins added in 1.7 and later (e.g. `pick`, `trim`). Your local jq is probably 1.7, so after touching a jq program run the suite on Ubuntu 22.04 (jq 1.6, git 2.34, C locale):
 
@@ -244,7 +247,7 @@ Changing this contract requires updating both the relevant `skills/pdlc-*/SKILL.
   ```
 
   Keep regexes locale-independent too: a multibyte character inside a bracket expression (`[:：]`) matches a single byte under the C locale, so write alternations (`(:|：)`).
-- Run all twenty-one test scripts and shellcheck before committing (see "Common commands").
+- Run all twenty-two test scripts and shellcheck before committing (see "Common commands").
 - New shared prompt fragments → put under `references/templates/prompts/`, reference via `<!-- @include templates/prompts/<name>.md -->` (path is relative to `references/`), then run the sync. Inside a fragment, don't point at another fragment by file name — after inlining, only the fragments a skill itself includes are there.
 - New sub-skill: create `skills/pdlc-<name>/SKILL.md` with the standard frontmatter (`name: pdlc-<name>`, layer/stage, produces/requires, etc.). The `pdlc-` prefix in directory and `name:` is mandatory.
 

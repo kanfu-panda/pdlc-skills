@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Java 服务卡死、CPU 飙高、内存溢出的排查**：`/pdlc-fix` 先给出该导哪些文件的命令，再由新脚本 `pdlc-jvm.sh`（只读、不连服务器）从线程快照、`top -H`、对象统计和内存溢出日志里
+  指出死锁、一直没放的锁、借光的连接池、停在同一处的线程、最耗 CPU 的代码行、在涨的对象，并对到项目代码。支持 Java 8 起；只有一份快照或文件不完整时说「无法判定」，不说没问题。`/pdlc-perf` 也能用
+
 ## [1.7.56] - 2026-12-26
 
 每条验收标准都要对得上测试：漏测哪一条，脚本会点名，不再靠 AI 自己数。
