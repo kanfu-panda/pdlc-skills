@@ -130,7 +130,7 @@ for f in "$STATE_DIR"/*.json; do
             end;
         def sixkeys: ["extends", "depends_on", "supersedes", "resolves", "conflicts_with", "relates_to"];
         def allowed: ["feature_id", "feature_name", "created_at", "current_stage", "run_mode",
-                      "history", "last_phase_result", "relations", "next_step"];
+                      "history", "last_phase_result", "relations", "next_step", "flaky_tests"];
         def idre: "^[FB][0-9]{8}-([0-9]{6}|[0-9]{2})\\z";
         def hist: (.history | if type == "array" then to_entries[] | select(.value | type == "object") else empty end);
         # 字段在、类型不对：只查 has() 会把 current_stage 是数字、history 不是数组这类文件放过去
@@ -152,7 +152,7 @@ for f in "$STATE_DIR"/*.json; do
             | select(has($k) | not) | emit("missing-field"; "缺 \($k)") ),
           ( typecheck("feature_id"; "string"), typecheck("feature_name"; "string"),
             typecheck("created_at"; "string"), typecheck("current_stage"; "string"),
-            typecheck("run_mode"; "string"), typecheck("history"; "array"),
+            typecheck("run_mode"; "string"), typecheck("history"; "array"), typecheck("flaky_tests"; "array"),
             typecheck("last_phase_result"; "object") ),
           ( .history | if type == "array" then
               to_entries[] | select(.value | type != "object")

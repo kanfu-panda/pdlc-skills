@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # pdlc-checks.sh —— 按 test-commands.yml 真跑 check 命令，把退出码按三态映射成状态机的 checks JSON
 #
-# 用法：bash pdlc-checks.sh [--only unit,coverage,lint,e2e,perf,migration_lint] [--red] [项目根目录]   （项目根缺省为当前目录）
+# 用法：bash pdlc-checks.sh [--only unit,coverage,lint,e2e,perf,migration_lint] [--red] [--flaky-out <文件>] [项目根目录]   （项目根缺省为当前目录）
 #
 #   默认        跑全部六项，stdout 输出 {"tests_pass":…,"coverage_pass":…,"lint_clean":…,"e2e_pass":…,"perf_pass":…,"migration_safe":…}
 #   --only      只跑列出的项（本阶段需要哪几项就列哪几项），输出只含对应的键，顺序固定
+#   --flaky-out 把重跑核实的结果另写一份 TSV 到这个文件（pdlc-advance.sh 用），stdout 不变
 #   --red       tdd 红灯验证：只跑 unit，输出 {"red_verified":…}——方向与 tests_pass 相反，失败才是要的结果
 #
 # 三态（references/templates/prompts/check-commands.md）：
@@ -13,6 +14,10 @@
 #   126 / 127、命令为空、仍是模板占位 <…>     → null  （无法判定，多为 yml 过期；绝不能写成 false）
 #   coverage 只有 go test / go tool cover     → null  （覆盖率再低也退出 0，不执行）
 #   --red 下退出码 > 128（被信号杀掉）       → null  （进程被杀不等于测试失败）
+#
+# unit / coverage / e2e 没过时，原样再跑最多两次，分清「真的没过」和「时好时坏」（同目录的 pdlc-flaky.sh 判定）：
+#   重跑变绿也还是 false——只多说一句是哪几条测试不稳定，绝不因此放行。第一次就通过的不重跑；--red 不重跑。
+#   第一次跑超过 5 分钟只重跑一次，超过 15 分钟不重跑，如实说没核实。
 #
 # 为什么要有它：键名、布尔类型、三态映射原先全靠模型读正文自己写，真机上同一 fixture 轮与轮之间
 # 就换一种错法（键名照抄 yml 的 unit / lint、值写成「4 passed, 1 failed」、127 折成 false）。
@@ -29,14 +34,20 @@ ALL_ITEMS="unit coverage lint e2e perf migration_lint"
 ONLY=""
 RED=0
 ROOT="."
+FLAKY_OUT=""
+SELF_DIR="$(unset CDPATH; cd "$(dirname "$0")" && pwd)"
+# 只供测试调小；调大调小都不影响放不放行
+SLOW_ONCE="${PDLC_RERUN_ONCE_AFTER:-300}"
+SLOW_NONE="${PDLC_RERUN_NONE_AFTER:-900}"
 
-usage() { sed -n '3,8p' "$0" | sed 's/^# \{0,1\}//' >&2; }
+usage() { sed -n '3,9p' "$0" | sed 's/^# \{0,1\}//' >&2; }
 die() { echo "pdlc-checks: $1" >&2; exit 2; }
 
 while [ $# -gt 0 ]; do
     case "$1" in
         --only) [ $# -ge 2 ] || die "--only 需要参数，如 --only unit,lint"; ONLY="$2"; shift 2 ;;
         --red) RED=1; shift ;;
+        --flaky-out) [ $# -ge 2 ] || die "--flaky-out 需要文件路径"; FLAKY_OUT="$2"; shift 2 ;;
         -h|--help) usage; exit 0 ;;
         -*) usage; die "未知参数：$1" ;;
         *) ROOT="$1"; shift ;;
@@ -152,6 +163,69 @@ key_of() {
     esac
 }
 
+# 没过之后原样重跑，核实是不是时好时坏。只往 stderr 和 --flaky-out 写，不改 checks 的值
+UNIT_KEYS=""      # unit 已核实过时，它失败过的测试名所在的目录
+recheck() {
+    local item="$1" key="$2" cmd="$3" log="$4" took="$5" dir="$LOG_DIR/$1.runs" max=2 n=1 rc v runs bad blind amb kind c t name shown=0 fl=0 why=""
+    if [ ! -f "$SELF_DIR/pdlc-flaky.sh" ]; then echo "  没有重跑核实：找不到同目录的 pdlc-flaky.sh" >&2; return; fi
+    mkdir -p "$dir" || return
+    echo 1 > "$dir/1.rc"; bash "$SELF_DIR/pdlc-flaky.sh" --names-raw "$log" > "$dir/1.names"
+    # 覆盖率跑的是同一批测试：失败的都在 unit 那次核实过了，就不再重跑
+    if [ "$item" = coverage ] && [ -n "$UNIT_KEYS" ] && ! grep -vxFf "$UNIT_KEYS" "$dir/1.names" | grep -q .; then
+        if [ -s "$dir/1.names" ]; then echo "  没有重跑：失败的测试在 unit 那一项已经核实过，这里没有新的" >&2
+        else echo "  没有重跑：这次失败读不出测试名，unit 那一项没过的测试已经核实过了；也可能只是覆盖率不够，看上面的输出" >&2; fi
+        return
+    fi
+    if [ "$took" -gt "$SLOW_NONE" ]; then
+        echo "  没有重跑核实：跑一次要 ${took} 秒，太久了。这次失败是真的没过还是时好时坏，没有核实" >&2
+        [ -z "$FLAKY_OUT" ] || printf '%s\tunverified\t1\t1\t\n' "$key" >> "$FLAKY_OUT"
+        return
+    fi
+    [ "$took" -le "$SLOW_ONCE" ] || max=1
+    while [ "$n" -le "$max" ]; do
+        n=$((n + 1))
+        echo "  没过，原样再跑一次核实是不是时好时坏（第 ${n} 次）……" >&2
+        ( cd "$ROOT" && bash -c "$cmd" ) >"$LOG_DIR/$item.run$n.log" 2>&1 </dev/null
+        rc=$?
+        if [ "$rc" = 126 ] || [ "$rc" = 127 ] || [ "$rc" -gt 128 ]; then why="重跑时命令没跑成（退出码 ${rc}）"; break; fi
+        echo "$rc" > "$dir/$n.rc"
+        if [ "$rc" = 0 ]; then : > "$dir/$n.names"; break; fi       # 同一条命令一次红一次绿，已经说明问题
+        bash "$SELF_DIR/pdlc-flaky.sh" --names-raw "$LOG_DIR/$item.run$n.log" > "$dir/$n.names"
+    done
+    bash "$SELF_DIR/pdlc-flaky.sh" --judge "$dir" > "$dir/verdict" || { echo "  没有核实成：判定脚本出错" >&2; return; }
+    IFS="$(printf '\t')" read -r v runs bad blind amb < "$dir/verdict"
+    if [ "$item" = unit ] && [ "$v" != single ]; then cat "$dir"/*.names > "$LOG_DIR/unit.failed"; [ ! -s "$LOG_DIR/unit.failed" ] || UNIT_KEYS="$LOG_DIR/unit.failed"; fi
+    case "$v" in
+        single) echo "  没有核实是不是时好时坏：${why}" >&2
+            [ -z "$FLAKY_OUT" ] || printf '%s\tunverified\t1\t1\t\n' "$key" >> "$FLAKY_OUT"; return ;;
+        stable)
+            if [ "$(wc -l < "$dir/verdict")" -gt 1 ] && [ "$blind" -gt 0 ]; then echo "  跑了 ${runs} 次，每次都没过；其中 ${blind} 次读不出测试名，分不清是不是同一处（日志：${LOG_DIR}/${item}*.log）" >&2
+            elif [ "$amb" -gt 0 ]; then echo "  跑了 ${runs} 次，每次都没过，读到的名字也一样；但不同模块可能有同名测试，或只读得出包名，分不清是不是同一条（日志：${LOG_DIR}/${item}*.log）" >&2
+            elif [ "$(wc -l < "$dir/verdict")" -gt 1 ]; then echo "  跑了 ${runs} 次，每次都是同样的测试没过：不是时好时坏，是真的没过" >&2
+            else echo "  跑了 ${runs} 次，每次都没过（读不出测试名，日志：${LOG_DIR}/${item}*.log）" >&2; fi
+            return ;;
+    esac
+    if [ "$v" = unstable ]; then echo "⚠️ ${item} 不稳定：同一条命令跑了 ${runs} 次，失败 ${bad} 次。重跑变绿不算通过，${key} 仍是 false" >&2
+    else echo "⚠️ ${item} 跑了 ${runs} 次都没过，但每次没过的测试不一样。只有部分测试出现的，可能时好时坏，也可能是前面的失败让它没跑到（遇错即停、进程崩溃）：先修每次都没过的" >&2; fi
+    while IFS="$(printf '\t')" read -r kind c t name; do
+        case "$kind" in flaky) fl=$((fl + 1)) ;; always|maybe) ;; *) continue ;; esac
+        [ -z "$FLAKY_OUT" ] || printf '%s\t%s\t%s\t%s\t%s\n' "$key" "$kind" "$c" "$t" "$name" >> "$FLAKY_OUT"
+        shown=$((shown + 1)); [ "$shown" -le 20 ] || continue
+        case "$kind" in
+            flaky) echo "    - 时好时坏：${name}（${t} 次里失败 ${c} 次）" >&2 ;;
+            maybe) echo "    - 可能时好时坏：${name}（${t} 次里出现 ${c} 次）" >&2 ;;
+            *) echo "    - 每次都没过：${name}" >&2 ;;
+        esac
+    done < "$dir/verdict"
+    [ "$shown" -le 20 ] || echo "    - 还有 $((shown - 20)) 条" >&2
+    if [ "$fl" = 0 ] && [ "$bad" -lt "$runs" ]; then
+        echo "    读不出是哪条测试，对比几次的日志：${LOG_DIR}/${item}*.log" >&2
+        [ -z "$FLAKY_OUT" ] || printf '%s\tflaky\t%s\t%s\t\n' "$key" "$bad" "$runs" >> "$FLAKY_OUT"
+    fi
+    [ "$blind" = 0 ] || [ "$fl" = 0 ] || echo "    其中 ${blind} 次失败读不出测试名，没算进次数" >&2
+    [ "$fl" -lt 10 ] || echo "    ${fl} 条一起时好时坏，多半是它们共用的东西不稳：数据库、端口、外部服务" >&2
+}
+
 LOG_DIR="$(mktemp -d "${TMPDIR:-/tmp}/pdlc-checks.XXXXXX")" || die "无法创建日志目录"
 json=""
 stale=""
@@ -205,8 +279,10 @@ for item in $ITEMS; do
                 json="${json:+$json,}\"$key\":$val"
                 continue
             fi
+            t0=$SECONDS
             ( cd "$ROOT" && bash -c "$cmd" ) >"$log" 2>&1 </dev/null
             rc=$?
+            took=$((SECONDS - t0))
             if [ "$rc" = 126 ] || [ "$rc" = 127 ]; then
                 val=null; stale="$stale $item"
             elif [ "$RED" = 1 ] && [ "$rc" -gt 128 ]; then
@@ -218,7 +294,15 @@ for item in $ITEMS; do
                 if [ "$RED" = 1 ]; then val=true; else val=false; fi
             fi
             echo "· ${item}: \`${cmd}\` → exit ${rc} → ${key}=${val}（完整输出：${log}）" >&2
-            tail -n 15 "$log" | sed 's/^/    │ /' >&2
+            tail -n 15 "$log" | LC_ALL=C sed 's/^/    │ /' >&2
+            # 被信号杀掉的（超时、内存不够、人按了 Ctrl-C）不重跑
+            if [ "$val" = false ] && [ "$RED" = 0 ]; then
+                case "$item" in unit|coverage|e2e)
+                    if [ "$rc" -le 128 ]; then recheck "$item" "$key" "$cmd" "$log" "$took"
+                    else echo "  没有重跑核实：退出码 ${rc}，多半是进程被杀掉了（超时、内存不够）" >&2
+                        [ -z "$FLAKY_OUT" ] || printf '%s\tunverified\t1\t1\t\n' "$key" >> "$FLAKY_OUT"; fi ;;
+                esac
+            fi
             if [ "$item" = perf ] && [ "$rc" != 126 ] && [ "$rc" != 127 ]; then
                 # 测量条件行（任何语言的压测脚本一行 print 即可）：取最后一行，行首空白与行内前缀噪声不管，只认标记
                 cond="$(grep 'PDLC-PERF-CONDITIONS:' "$log" | tail -n 1 | sed 's/^.*PDLC-PERF-CONDITIONS:[[:space:]]*//')"

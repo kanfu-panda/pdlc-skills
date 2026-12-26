@@ -1,0 +1,88 @@
+
+Running 4 tests using 1 worker
+(node:35672) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+×(node:35673) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+F(node:35674) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+×(node:35676) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+F(node:35680) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+×(node:35682) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+±·
+
+  1) t/a.spec.js:1:77 › calc › stable ──────────────────────────────────────────────────────────────
+
+    Error: expect(received).not.toBe(expected) // Object.is equality
+
+    Expected: not "1"
+
+    > 1 | const {test,expect}=require('@playwright/test'); test.describe('calc',()=>{ test('stable',()=>{expect(process.env.STABLE).not.toBe('1')}); test('flip case',()=>{expect(process.env.FLIP).not.toBe('1')}); test('retry',({},i)=>{expect(i.retry).toBe(1)}); test('ok',()=>{}) });
+        |                                                                                                                               ^
+      2 |
+        at /work/js/pw/t/a.spec.js:1:127
+
+    Error Context: test-results/a-calc-stable/error-context.md
+
+    Retry #1 ───────────────────────────────────────────────────────────────────────────────────────
+
+    Error: expect(received).not.toBe(expected) // Object.is equality
+
+    Expected: not "1"
+
+    > 1 | const {test,expect}=require('@playwright/test'); test.describe('calc',()=>{ test('stable',()=>{expect(process.env.STABLE).not.toBe('1')}); test('flip case',()=>{expect(process.env.FLIP).not.toBe('1')}); test('retry',({},i)=>{expect(i.retry).toBe(1)}); test('ok',()=>{}) });
+        |                                                                                                                               ^
+      2 |
+        at /work/js/pw/t/a.spec.js:1:127
+
+    Error Context: test-results/a-calc-stable-retry1/error-context.md
+
+  2) t/a.spec.js:1:140 › calc › flip case ──────────────────────────────────────────────────────────
+
+    Error: expect(received).not.toBe(expected) // Object.is equality
+
+    Expected: not "1"
+
+    > 1 | const {test,expect}=require('@playwright/test'); test.describe('calc',()=>{ test('stable',()=>{expect(process.env.STABLE).not.toBe('1')}); test('flip case',()=>{expect(process.env.FLIP).not.toBe('1')}); test('retry',({},i)=>{expect(i.retry).toBe(1)}); test('ok',()=>{}) });
+        |                                                                                                                                                                                               ^
+      2 |
+        at /work/js/pw/t/a.spec.js:1:191
+
+    Error Context: test-results/a-calc-flip-case/error-context.md
+
+    Retry #1 ───────────────────────────────────────────────────────────────────────────────────────
+
+    Error: expect(received).not.toBe(expected) // Object.is equality
+
+    Expected: not "1"
+
+    > 1 | const {test,expect}=require('@playwright/test'); test.describe('calc',()=>{ test('stable',()=>{expect(process.env.STABLE).not.toBe('1')}); test('flip case',()=>{expect(process.env.FLIP).not.toBe('1')}); test('retry',({},i)=>{expect(i.retry).toBe(1)}); test('ok',()=>{}) });
+        |                                                                                                                                                                                               ^
+      2 |
+        at /work/js/pw/t/a.spec.js:1:191
+
+    Error Context: test-results/a-calc-flip-case-retry1/error-context.md
+
+  3) t/a.spec.js:1:204 › calc › retry ──────────────────────────────────────────────────────────────
+
+    Error: expect(received).toBe(expected) // Object.is equality
+
+    Expected: 1
+    Received: 0
+
+    > 1 | const {test,expect}=require('@playwright/test'); test.describe('calc',()=>{ test('stable',()=>{expect(process.env.STABLE).not.toBe('1')}); test('flip case',()=>{expect(process.env.FLIP).not.toBe('1')}); test('retry',({},i)=>{expect(i.retry).toBe(1)}); test('ok',()=>{}) });
+        |                                                                                                                                                                                                                                                  ^
+      2 |
+        at /work/js/pw/t/a.spec.js:1:242
+
+    Error Context: test-results/a-calc-retry/error-context.md
+
+  2 failed
+    t/a.spec.js:1:77 › calc › stable ───────────────────────────────────────────────────────────────
+    t/a.spec.js:1:140 › calc › flip case ───────────────────────────────────────────────────────────
+  1 flaky
+    t/a.spec.js:1:204 › calc › retry ───────────────────────────────────────────────────────────────
+  1 passed (1.3s)

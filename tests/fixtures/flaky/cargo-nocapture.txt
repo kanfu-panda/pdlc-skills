@@ -1,0 +1,30 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.00s
+     Running unittests src/lib.rs (target/debug/deps/demo-7cc6f4f0b0b6f6dc)
+
+running 4 tests
+
+thread 'tests::flip' (60196337) panicked at src/lib.rs:5:22:
+assertion failed: !on("FLIP")
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+out
+test tests::ok ... ok
+
+thread 'tests::stable' (60196340) panicked at src/lib.rs:4:41:
+assertion failed: !on("STABLE")
+test tests::panics - should panic ... FAILED
+test tests::flip ... FAILED
+test tests::stable ... FAILED
+
+failures:
+
+---- tests::panics stdout ----
+note: test did not panic as expected at src/lib.rs:6:30
+
+failures:
+    tests::flip
+    tests::panics
+    tests::stable
+
+test result: FAILED. 1 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `--lib`

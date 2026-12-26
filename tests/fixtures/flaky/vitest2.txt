@@ -1,0 +1,49 @@
+
+ RUN  v2.1.9 /work/js/vt2
+
+stdout | a.test.js > calc > stable
+hi
+
+ ❯ a.test.js (3 tests | 2 failed) 9ms
+   × calc > stable 5ms
+     → expected '1' not to be '1' // Object.is equality
+   × calc > flip case > x 1ms
+     → expected '1' not to be '1' // Object.is equality
+ ❯ b.test.js (0 test)
+
+⎯⎯⎯⎯⎯⎯ Failed Suites 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  b.test.js [ b.test.js ]
+Error: load
+ ❯ b.test.js:1:7
+      1| throw new Error('load')
+       |       ^
+      2| 
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/3]⎯
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 2 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  a.test.js > calc > stable
+AssertionError: expected '1' not to be '1' // Object.is equality
+ ❯ a.test.js:1:92
+      1| describe('calc',()=>{ test('stable',()=>{console.log('hi'); expect(pro…
+       |                                                                                            ^
+      2| 
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/3]⎯
+
+ FAIL  a.test.js > calc > flip case > x
+AssertionError: expected '1' not to be '1' // Object.is equality
+ ❯ a.test.js:1:160
+      1| describe('calc',()=>{ test('stable',()=>{console.log('hi'); expect(pro…
+       |                                                                                                                                                                ^
+      2| 
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/3]⎯
+
+ Test Files  2 failed (2)
+      Tests  2 failed | 1 passed (3)
+   Start at  22:20:04
+   Duration  396ms (transform 11ms, setup 0ms, collect 4ms, tests 9ms, environment 0ms, prepare 125ms)
+

@@ -1,0 +1,53 @@
+▶ calc
+  ✖ stable (1.487292ms)
+  ✖ flip case (0.227334ms)
+  ✔ ok (0.092292ms)
+✖ calc (2.988959ms)
+ℹ tests 3
+ℹ suites 1
+ℹ pass 1
+ℹ fail 2
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 104.011959
+
+✖ failing tests:
+
+test at a.test.mjs:2:23
+✖ stable (1.487292ms)
+  AssertionError [ERR_ASSERTION]: '1' != '1'
+      at TestContext.<anonymous> (file:///work/node/a.test.mjs:2:48)
+      at Test.runInAsyncScope (node:internal/test_runner/test:896:14)
+      at Test.run (node:internal/test_runner/test:1446:25)
+      at Test.start (node:internal/test_runner/test:1306:17)
+      at node:internal/test_runner/test:1949:81
+      at node:internal/per_context/primordials:567:39
+      at new Promise (<anonymous>)
+      at node:internal/per_context/primordials:558:3
+      at Suite.run (node:internal/test_runner/test:1949:23)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:363:3) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: '1',
+    expected: '1',
+    operator: '!=',
+    diff: 'simple'
+  }
+
+test at a.test.mjs:2:83
+✖ flip case (0.227334ms)
+  AssertionError [ERR_ASSERTION]: '1' != '1'
+      at TestContext.<anonymous> (file:///work/node/a.test.mjs:2:111)
+      at Test.runInAsyncScope (node:internal/test_runner/test:896:14)
+      at Test.run (node:internal/test_runner/test:1446:25)
+      at Suite.processPendingSubtests (node:internal/test_runner/test:1018:18)
+      at Test.postRun (node:internal/test_runner/test:1588:19)
+      at Test.run (node:internal/test_runner/test:1511:12) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: '1',
+    expected: '1',
+    operator: '!=',
+    diff: 'simple'
+  }

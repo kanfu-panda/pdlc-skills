@@ -146,9 +146,12 @@ for d in sorted(SK.iterdir()):
     # 4. 脚本：scripts 引用全能解析、可执行、与 bin/ 源头一致；无多余副本
     srefs = set(SCRIPT.findall(full))
     # 脚本自己要调的同目录脚本也得在：正文不提它，缺了就是跑到一半才报错
-    for caller in ("pdlc-slowlog.sh", "pdlc-locks.sh", "pdlc-advance.sh", "pdlc-loop.sh"):
-        if caller in srefs:
-            srefs |= set(re.findall(r'"\$SELF_DIR/(pdlc-[a-z0-9-]+\.sh)"', (d / "scripts" / caller).read_text(encoding="utf-8")))
+    todo = list(srefs)
+    while todo:
+        caller = d / "scripts" / todo.pop()
+        found = set(re.findall(r'"\$SELF_DIR/(pdlc-[a-z0-9-]+\.sh)"', caller.read_text(encoding="utf-8"))) if caller.is_file() else set()
+        todo += found - srefs
+        srefs |= found
     for s in sorted(srefs):
         got, src = d / "scripts" / s, BIN / s
         if not src.exists():

@@ -1,0 +1,48 @@
+FAIL ./b.test.js
+  ● Test suite failed to run
+
+    load
+
+    > 1 | throw new Error('load')
+        |       ^
+      2 |
+
+      at Object.<anonymous> (b.test.js:1:7)
+
+FAIL ./a.test.js
+  ● Console
+
+    console.log
+      hi
+
+      at Object.log (a.test.js:1:50)
+
+  ● calc › stable
+
+    expect(received).not.toBe(expected) // Object.is equality
+
+    Expected: not "1"
+
+    > 1 | describe('calc',()=>{ test('stable',()=>{console.log('hi'); expect(process.env.STABLE).not.toBe('1')}); test('flip case > x',()=>{expect(process.env.FLIP).not.toBe('1')}); test('ok',()=>{}) });
+        |                                                                                            ^
+      2 |
+
+      at Object.toBe (a.test.js:1:92)
+
+  ● calc › flip case > x
+
+    expect(received).not.toBe(expected) // Object.is equality
+
+    Expected: not "1"
+
+    > 1 | describe('calc',()=>{ test('stable',()=>{console.log('hi'); expect(process.env.STABLE).not.toBe('1')}); test('flip case > x',()=>{expect(process.env.FLIP).not.toBe('1')}); test('ok',()=>{}) });
+        |                                                                                                                                                                ^
+      2 |
+
+      at Object.toBe (a.test.js:1:160)
+
+Test Suites: 2 failed, 2 total
+Tests:       2 failed, 1 passed, 3 total
+Snapshots:   0 total
+Time:        0.373 s
+Ran all test suites.
