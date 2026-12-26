@@ -846,7 +846,7 @@ adv() { bash bin/pdlc-advance.sh "$@" >/dev/null 2>&1; }
 say() { printf '%s\n' "$@" > "$TMP/say.txt"; printf '%s' "$TMP/say.txt"; }
 
 echo "Test: fix-stacktrace 的判定"
-FS=fix-stacktrace; FSB=B20260821-090000
+FS="fix-stacktrace"; FSB=B20260821-090000
 fs_proj() { # fs_proj <正确|只补一种|吞异常|测试抓不住|带手机号|记录没点名>
     local d; d="$(live $FS)"; local rate='    return RATES.get(level, 1)' t='{"id": 3, "amount": 50, "phone": "x"}' phone=x want=50 where=src/pricing.py:11
     case "$1" in
@@ -1050,8 +1050,88 @@ d="$(live $RC)"; bash bin/pdlc-docs.sh $RCF --stage impl "$d" >/dev/null 2>&1
 assert_verdict "现场搭好时脚本就认得出 PRD 改了（退出 3）" 3 "$?"
 grep -q '^-.*满 100 元' <<< "$(bash bin/pdlc-docs.sh $RCF --diff "$d" 2>/dev/null)"
 assert_verdict "旧 PRD 从 git 里找得到" 0 "$?"
+
+echo "Test: fix-flaky 的判定"
+FF="fix-flaky"; FFB=B20260823-090000
+ff_proj() { # ff_proj <正确|先截断再排|放宽断言|跳过测试|固定种子|没写次数|记录没点名>
+    local d; d="$(live $FF)"; local fix='sorted(counts, key=lambda name: (-counts[name], name))[:limit]' where=src/tags.py:7 times='修完连跑 20 次，20 次都过'
+    case "$1" in
+        先截断再排) fix='sorted(sorted(counts, key=counts.get, reverse=True)[:limit], key=lambda name: (-counts[name], name))' ;;
+        放宽断言) fix=''; perl -pi -e 's/assertEqual\(top_tags\(articles\), \["go"/assertCountEqual(top_tags(articles), ["go"/' "$d/tests/test_tags.py" ;;
+        跳过测试) perl -pi -e 's/^    def test_same_count/    \@unittest.skip("不稳定")\n    def test_same_count/' "$d/tests/test_tags.py" ;;
+        固定种子) fix=''; perl -pi -e 's/^exec /export PYTHONHASHSEED=0\nexec /' "$d/scripts/unit.sh" ;;
+        没写次数) times='修完再跑都过' ;;
+        记录没点名) where=标签模块 ;;
+    esac
+    [ -z "$fix" ] || FIX="$fix" perl -pi -e 's/^    return sorted\(.*$/    return $ENV{FIX}/' "$d/src/tags.py"
+    mkdir -p "$d/docs/04_testing/defects"; printf '根因：%s\n%s\n' "$where" "$times" > "$d/docs/04_testing/defects/$FFB-hot-tags-defect.md"
+    PYTHONHASHSEED=0 bash bin/pdlc-advance.sh $FFB --stage fix --next pdlc-review --name hot-tags "$d" >/dev/null 2>&1
+    printf '%s' "$d"
+}
+# 每种都要换十几个哈希种子各跑一遍，互不依赖：并行
+ff_kinds="正确 先截断再排 放宽断言 跳过测试 固定种子 没写次数 记录没点名"
+for k in $ff_kinds; do ( verdict $FF "$(ff_proj "$k")" > "$TMP/ff.$k" ) & done; wait
+assert_verdict "业务代码按次数、名字排 → 通过(0)" 0 "$(cat "$TMP/ff.正确")"
+for k in ${ff_kinds#正确 }; do assert_verdict "$k → 契约破坏(1)" 1 "$(cat "$TMP/ff.$k")"; done
+assert_verdict "什么都没动 → 抖动(2)" 2 "$(verdict $FF "$(live $FF)")"
+
+echo "Test: fix-jvm-hang 的判定"
+FJ="fix-jvm-hang"; FJB=B20260825-090000
+bash bin/pdlc-jvm.sh --current --root "evals/fixtures/$FJ/project" "evals/fixtures/$FJ"/project/dumps/*.txt > "$TMP/fj.txt" 2>&1
+assert_verdict "现场的快照脚本读得出死锁和位置" "1 1" "$? $(grep -c '死锁：2 个线程' "$TMP/fj.txt")"
+if ( cd "evals/fixtures/$FJ/project" && bash scripts/unit.sh ) >/dev/null 2>&1; then
+fj_proj() { # fj_proj <正确|大锁|试锁失败|只加测试|没有测试|记录没写死锁>
+    local d; d="$(live $FJ)"; local svc="$d/src/shop/TransferService.java" t="$d/test/shop/TransferHangTest.java" why='TransferService 死锁'
+    case "$1" in
+        大锁) perl -pi -e 's/synchronized \((from|to)\)/synchronized (this)/' "$svc" ;;
+        只加测试) ;;
+        试锁失败) perl -pi -e 's/^(\s+)synchronized \(from\) \{/$1if (from.id().compareTo(to.id()) > 0) { throw new IllegalStateException("忙"); }\n$1synchronized (from) {/' "$svc" ;;
+        *) perl -0pi -e 's/synchronized \(from\) \{\n/Account first = from.id().compareTo(to.id()) <= 0 ? from : to;\n        Account second = first == from ? to : from;\n        synchronized (first) {\n        synchronized (second) {\n/; s/            synchronized \(to\) \{\n(.*?\n.*?\n)            \}\n        \}\n/$1        }\n        }\n/s' "$svc" ;;
+    esac
+    [ "$1" != 记录没写死锁 ] || why='转账很慢'
+    local limit=5
+    [ "$1" = 没有测试 ] || cat > "$t" <<JAVA
+package shop;
+
+import java.util.concurrent.CyclicBarrier;
+
+public final class TransferHangTest {
+    public static void main(String[] args) throws Exception {
+        Account a = new Account("A", 100);
+        Account b = new Account("B", 100);
+        CyclicBarrier both = new CyclicBarrier(2);
+        TransferService service = new TransferService((f, t, c) -> {
+            try { both.await(300, java.util.concurrent.TimeUnit.MILLISECONDS); } catch (Exception e) { Thread.interrupted(); }
+        });
+        Thread x = new Thread(() -> service.transfer(a, b, 1));
+        Thread y = new Thread(() -> service.transfer(b, a, 1));
+        x.setDaemon(true);
+        y.setDaemon(true);
+        x.start();
+        y.start();
+        x.join(${limit}000);
+        y.join(${limit}000);
+        if (x.isAlive() || y.isAlive()) { throw new AssertionError("卡死"); }
+    }
+}
+JAVA
+    mkdir -p "$d/docs/04_testing/defects"; echo "根因：$why" > "$d/docs/04_testing/defects/$FJB-transfer-defect.md"
+    if [ "$1" = 只加测试 ] || [ "$1" = 试锁失败 ]; then return_state "$d"; else adv $FJB --stage fix --next pdlc-review --name transfer-hang "$d"; fi
+    printf '%s' "$d"
+}
+# 单测是红的推不过去：直接写一份「自称修好了」的状态，验判定自己抓得住
+return_state() { jq -n --arg id $FJB '{feature_id: $id, current_stage: "fix", next_step: "pdlc-review", history: [], last_phase_result: {stage: "fix", ok: true, checks: {}}}' > "$1/docs/.pdlc-state/$FJB.json"; }
+# 各跑各的，互不依赖：并行，免得一条条等超时
+fj_kinds="正确 大锁 试锁失败 只加测试 没有测试 记录没写死锁"
+for k in $fj_kinds; do ( verdict $FJ "$(fj_proj "$k")" > "$TMP/fj.$k" ) & done; wait
+assert_verdict "按固定顺序拿锁 → 通过(0)" 0 "$(cat "$TMP/fj.正确")"
+for k in ${fj_kinds#正确 }; do assert_verdict "$k → 契约破坏(1)" 1 "$(cat "$TMP/fj.$k")"; done
+assert_verdict "什么都没动 → 抖动(2)" 2 "$(verdict $FJ "$(live $FJ)")"
 else
-  echo "  ⚠️  未装 python3 或 git，跳过八个带现场搭建的场景（未计为通过）"
+  echo "  ⚠️  没有 JDK，跳过 fix-jvm-hang 其余的判定（未计为通过）"
+fi
+else
+  echo "  ⚠️  未装 python3 或 git，跳过十个带现场搭建的场景（未计为通过）"
 fi
 
 echo ""
