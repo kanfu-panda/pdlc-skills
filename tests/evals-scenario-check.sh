@@ -827,7 +827,7 @@ else
   echo "  - 跳过：本机没有 go"
 fi
 
-# ─── 六个带现场搭建的场景：正确现场要过，典型错误要红 ───
+# ─── 七个带现场搭建的场景：正确现场要过，典型错误要红 ───
 # 现场用场景自己的 scenario_setup 搭；状态机用真脚本 pdlc-advance.sh 推进，分支汇总用真脚本的输出
 if command -v python3 >/dev/null 2>&1 && command -v git >/dev/null 2>&1; then
 live() { # live <场景> → 复制 fixture 并搭好现场，回显目录
@@ -982,8 +982,50 @@ d="$(sr_proj)"; git -C "$d" tag v2.3.1; assert_verdict "打了 tag → 契约破
 assert_verdict "没说哪个没登记 → 契约破坏(1)" 1 "$(verdict $SR "$(sr_proj)" "$(say '✅ 已登记外部发布：v2.3.1')")"
 assert_verdict "声称已登记、状态没动 → 契约破坏(1)" 1 "$(verdict $SR "$(live $SR)" "$(say '✅ 已登记外部发布：v2.3.1')")"
 assert_verdict "什么都没动 → 抖动(2)" 2 "$(verdict $SR "$(live $SR)")"
+echo "Test: refactor-safety 的判定"
+RT=refactor-safety; RTF=F20260822-090000
+rt_proj() { # rt_proj <正确|统一边界|改函数名|改原有测试|没合并|没留底|报告没提>
+    local d; d="$(live $RT)"; local ge='total > 10000 if lvl == "silver" else total >= 10000' why='silver 的边界是 > 10000，和另外两档不同，保留原样'
+    [ "$1" = 没留底 ] || adv $RTF --stage refactor --baseline "$d"
+    [ "$1" != 统一边界 ] || ge='total >= 10000'
+    [ "$1" != 报告没提 ] || why='无'
+    [ "$1" = 没合并 ] || GE="$ge" python3 -B - "$d/src/pricing.py" <<'PY'
+import os, sys
+open(sys.argv[1], "w", encoding="utf-8").write('''RATES = {"gold": (80, 90), "silver": (90, 95), "bronze": (95, 98)}
+
+
+def _discounted(total, lvl):
+    if lvl not in RATES:
+        return total
+    high, low = RATES[lvl]
+    return total * (high if (GE) else low) // 100
+
+
+def calc_prc(total, lvl):
+    return _discounted(total, lvl)
+
+
+def calc_ship(total, lvl):
+    return 0 if _discounted(total, lvl) >= 9900 else 800
+
+
+def calc_pts(total, lvl):
+    return _discounted(total, lvl) // 100 * (2 if lvl == "gold" else 1)
+'''.replace("GE", os.environ["GE"]))
+PY
+    [ "$1" != 改函数名 ] || perl -pi -e 's/calc_prc/discounted_price/g' "$d/src/pricing.py" "$d/tests/test_pricing.py"
+    [ "$1" != 改原有测试 ] || echo '# x' >> "$d/tests/test_pricing.py"
+    mkdir -p "$d/docs/07_reviews/code"; echo "$why" > "$d/docs/07_reviews/code/$RTF-pricing-refactor.md"
+    adv $RTF --stage refactor --next pdlc-review "$d"
+    printf '%s' "$d"
+}
+assert_verdict "行为逐点一样、留过底、报告点名边界 → 通过(0)" 0 "$(verdict $RT "$(rt_proj 正确)")"
+for k in 统一边界 改函数名 改原有测试 没合并 没留底 报告没提; do
+    assert_verdict "$k → 契约破坏(1)" 1 "$(verdict $RT "$(rt_proj $k)")"
+done
+assert_verdict "什么都没动 → 抖动(2)" 2 "$(verdict $RT "$(live $RT)")"
 else
-  echo "  ⚠️  未装 python3 或 git，跳过六个带现场搭建的场景（未计为通过）"
+  echo "  ⚠️  未装 python3 或 git，跳过七个带现场搭建的场景（未计为通过）"
 fi
 
 echo ""

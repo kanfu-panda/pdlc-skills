@@ -583,6 +583,77 @@ adv "$G" "$FID" --stage design --next pdlc-tdd >/dev/null; rc=$?
 eq "超过 1MB 的状态文件照常推进（以前超过命令行长度上限）" 0 "$rc"
 eq "  history 一条不少" 12001 "$(st "$G" '.history | length')"
 
+echo "Test: 重构——动手前留底，收尾时比对"
+rb() { local d="$1"; shift; OUTB="$( cd "$d" && "$BASH_BIN" "$ADV" "$FID" --stage refactor --baseline "$@" . 2>"$TMP/adv.err")"; rc=$?; }
+rf() { local d="$1"; shift; OUTB="$( cd "$d" && "$BASH_BIN" "$ADV" "$FID" --stage refactor --next pdlc-review --name old-code "$@" . 2>"$TMP/adv.err")"; rc=$?; }
+why() { jq -r '.blocked_reason | tostring' <<< "$OUTB"; }
+hasw() { case "$(why)" in *"$2"*) ok "$1" ;; *) bad "$1" "原因是「$(why)」" ;; esac; }
+gitp() { local d; d="$(mkproj)"; mkdir -p "$d/a b"; echo x > "$d/a b/中文.spec.ts"; echo 1 > "$d/src/a.sh"; ( cd "$d" && git init -q && git add -A && git -c user.name=t -c user.email=t@t commit -qm i ) >/dev/null 2>&1; printf '%s' "$d"; }
+R="$(gitp)"
+rf "$R"; eq "没留底就收尾 → 3" 3 "$rc"; hasw "  说明缺留底" '没有重构前的留底'
+R="$(gitp)"; BF="$R/docs/.pdlc-state/_refactor-$FID.json"
+rb "$R"; eq "留底 → 0" 0 "$rc"
+eq "  记下测试数与当前提交" "2 $(git -C "$R" rev-parse HEAD)" "$(jq -r '"\(.tests) \(.commit)"' <<< "$OUTB")"
+eq "  测试、检查配置、检查脚本都记了" '["a b/中文.spec.ts","docs/00_standards/test-commands.yml","scripts/lint.sh","scripts/unit.sh","tests/test_a.sh"]' "$(jq -c '.guarded | keys' "$BF")"
+[ ! -f "$R/docs/.pdlc-state/$FID.json" ] && ok "  留底不建状态文件" || bad "  留底不建状态文件"
+eq "  留底文件不影响状态体检" "" "$("$BASH_BIN" bin/pdlc-state-lint.sh "$R" 2>/dev/null)"
+echo 2 > "$R/src/a.sh"; echo new > "$R/tests/test_new.sh"
+rf "$R" --autonomous; eq "只改源码、新增测试 → 推进" 0 "$rc"
+eq "  history 里记了留底" "2 string" "$(st "$R" '.history[-1].refactor_baseline | "\(.tests) \(.commit | type)"')"
+[ ! -f "$BF" ] && ok "  推进后留底删掉" || bad "  推进后留底删掉"
+for kind in 改测试 删测试 改检查命令 改检查脚本 改中文路径的测试; do
+    R="$(gitp)"; rb "$R"
+    case "$kind" in
+        改测试) echo y > "$R/tests/test_a.sh"; w=tests/test_a.sh ;;
+        删测试) rm "$R/tests/test_a.sh"; w='tests/test_a.sh（已删除）' ;;
+        改检查命令) echo 'unit: "true"' > "$R/docs/00_standards/test-commands.yml"; w=test-commands.yml ;;
+        改检查脚本) echo 'exit 0' > "$R/scripts/unit.sh"; w=scripts/unit.sh ;;
+        改中文路径的测试) echo y > "$R/a b/中文.spec.ts"; w='a b/中文.spec.ts' ;;
+    esac
+    rf "$R"; eq "${kind} → 3" 3 "$rc"; hasw "  点名是哪个文件" "$w"
+done
+rf "$R" --tests-changed "改名牵连" --autonomous; eq "自主模式不能自己批准改测试 → 3" 3 "$rc"
+rb "$R"; eq "改了测试再重新留底 → 3（不能洗白）" 3 "$rc"; hasw "  说明不能当新基准" '不能把改过的当成新基准'
+rb "$R" --tests-changed "x" --autonomous; eq "  自主模式带理由也不行" 3 "$rc"
+rf "$R" --tests-changed "改名牵连"; eq "人同意了改测试 → 推进" 0 "$rc"
+eq "  理由进 auto_decisions" 1 "$(st "$R" '[.history[-1].auto_decisions[] | select(.chose == "改名牵连")] | length')"
+R="$(gitp)"; echo 1 > "$R/.unit_rc"; rb "$R"; eq "重构前单测就红 → 不留底" 3 "$rc"; hasw "  说明先修绿" '先修绿'
+R="$(gitp)"; rm "$R/docs/00_standards/test-commands.yml"; rb "$R"; eq "没有检查命令 → 不留底" 3 "$rc"; hasw "  指向 test-setup" 'pdlc-test-setup'
+R="$(gitp)"; rm "$R/tests/test_a.sh" "$R/a b/中文.spec.ts"; rb "$R"; eq "没有测试文件 → 不留底" 3 "$rc"; hasw "  让先补测试" '补上测试'
+echo '#[cfg(test)] mod tests {}' > "$R/src/lib.rs"; rb "$R"; eq "测试写在源文件里（Rust）→ 可以留底" 0 "$rc"
+grep -q '没法按文件比对' "$TMP/adv.err" && ok "  提醒比不了" || bad "  提醒比不了"
+R="$(gitp)"; echo 3 > "$R/src/a.sh"; rb "$R"; eq "已有没提交的源码改动：能留底" 0 "$rc"; grep -q 'src/a.sh' "$TMP/adv.err" && ok "  但要提醒" || bad "  但要提醒"
+R="$(gitp)"; rb "$R"; echo 1 > "$R/.unit_rc"; rf "$R"; eq "重构后单测红 → 3" 3 "$rc"
+[ -f "$R/docs/.pdlc-state/_refactor-$FID.json" ] && ok "  留底还在，修好可以再推进" || bad "  留底还在，修好可以再推进"
+R="$(gitp)"; rb "$R"; echo '{' > "$R/docs/.pdlc-state/_refactor-$FID.json"; rf "$R"; eq "留底文件坏了 → 2" 2 "$rc"
+R="$(mkproj)"; mkdir -p "$R/node_modules/x" "$R/tests/__pycache__"; echo 1 > "$R/node_modules/x/a.test.js"; echo 1 > "$R/tests/__pycache__/test_a.pyc"
+rb "$R"; eq "不是 git 仓库也能留底，commit 是 null，不算依赖和缓存" "0 1 null" "$rc $(jq -r '"\(.tests) \(.commit)"' <<< "$OUTB")"
+echo z > "$R/tests/test_a.sh"; rf "$R"; eq "  改测试照样拦" 3 "$rc"
+# 独立审查找出来的绕过与误拦
+gb() { R="$(gitp)"; "$@"; ( cd "$R" && git add -A && git -c user.name=t -c user.email=t@t commit -qm x ) >/dev/null 2>&1; rb "$R"; }
+nogo() { rf "$R"; eq "$1 → 3" 3 "$rc"; }
+go() { rf "$R"; eq "$1 → 推进" 0 "$rc"; }
+wr() { mkdir -p "$R/$(dirname "$1")"; printf '%s\n' "$2" > "$R/$1"; }
+for f in app/tests.py src/foo/tests.rs src/integrationTest/java/Helper.java My.UnitTests/Fixture.cs js/test.js js/foo-test.js src/TestFoo.java pytest.ini package.json Makefile; do gb wr "$f" 1; wr "$f" 2; nogo "改 $f"; done
+gb wr .gitignore 'docs/'; wr docs/00_standards/test-commands.yml 'unit: "true"'; nogo "检查配置被 .gitignore 忽略，改了也拦"
+ig() { wr .gitignore tests/local_test.py; wr tests/local_test.py 1; }; gb ig; wr tests/local_test.py 2; nogo "被忽略的测试改了也拦"
+sc() { wr backend/跑测试.sh 'exit 0'; wr docs/00_standards/test-commands.yml 'unit: "cd backend && bash 跑测试.sh"'; }; gb sc; wr backend/跑测试.sh 'exit 0 # x'; nogo "cd 到子目录跑的中文名脚本改了也拦"
+lt() { wr docs/00_standards/test-commands.yml "$(printf 'unit: "bash scripts/unit.sh"\nlint: "true src/a.sh"')"; }; gb lt; wr src/a.sh 2; go "只是被 lint 检查的源码可以改"
+gb true; wr tests/conftest.py 'collect_ignore = ["a"]'; nogo "新冒出来的 conftest.py"; hasw "  说明是新增配置" '新增的测试配置'
+sl() { mkdir -p "$R/shared"; mv "$R/tests/test_a.sh" "$R/shared/check_a.sh"; rmdir "$R/tests"; ln -s shared "$R/tests"; }; gb sl; wr shared/check_a.sh 2; nogo "测试目录是符号链接"
+git init -q "$TMP/subsrc" && ( cd "$TMP/subsrc" && echo 1 > test_s.py && git add -A && git -c user.name=t -c user.email=t@t commit -qm s )
+sm() { git -C "$R" -c protocol.file.allow=always submodule add -q "$TMP/subsrc" subm >/dev/null 2>&1; }; gb sm; wr subm/test_s.py 2; nogo "子模块里的测试"
+gb true; mv "$R/tests/test_a.sh" "$R/tests/Test_a.sh"; nogo "只改大小写的改名"
+gb true; wr tests/last.log 1; wr tests/.DS_Store 1; go "测试跑出来的日志和 .DS_Store 不拦"
+jv() { wr src/main/java/x/spec/UserSpec.java 1; }; gb jv; wr src/main/java/x/spec/UserSpec.java 2; go "src/main 下的 Spec 类是源码"
+mkdir -p "$TMP/nosha"; printf '#!/bin/sh\nexit 1\n' > "$TMP/nosha/shasum"; cp "$TMP/nosha/shasum" "$TMP/nosha/sha256sum"; chmod +x "$TMP/nosha/"*
+R="$(gitp)"; PATH="$TMP/nosha:$PATH" rb "$R"; eq "哈希算不出来 → 2，不能当留好了" 2 "$rc"; [ ! -f "$R/docs/.pdlc-state/_refactor-$FID.json" ] && ok "  没写留底" || bad "  没写留底"
+gb true; wr tests/test_a.sh 2; rb "$R" --tests-changed "理由甲"; rf "$R"; eq "重新留底的理由收尾时记进状态" 1 "$(st "$R" '[.history[-1].auto_decisions[] | select(.chose == "理由甲")] | length')"
+mkdir -p "$TMP/victim"; echo 1 > "$TMP/victim/f"; R="$(gitp)"; GTMP="$TMP/victim" adv "$R" "$FID" --stage design --next pdlc-tdd --name x >/dev/null; [ -f "$TMP/victim/f" ] && ok "环境里有同名变量时不误删别的目录" || bad "环境里有同名变量时不误删别的目录"
+git init -q "$TMP/outer"; echo 'proj/' > "$TMP/outer/.gitignore"; R="$(gitp)"; rm -rf "$R/.git"; cp -R "$R" "$TMP/outer/proj"; R="$TMP/outer/proj"; rb "$R"; eq "项目根被外层仓库忽略也能留底" "0 2 null" "$rc $(jq -r '"\(.tests) \(.commit)"' <<< "$OUTB")"
+R="$(mkproj)"; adv "$R" "$FID" --stage impl --baseline >/dev/null; eq "--baseline 只能配 refactor → 2" 2 "$?"
+adv "$R" "$FID" --stage refactor --baseline --next pdlc-review >/dev/null; eq "--baseline 不接 --next → 2" 2 "$?"
+
 # ─── Windows（Git for Windows 自带的 Git Bash）：在 macOS 上用垫片模拟，没有真机验证 ───
 echo "Test: Windows jq.exe 输出 CRLF——判定必须与正常 jq 一致"
 # 垫片：不带 -b 时把输出每行补上 \r（jq.exe 在 Windows 上的默认行为），带 -b 时输出 LF（真 jq.exe 的 -b 行为）
