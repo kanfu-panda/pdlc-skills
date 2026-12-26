@@ -1,0 +1,8 @@
+--- FAIL: TestStable (0.00s)
+    a_test.go:3: always
+--- FAIL: TestFlip (0.00s)
+    --- FAIL: TestFlip/sub_case (0.00s)
+        a_test.go:4: flip
+FAIL
+FAIL	demo	0.630s
+FAIL

@@ -189,6 +189,15 @@ bash scripts/pdlc-loop.sh --report --since <窗口起点 YYYY-MM-DD> --project <
 - 脚本跑不了（退出码非 0）→ 该节写「未汇总：<错误>」，不要自己去翻运行记录目录拼数字
 - `--feature` 模式不跑这一步
 
+### 1.5 时好时坏的测试
+
+```bash
+bash scripts/pdlc-flaky.sh --history --since <窗口起点 YYYY-MM-DD> <项目根>   # --range all 时不带 --since
+```
+
+`scripts/pdlc-flaky.sh` 汇总各功能推进时被点名过的不稳定测试，按次数排。输出**原样**放进报告的「时好时坏的测试」节；出现两次以上的，在下面建议用 `/pdlc-fix` 修。
+没有记录就只写那一句；退出码 3 = 有状态文件读不了，写明汇总不全。`--feature` 模式不跑这一步。
+
 ## 段二：自检
 
 <!-- @include templates/prompts/self-audit.md（已内联于下方，无需另读） -->
@@ -266,6 +275,9 @@ bash scripts/pdlc-loop.sh --report --since <窗口起点 YYYY-MM-DD> --project <
 
 ## 自动推进（循环驱动）
 （`scripts/pdlc-loop.sh --report` 的原样输出，下面 1～3 句解读；没有运行记录时只写「没有循环运行记录」）
+
+## 时好时坏的测试
+（`scripts/pdlc-flaky.sh --history` 的原样输出；没有记录时只写「没有不稳定测试的记录」）
 
 ## 值得保留的做法
 - <从高通过率/低耗时的功能中提炼>

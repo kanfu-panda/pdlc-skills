@@ -201,6 +201,7 @@ sha_of() {
 
 # ─── 检查 ───
 CHECKS="{}"
+FLAKY="[]"
 RED_WAIVED=""
 OK=1
 REASON=""
@@ -219,8 +220,13 @@ if :; then
     elif [ -n "$ARGS" ]; then
         [ -f "$SELF_DIR/pdlc-checks.sh" ] || die "找不到同目录的 pdlc-checks.sh"
         # 有 yml 时检查脚本任何失败都不能当成「没有 yml」：以前退出 2 一律写 {} 推进，建不了日志目录、读不了 yml 都绕过了检查
+        flaky_f="$(mktemp)" || die "无法创建临时文件"
         # shellcheck disable=SC2086  # ARGS 需要词分割
-        out="$(bash "$SELF_DIR/pdlc-checks.sh" $ARGS "$ROOT")"; crc=$?
+        out="$(bash "$SELF_DIR/pdlc-checks.sh" $ARGS --flaky-out "$flaky_f" "$ROOT")"; crc=$?
+        # 每行：检查项 / flaky|always|maybe|unverified / 失败次数 / 总次数 / 测试名（空 = 读不出）
+        FLAKY="$(jq -Rn '[inputs | split("\t") | select(length >= 5) | {check: .[0], kind: .[1], failed: (.[2] | tonumber), runs: (.[3] | tonumber), test: (.[4:] | join(" ") | if . == "" then null else . end)}]' < "$flaky_f")" \
+            || { rm -f "$flaky_f"; die "读不出重跑核实的结果，未写状态机"; }
+        rm -f "$flaky_f"
         if [ "$crc" -eq 0 ] && jq -e 'type == "object"' <<< "$out" >/dev/null 2>&1; then
             CHECKS="$out"
         else
@@ -243,9 +249,20 @@ if :; then
         fi
     else
         failed="$(jq -r '[to_entries[] | select(.value == false) | .key] | join("、")' <<< "$CHECKS")"
-        if [ -n "$failed" ]; then OK=0; REASON="检查未通过：${failed} 为 false"; fi
+        if [ -n "$failed" ]; then
+            OK=0; REASON="检查未通过：${failed} 为 false"
+            REASON="$REASON$(jq -r '
+                def names: (.[0:5] | map(if .test == null then "读不出名字，见日志" else .test end + "（\(.runs) 次里失败 \(.failed) 次）") | join("、")) + (if length > 5 then " 等 \(length) 条" else "" end);
+                (map(select(.kind == "flaky")) | unique_by(.test)) as $f | (map(select(.kind == "always")) | unique_by(.test)) as $a | (map(select(.kind == "maybe")) | unique_by(.test)) as $m | (map(select(.kind == "unverified")) | map(.check)) as $u
+                | (if ($f | length) > 0 then "。测试不稳定：\($f | names)。先用 /pdlc-fix 修好，重跑变绿不算通过" else "" end)
+                + (if ($m | length) > 0 then "。每次没过的测试不一样：\($m | names | gsub("里失败"; "里出现"))，可能时好时坏，也可能是前面的失败让它没跑到" else "" end)
+                + (if ($f | length) + ($m | length) > 0 and ($a | length) > 0 then "；每次都没过的：\($a[0:5] | map(.test) | join("、"))\(if ($a | length) > 5 then " 等 \($a | length) 条" else "" end)" else "" end)
+                + (if ($u | length) > 0 then "。\($u | join("、")) 没有重跑核实是不是时好时坏" else "" end)' <<< "$FLAKY")"
+        fi
     fi
 fi
+# 只留要写进状态文件的：几千条一起失败时，整份放进命令行参数会超长
+FLAKY="$(jq -c 'map(select(.kind == "flaky")) | unique_by(.test) | .[0:20]' <<< "$FLAKY")" || die "读不出重跑核实的结果，未写状态机"
 
 # ─── 测试指纹 ───
 is_test_path() {
@@ -631,6 +648,7 @@ trap 'rm -rf "$LOCK" ${GTMP:+"$GTMP"}' EXIT
 # 拿到锁之后再读一次旧状态（等锁期间可能已被别人写过）；用文件传给 jq，大状态文件不受命令行长度上限影响
 if [ -f "$STATE" ]; then
     jq -e -s 'length == 1 and (.[0] | type) == "object"' "$STATE" >/dev/null 2>&1 || die "${STATE} 不是单个合法的 JSON 对象，不覆盖它（先修好或交给人）"
+    jq -e '(.flaky_tests // []) | type == "array" and all(.[]; type == "object")' "$STATE" >/dev/null 2>&1 || die "${STATE} 里的 flaky_tests 不是对象数组，不覆盖它（先修好或交给人）"
     BASE_ARGS=(--slurpfile base "$STATE")
     [ "$STAGE" = ship ] && ship_gate   # 等锁期间别人可能已写过（如并发的另一次 ship）
 else
@@ -645,7 +663,7 @@ jq -n \
     --argjson ok "$([ "$OK" = 1 ] && echo true || echo false)" --arg reason "$REASON" \
     --argjson checks "$CHECKS" --arg mode "$RUN_MODE" --arg produced "$PRODUCED" \
     --argjson decisions "$DECISIONS" --argjson fp "$FINGERPRINT" --argjson rb "$BASE_NOTE" --arg audit "$SELF_AUDIT" \
-    --argjson dfp "$DOCS_FP" --arg change "$CHANGE" --arg waived "$RED_WAIVED" --argjson crit "$CRITERIA" '
+    --argjson dfp "$DOCS_FP" --arg change "$CHANGE" --arg waived "$RED_WAIVED" --argjson crit "$CRITERIA" --argjson flaky "$FLAKY" '
     def nn($s): if $s == "" or $s == "null" then null else $s end;
     def six: {extends: [], depends_on: [], supersedes: [], resolves: [], conflicts_with: [], relates_to: []};
     ($produced | split(",") | map(gsub("^ +| +$"; "")) | map(select(length > 0))) as $prod
@@ -673,6 +691,9 @@ jq -n \
         | .current_stage = $cur
         | .next_step = nn($next)
       else . end
+    # 不稳定的测试单独留一份：没推进的阶段不进 history，last_phase_result 下次就被覆盖，/pdlc-retro 要从这里数
+    | ($flaky | map({at: $now, stage: $stage, check, test, failed, runs})) as $fl
+    | (if ($fl | length) > 0 then .flaky_tests = ((.flaky_tests // []) + $fl) else . end)
     | .last_phase_result = (
         {stage: $stage, ok: $ok, advanced_to: (if $ok then nn($adv) else null end), checks: $checks}
         + (if $sa then {self_audit: {failed: $sa[1]}} else {} end)

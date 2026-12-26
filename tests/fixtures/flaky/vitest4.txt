@@ -1,0 +1,45 @@
+
+ RUN  v4.1.10 /work/js/vt4
+
+ ❯ b.test.js (0 test)
+stdout | a.test.js > calc > stable
+hi
+
+ ❯ a.test.js (3 tests | 2 failed) 3ms
+     × stable 2ms
+     × flip case > x 0ms
+
+⎯⎯⎯⎯⎯⎯ Failed Suites 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  b.test.js [ b.test.js ]
+Error: load
+ ❯ b.test.js:1:7
+      1| throw new Error('load')
+       |       ^
+      2|
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/3]⎯
+
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 2 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  a.test.js > calc > stable
+AssertionError: expected '1' not to be '1' // Object.is equality
+ ❯ a.test.js:1:165
+
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/3]⎯
+
+ FAIL  a.test.js > calc > flip case > x
+AssertionError: expected '1' not to be '1' // Object.is equality
+ ❯ a.test.js:1:233
+
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/3]⎯
+
+
+ Test Files  2 failed (2)
+      Tests  2 failed | 1 passed (3)
+   Start at  22:19:47
+   Duration  132ms (transform 13ms, setup 0ms, import 12ms, tests 3ms, environment 0ms)
+
