@@ -8,7 +8,8 @@
 #          也认 innodb_print_all_deadlocks 写进错误日志的死锁（要 log_error_verbosity = 3，默认的 2 不写事务分隔）
 #   pg     PostgreSQL 服务器日志（消息为英文，lc_messages = 'C'）：deadlock detected 与 DETAIL 里的 Process … waits for …；
 #          log_lock_waits 打出的 still waiting / acquired；lock_timeout / NOWAIT / statement_timeout（带等锁信息时）取消的语句；
-#          idle-in-transaction 与 transaction_timeout 超时断开的连接。csvlog / jsonlog 不认（用 log_destination = 'stderr'）
+#          idle-in-transaction 与 transaction_timeout 超时断开的连接。文本、csvlog、jsonlog 都认
+#          （后两种先由同目录的 pdlc-pglog.sh 还原成文本）
 #   auto   按内容判断（默认）
 #   --long-tx-sec N  MySQL 里 ACTIVE 达到 N 秒算长事务（默认 10）；PostgreSQL 日志不记事务时长，不受它影响
 #   --all            PostgreSQL 锁等待超过 20 次时默认按「等待的锁 + 表 + 语句」归并成一行一类；加它逐条列出
@@ -20,13 +21,16 @@
 #         3 认不出格式、输出不完整（如 STATUS 没有结尾、日志混着本地化文字）或语句超时看不出是不是锁——不是「没问题」
 # 兼容 macOS 自带的 bash 3.2 与 BSD awk（只用 POSIX awk）。
 set -u
+unset CDPATH   # 设了它，cd 会把目录打印进 SELF_DIR
 
 LONG=10
 FORMAT=auto
 MAXROWS=20
 FILES=()
 
-usage() { sed -n '3,22p' "$0" | sed 's/^# \{0,1\}//' >&2; }
+_SELF_PATH="${0//\\//}"   # Windows 的脚本路径可能是反斜杠形式
+SELF_DIR="$(cd "$(dirname "$_SELF_PATH")" && pwd)"
+usage() { sed -n '3,23p' "$0" | sed 's/^# \{0,1\}//' >&2; }
 die() { echo "pdlc-locks: $1" >&2; exit 2; }
 
 while [ $# -gt 0 ]; do
@@ -715,6 +719,8 @@ pg_awk() {
     }' < "$1"
 }
 
+[ -f "$SELF_DIR/pdlc-pglog.sh" ] || die "找不到同目录的 pdlc-pglog.sh"
+shapes=""
 unknown=0; total_dl=0; total_long=0; total_wait=0; total_stmt=0; total_orph=0; tx_checked=0; notx_files=0
 # 非英文的严重级别标签（lc_messages 不是 C 时 PostgreSQL 会按本地语言写，如「错误:」「日志:」「ERREUR:」）
 NONEN='(^|[] ])(错误|日志|致命错误|警告|详细信息|详情|语句|上下文|提示|錯誤|日誌|詳細資訊|エラー|ログ|ERREUR|FEHLER|ERRORE|ERRO|AVERTISSEMENT|WARNUNG|AVVISO|JOURNAL|REGISTRO|DÉTAIL|DETALLE|DETALHE|FATALE|致命的エラー):  '
@@ -723,7 +729,19 @@ for f in "${FILES[@]}"; do
     echo ""
     fmt="$FORMAT"; kind=""; why=""
     # 去掉行尾 \r（CRLF 的输出）后再判断与解析，grep 的 ^…$ 才对得上
-    src="$TMP/norm"; tr -d '\r' < "$f" > "$src"
+    src="$TMP/norm"; pgk="$(bash "$SELF_DIR/pdlc-pglog.sh" --kind "$f" 2>/dev/null)"; pgbad=""
+    if [ "$pgk" = "csv?" ]; then
+        echo "## ${f}（格式无法识别）"; echo ""
+        echo "⚠️ 认不出格式：像 PostgreSQL 的 csvlog，但列对不上（被改写过？），读不了——给服务器写的原始文件"
+        unknown=$((unknown + 1)); continue
+    elif [ "$pgk" = csv ] || [ "$pgk" = json ]; then
+        [ "$fmt" != mysql ] || die "${f} 是 PostgreSQL 的 ${pgk}log，不是 MySQL 的输出"
+        bash "$SELF_DIR/pdlc-pglog.sh" "$f" > "$TMP/conv" 2> "$TMP/err"; rc=$?
+        case "$rc" in 0) ;; 3) pgbad="$(cat "$TMP/err")" ;; *) die "${f}：$(cat "$TMP/err")" ;; esac
+        tr -d '\r' < "$TMP/conv" > "$src"
+    else
+        pgk=text; tr -d '\r' < "$f" > "$src"
+    fi
     if grep -q 'INNODB MONITOR OUTPUT' "$src"; then
         kind="MySQL InnoDB 状态"
         # mysql -e 不带 \G 时整段状态在一行里，换行写成了字面的 \n
@@ -753,12 +771,13 @@ for f in "${FILES[@]}"; do
         # 事务段只复制了开头几行：服务器总会写 LIST OF TRANSACTIONS FOR EACH SESSION，没有它就看不到有哪些事务
         fmt=bad; kind="格式无法识别"; why="只有 InnoDB 状态事务段的开头（TRANSACTIONS、Trx id counter），没有 LIST OF TRANSACTIONS FOR EACH SESSION 和后面的事务列表，看不到有哪些事务——重新复制，带上整个事务段"
     elif grep -qE '(LOG|ERROR|FATAL|DETAIL|STATEMENT):  ' "$src"; then
-        kind="PostgreSQL 日志"
+        kind="PostgreSQL 日志"; [ "$pgk" = text ] || kind="PostgreSQL ${pgk}log"
+        case " $shapes " in *" $pgk "*) ;; *) shapes="$shapes $pgk" ;; esac
         if grep -qE "$NONEN" "$src"; then
             fmt=bad; kind="格式无法识别"; why="日志里有非英文的严重级别标签（如「错误:」「日志:」「ERREUR:」），消息是本地化文字，英文的那几行读得出来、其余读不出来，结果会漏——把 lc_messages 设为 'C' 后再取"
         elif [ "$fmt" = auto ]; then fmt=pg; fi
     elif [ "$fmt" = auto ]; then
-        fmt=bad; kind="格式无法识别"; why="不像 SHOW ENGINE INNODB STATUS、MySQL 错误日志或 PostgreSQL 日志。PostgreSQL 消息是中文等本地化文字时认不出（把 lc_messages 设为 'C'）；csvlog / jsonlog 也认不出（改用 stderr 文本格式：log_destination = 'stderr'）"
+        fmt=bad; kind="格式无法识别"; why="不像 SHOW ENGINE INNODB STATUS、MySQL 错误日志或 PostgreSQL 日志。PostgreSQL 消息是中文等本地化文字时认不出（把 lc_messages 设为 'C'）"
     fi
     [ -n "$kind" ] || kind="$fmt"
     echo "## ${f}（${kind}）"
@@ -783,6 +802,13 @@ for f in "${FILES[@]}"; do
     if [ "${c_ok:-0}" != 1 ]; then
         echo "⚠️ 按 ${fmt} 格式没认出任何内容（--format 指定错了？）"; unknown=$((unknown + 1)); continue
     fi
+    if [ -n "$pgbad" ]; then
+        cut_note="⚠️ ${pgbad}"
+        if [ "$((${c_dl:-0} + ${c_long:-0} + ${c_wait:-0} + ${c_stmt:-0}))" -eq 0 ]; then
+            echo "${cut_note}，读得出的部分没查出问题，也不能当成没有问题——取一份完整的日志再看"
+            unknown=$((unknown + 1)); continue
+        fi
+    fi
     grep -v '^@@COUNTS \|^@@CUT$' "$TMP/out" | cat -s
     if [ -n "$cut_note" ]; then echo "${cut_note}，上面是看得到的部分，实际可能更多"; echo; fi
     total_dl=$((total_dl + c_dl)); total_long=$((total_long + c_long)); total_wait=$((total_wait + c_wait)); total_stmt=$((total_stmt + ${c_stmt:-0}))
@@ -795,6 +821,7 @@ echo ""
 NOTX="长事务、锁等待：MySQL 错误日志不记录，没有检查"
 # 同时给了能查长事务的文件（InnoDB 状态、PostgreSQL 日志）和 MySQL 错误日志时，0 个只代表前者，错误日志那几份照样没查
 PART=""; [ "$notx_files" -gt 0 ] && PART="（${notx_files} 份 MySQL 错误日志不记录这两项，没有检查）"
+[ "$(printf '%s' "$shapes" | wc -w | tr -d ' ')" -le 1 ] || echo "⚠️ PostgreSQL 日志给了几种格式（${shapes/ text/ 文本}）：服务器可能把同一条记录写进了每一种，下面的合计可能重复计数，以单个文件的为准"
 if [ $((total_dl + total_long + total_wait)) -gt 0 ]; then
     if [ "$tx_checked" = 1 ]; then
         echo "❌ 死锁 ${total_dl} 处、长事务 ${total_long} 个、锁等待 ${total_wait} 个${PART}"
@@ -808,7 +835,7 @@ if [ $((total_dl + total_long + total_wait)) -gt 0 ]; then
 fi
 if [ "$unknown" -gt 0 ] || [ "$total_stmt" -gt 0 ] || [ "$total_orph" -gt 0 ]; then
     [ "$total_orph" -gt 0 ] && echo "⚠️ ${total_orph} 个事务的死锁明细读不全——有死锁，只是看不出几处"
-    [ "$unknown" -gt 0 ] && echo "⚠️ ${unknown} 个文件认不出格式——这不等于没问题"
+    [ "$unknown" -gt 0 ] && echo "⚠️ ${unknown} 个文件认不出格式或读不全——这不等于没问题"
     [ "$total_stmt" -gt 0 ] && echo "⚠️ 语句超时 ${total_stmt} 次，看不出是不是锁——这不等于没问题"
     exit 3
 fi

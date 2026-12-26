@@ -149,7 +149,7 @@ bash <本 skill 目录>/scripts/pdlc-slowlog.sh --top 10 <日志文件>...
 ```
 
 `scripts/pdlc-slowlog.sh` 只读给定的文件，不连数据库、不执行 SQL。它认 MySQL 慢查询日志（`slow_query_log`）和
-PostgreSQL 的 duration 日志（`log_min_duration_statement`），把语句归成指纹（常量换成 `?`），按总耗时排序，输出 Markdown 表。
+PostgreSQL 的 duration 日志（`log_min_duration_statement`；文本、csvlog、jsonlog 都认，同一服务器的几种格式只给一种），把语句归成指纹（常量换成 `?`），按总耗时排序，输出 Markdown 表。
 退出码 `1` = 认不出格式，在报告里如实写「日志格式无法识别」，不要写成「没有慢查询」。
 
 拿到表后逐条补两列，写进报告的「四、慢查询 Top N」：
@@ -187,7 +187,7 @@ bash <本 skill 目录>/scripts/pdlc-locks.sh <文件>...
 ```
 
 `scripts/pdlc-locks.sh` 只读给定的文件，不连数据库。它认三种：MySQL 的 `SHOW ENGINE INNODB STATUS\G` 输出（最近一次死锁 + ACTIVE 超过 10 秒的事务与锁等待，`--long-tx-sec` 可调）、
-`innodb_print_all_deadlocks` 写进错误日志的全部死锁（要 `log_error_verbosity = 3`）、PostgreSQL 服务器日志（`deadlock detected`，开了 `log_lock_waits` 时还有锁等待；消息要是英文，`lc_messages = 'C'`）。
+`innodb_print_all_deadlocks` 写进错误日志的全部死锁（要 `log_error_verbosity = 3`）、PostgreSQL 服务器日志（文本、csvlog、jsonlog 都认；`deadlock detected`，开了 `log_lock_waits` 时还有锁等待；消息要是英文，`lc_messages = 'C'`）。
 它列出每个事务的语句、持有与等待的锁，并只在看得出依据时给建议：加锁顺序相反、等值条件却在主键上逐行加 next-key 锁（条件列疑似没有索引）、插入意向锁等间隙锁（先查后插）、
 事务开着却空闲（事务里夹着外部调用）、外键检查等锁（PostgreSQL 子表外键列没有索引）、改表结构等表锁。
 PostgreSQL 锁等待超过 20 次时按「等待的锁 + 表 + 语句」归并（语句里的字面量换成 `?`），一类一行；要逐条看加 `--all`。

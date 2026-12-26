@@ -1,0 +1,53 @@
+2026-12-26 00:48:11.974 UTC,,,63,,6b2f0ecb.3f,1,,2026-12-26 00:48:11 UTC,,0,LOG,00000,"database system was shut down at 2026-12-26 00:48:11 UTC",,,,,,,,,""
+2026-12-26 00:48:11.978 UTC,,,61,,6b2f0ecb.3d,1,,2026-12-26 00:48:11 UTC,,0,LOG,00000,"database system is ready to accept connections",,,,,,,,,""
+2026-12-26 00:48:12.093 UTC,"postgres","postgres",79,"[local]",6b2f0ecc.4f,1,"SELECT",2026-12-26 00:48:12 UTC,3/0,0,LOG,00000,"duration: 0.525 ms  statement: SELECT 1 FROM pg_database WHERE datname = 'postgres' ;",,,,,,,,,"psql"
+2026-12-26 00:48:12.095 UTC,,,61,,6b2f0ecb.3d,2,,2026-12-26 00:48:11 UTC,,0,LOG,00000,"received fast shutdown request",,,,,,,,,""
+2026-12-26 00:48:12.096 UTC,,,61,,6b2f0ecb.3d,3,,2026-12-26 00:48:11 UTC,,0,LOG,00000,"aborting any active transactions",,,,,,,,,""
+2026-12-26 00:48:12.099 UTC,,,61,,6b2f0ecb.3d,4,,2026-12-26 00:48:11 UTC,,0,LOG,00000,"background worker ""logical replication launcher"" (PID 69) exited with exit code 1",,,,,,,,,""
+2026-12-26 00:48:12.099 UTC,,,64,,6b2f0ecb.40,1,,2026-12-26 00:48:11 UTC,,0,LOG,00000,"shutting down",,,,,,,,,""
+2026-12-26 00:48:12.109 UTC,,,61,,6b2f0ecb.3d,5,,2026-12-26 00:48:11 UTC,,0,LOG,00000,"database system is shut down",,,,,,,,,""
+2026-12-26 00:48:12.221 UTC,,,83,,6b2f0ecc.53,1,,2026-12-26 00:48:12 UTC,,0,LOG,00000,"database system was shut down at 2026-12-26 00:48:12 UTC",,,,,,,,,""
+2026-12-26 00:48:12.224 UTC,,,1,,6b2f0ecc.1,1,,2026-12-26 00:48:12 UTC,,0,LOG,00000,"database system is ready to accept connections",,,,,,,,,""
+2026-12-26 00:48:12.331 UTC,"root","root",96,"127.0.0.1:47792",6b2f0ecc.60,1,"startup",2026-12-26 00:48:12 UTC,3/1,0,FATAL,28000,"role ""root"" does not exist",,,,,,,,,""
+2026-12-26 00:48:12.429 UTC,"postgres","postgres",111,"127.0.0.1:47806",6b2f0ecc.6f,1,"CREATE TABLE",2026-12-26 00:48:12 UTC,3/0,0,LOG,00000,"duration: 4.258 ms  statement: create table acct(id int primary key, bal int, note text);",,,,,,,,,"psql"
+2026-12-26 00:48:12.430 UTC,"postgres","postgres",111,"127.0.0.1:47806",6b2f0ecc.6f,2,"INSERT",2026-12-26 00:48:12 UTC,3/0,0,LOG,00000,"duration: 0.548 ms  statement: insert into acct select g,100,'n' from generate_series(1,50) g;",,,,,,,,,"psql"
+2026-12-26 00:48:12.434 UTC,"postgres","postgres",111,"127.0.0.1:47806",6b2f0ecc.6f,3,"CREATE TABLE",2026-12-26 00:48:12 UTC,3/0,0,LOG,00000,"duration: 3.749 ms  statement: create table ""订单""(id int primary key, acct_id int references acct(id), ""备 注"" text);",,,,,,,,,"psql"
+2026-12-26 00:48:12.434 UTC,"postgres","postgres",111,"127.0.0.1:47806",6b2f0ecc.6f,4,"SELECT",2026-12-26 00:48:12 UTC,3/0,0,LOG,00000,"duration: 0.347 ms  statement: select * from acct where note = 'a,""b"",''c''' and id in (1,2,3);",,,,,,,,,"psql"
+2026-12-26 00:48:12.435 UTC,"postgres","postgres",111,"127.0.0.1:47806",6b2f0ecc.6f,5,"SELECT",2026-12-26 00:48:12 UTC,3/0,0,LOG,00000,"duration: 0.077 ms  statement: select id,
+	bal   
+from acct
+where note = 'x
+y,2026-12-26 01:02:03.004 UTC,""z""';",,,,,,,,,"psql"
+2026-12-26 00:48:12.435 UTC,"postgres","postgres",111,"127.0.0.1:47806",6b2f0ecc.6f,6,"INSERT",2026-12-26 00:48:12 UTC,3/0,0,LOG,00000,"duration: 0.577 ms  statement: insert into ""订单"" values (1,1,'中文，""引号"" 和 \ 反斜杠');",,,,,,,,,"psql"
+2026-12-26 00:48:12.435 UTC,"postgres","postgres",111,"127.0.0.1:47806",6b2f0ecc.6f,7,"SELECT",2026-12-26 00:48:12 UTC,3/0,0,LOG,00000,"duration: 0.067 ms  statement: select '{""a"": ""b\n""}'::json;",,,,,,,,,"psql"
+2026-12-26 00:48:12.435 UTC,"postgres","postgres",111,"127.0.0.1:47806",6b2f0ecc.6f,8,"idle",2026-12-26 00:48:12 UTC,3/10,0,ERROR,42601,"syntax error at or near ""select""",,,,,,"select ""备 注"" from ""订单"" where id = 1 
+select * from acct where id = $1 and note = $2 
+select $tag$ LOG:  duration: 5 ms  statement: x $tag$;",38,,"psql"
+2026-12-26 00:48:12.436 UTC,"postgres","postgres",111,"127.0.0.1:47806",6b2f0ecc.6f,9,"SELECT",2026-12-26 00:48:12 UTC,3/11,0,ERROR,22012,"division by zero",,,,,,"select 1/0;",,,"psql"
+2026-12-26 00:48:12.436 UTC,"postgres","postgres",111,"127.0.0.1:47806",6b2f0ecc.6f,10,"idle",2026-12-26 00:48:12 UTC,3/12,0,ERROR,42601,"syntax error at or near ""selec""",,,,,,"selec 错误;",1,,"psql"
+2026-12-26 00:48:12.524 UTC,"postgres","postgres",125,"127.0.0.1:47842",6b2f0ecc.7d,1,"PREPARE",2026-12-26 00:48:12 UTC,3/0,0,LOG,00000,"duration: 0.259 ms  statement: prepare p(int,text) as select * from acct where id=$1 and note=$2",,,,,,,,,"psql"
+2026-12-26 00:48:12.525 UTC,"postgres","postgres",125,"127.0.0.1:47842",6b2f0ecc.7d,2,"EXECUTE",2026-12-26 00:48:12 UTC,3/0,0,LOG,00000,"duration: 0.248 ms  statement: execute p(3,'z')","prepare: prepare p(int,text) as select * from acct where id=$1 and note=$2",,,,,,,,"psql"
+2026-12-26 00:48:13.836 UTC,"postgres","postgres",152,"127.0.0.1:47896",6b2f0ecc.98,1,"UPDATE waiting",2026-12-26 00:48:12 UTC,4/2,491,LOG,00000,"process 152 detected deadlock while waiting for ShareLock on transaction 492 after 200.854 ms","Process holding the lock: 151. Wait queue: .",,,,"while updating tuple (0,1) in relation ""acct""","begin; update acct set bal=1 where id=2; select pg_sleep(1); update acct set bal=1 where id=1; commit",,,"psql"
+2026-12-26 00:48:13.836 UTC,"postgres","postgres",152,"127.0.0.1:47896",6b2f0ecc.98,2,"UPDATE",2026-12-26 00:48:12 UTC,4/2,491,ERROR,40P01,"deadlock detected","Process 152 waits for ShareLock on transaction 492; blocked by process 151.
+Process 151 waits for ShareLock on transaction 491; blocked by process 152.
+Process 152: begin; update acct set bal=1 where id=2; select pg_sleep(1); update acct set bal=1 where id=1; commit
+Process 151: begin; update acct set bal=1 where id=1; select pg_sleep(1); update acct set bal=1 where id=2; commit","See server log for query details.",,,"while updating tuple (0,1) in relation ""acct""","begin; update acct set bal=1 where id=2; select pg_sleep(1); update acct set bal=1 where id=1; commit",,,"psql"
+2026-12-26 00:48:13.837 UTC,"postgres","postgres",151,"127.0.0.1:47894",6b2f0ecc.97,1,"COMMIT",2026-12-26 00:48:12 UTC,3/0,0,LOG,00000,"duration: 1206.893 ms  statement: begin; update acct set bal=1 where id=1; select pg_sleep(1); update acct set bal=1 where id=2; commit",,,,,,,,,"psql"
+2026-12-26 00:48:14.376 UTC,"postgres","postgres",194,"127.0.0.1:59746",6b2f0ece.c2,1,"SELECT",2026-12-26 00:48:14 UTC,5/2,0,ERROR,55P03,"could not obtain lock on row in relation ""acct""",,,,,,"select * from acct where id=3 for update nowait",,,"psql"
+2026-12-26 00:48:14.563 UTC,"postgres","postgres",186,"127.0.0.1:59744",6b2f0ece.ba,1,"UPDATE waiting",2026-12-26 00:48:14 UTC,4/4,494,LOG,00000,"process 186 still waiting for ShareLock on transaction 493 after 200.210 ms","Process holding the lock: 166. Wait queue: 186.",,,,"while updating tuple (0,3) in relation ""acct""","update acct set bal=3
+ where id=3 -- ""w"", x",,,"psql"
+2026-12-26 00:48:14.681 UTC,"postgres","postgres",221,"127.0.0.1:59792",6b2f0ece.dd,1,"UPDATE waiting",2026-12-26 00:48:14 UTC,5/4,495,LOG,00000,"process 221 still waiting for ExclusiveLock on tuple (0,3) of relation 16384 of database 13481 after 201.786 ms","Process holding the lock: 186. Wait queue: 221.",,,,,"set lock_timeout='500ms'; update acct set bal=4 where id=3",,,"psql"
+2026-12-26 00:48:14.692 UTC,"postgres","postgres",222,"127.0.0.1:59808",6b2f0ece.de,1,"ALTER TABLE waiting",2026-12-26 00:48:14 UTC,6/2,496,LOG,00000,"process 222 still waiting for AccessExclusiveLock on relation 16384 of database 13481 after 208.389 ms","Processes holding the lock: 221, 186, 166. Wait queue: 222.",,,,,"set statement_timeout='600ms'; alter table acct add column z int",,,"psql"
+2026-12-26 00:48:14.980 UTC,"postgres","postgres",221,"127.0.0.1:59792",6b2f0ece.dd,2,"UPDATE",2026-12-26 00:48:14 UTC,5/4,495,ERROR,55P03,"canceling statement due to lock timeout",,,,,,"set lock_timeout='500ms'; update acct set bal=4 where id=3",,,"psql"
+2026-12-26 00:48:15.085 UTC,"postgres","postgres",222,"127.0.0.1:59808",6b2f0ece.de,2,"ALTER TABLE",2026-12-26 00:48:14 UTC,6/2,496,ERROR,57014,"canceling statement due to statement timeout",,,,,,"set statement_timeout='600ms'; alter table acct add column z int",,,"psql"
+2026-12-26 00:48:15.436 UTC,"postgres","postgres",166,"127.0.0.1:47930",6b2f0ecd.a6,1,"COMMIT",2026-12-26 00:48:13 UTC,3/0,0,LOG,00000,"duration: 1503.717 ms  statement: begin; update acct set bal=2 where id=3; select pg_sleep(1.5); commit",,,,,,,,,"psql"
+2026-12-26 00:48:15.437 UTC,"postgres","postgres",186,"127.0.0.1:59744",6b2f0ece.ba,2,"UPDATE waiting",2026-12-26 00:48:14 UTC,4/4,494,LOG,00000,"process 186 acquired ShareLock on transaction 493 after 1073.955 ms",,,,,"while updating tuple (0,3) in relation ""acct""","update acct set bal=3
+ where id=3 -- ""w"", x",,,"psql"
+2026-12-26 00:48:15.439 UTC,"postgres","postgres",186,"127.0.0.1:59744",6b2f0ece.ba,3,"UPDATE",2026-12-26 00:48:14 UTC,4/0,0,LOG,00000,"duration: 1076.424 ms  statement: update acct set bal=3
+ where id=3 -- ""w"", x",,,,,,,,,"psql"
+2026-12-26 00:48:15.524 UTC,"postgres","postgres",236,"127.0.0.1:59832",6b2f0ecf.ec,1,"DELETE",2026-12-26 00:48:15 UTC,3/21,497,ERROR,23503,"update or delete on table ""acct"" violates foreign key constraint ""订单_acct_id_fkey"" on table ""订单""","Key (id)=(1) is still referenced from table ""订单"".",,,,,"delete from acct where id=1",,,"psql"
+2026-12-26 00:48:15.719 UTC,"postgres","postgres",250,"127.0.0.1:59866",6b2f0ecf.fa,1,"SELECT",2026-12-26 00:48:15 UTC,3/23,0,ERROR,57014,"canceling statement due to statement timeout",,,,,,"set statement_timeout=100; select pg_sleep(1)",,,"psql"
+2026-12-26 00:48:15.814 UTC,"postgres","postgres",264,"127.0.0.1:59902",6b2f0ecf.108,1,"SET",2026-12-26 00:48:15 UTC,3/0,0,LOG,00000,"duration: 0.112 ms  statement: set idle_in_transaction_session_timeout='300ms';",,,,,,,,,"psql"
+2026-12-26 00:48:15.814 UTC,"postgres","postgres",264,"127.0.0.1:59902",6b2f0ecf.108,2,"BEGIN",2026-12-26 00:48:15 UTC,3/26,0,LOG,00000,"duration: 0.014 ms  statement: begin;",,,,,,,,,"psql"
+2026-12-26 00:48:15.814 UTC,"postgres","postgres",264,"127.0.0.1:59902",6b2f0ecf.108,3,"SELECT",2026-12-26 00:48:15 UTC,3/26,0,LOG,00000,"duration: 0.133 ms  statement: select 1;",,,,,,,,,"psql"
+2026-12-26 00:48:16.118 UTC,"postgres","postgres",264,"127.0.0.1:59902",6b2f0ecf.108,4,"idle in transaction",2026-12-26 00:48:15 UTC,3/26,0,FATAL,25P03,"terminating connection due to idle-in-transaction timeout",,,,,,,,,"psql"

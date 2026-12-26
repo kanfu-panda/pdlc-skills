@@ -705,7 +705,7 @@ mysql -N -B -r -h <主机> -u <用户> -p <库名> < q.sql > top.json      # Pos
 退出码 3 是统计没开、导出不完整，或排名不全：例如 Go 的 MySQL 驱动默认用服务端预编译，连接关掉后就查不到是哪条语句，脚本会说明缺了多少、怎么补。
 PostgreSQL 的存储过程、游标取数会参加排名，但看不到里面是哪条查询；PostgreSQL 18 把不同 schema 下的同名表记成一条，按 schema 分租户的库分不出是哪个租户。导出里没有参数值，只有一个例外：MySQL 预编译语句里写死的常量会留在导出文件里。
 
-**老项目的慢查询**：`/pdlc-adopt scan --slow-log <日志>` 读 MySQL 慢查询日志或 PostgreSQL 的 duration 日志（只读，不连库），
+**老项目的慢查询**：`/pdlc-adopt scan --slow-log <日志>` 读 MySQL 慢查询日志或 PostgreSQL 的 duration 日志（文本、csvlog、jsonlog 都认；同一服务器同时写了几种的只给一种，免得重复计数；读 jsonlog 要 `jq`）。只读，不连库，
 按总耗时排出 Top 10，再对到代码位置与缺的索引。
 
 **缺索引（EXPLAIN）**：有能连的测试库时，把查询的 EXPLAIN 导成 JSON——MySQL `EXPLAIN FORMAT=JSON <语句>`，
@@ -762,7 +762,7 @@ mysql -N -B -r -h <主机> -u <用户> -p <库名> < q.sql > idx.json      # Pos
 
 **死锁、长事务与锁等待**：接口偶发超时、日志里有死锁，单跑 SQL 却很快时，多半卡在锁上。`pdlc-locks.sh` 只读、不连库，认三种现场：
 MySQL 的 `SHOW ENGINE INNODB STATUS\G`（最近一次死锁 + ACTIVE 超过 10 秒的事务与锁等待，`--long-tx-sec` 可调）、`innodb_print_all_deadlocks`
-写进错误日志的全部死锁（要 `log_error_verbosity = 3`，默认的 2 不写事务分隔；同一份日志里混着 2 时写的那种，单列「读不全的死锁明细」、汇总写「死锁不止 N 处」；错误日志不记长事务和锁等待，只给错误日志时汇总写「没有检查」，不写 0 个）、PostgreSQL 服务器日志（`deadlock detected`；开了 `log_lock_waits` 还有锁等待；消息要是英文，`lc_messages = 'C'`）。
+写进错误日志的全部死锁（要 `log_error_verbosity = 3`，默认的 2 不写事务分隔；同一份日志里混着 2 时写的那种，单列「读不全的死锁明细」、汇总写「死锁不止 N 处」；错误日志不记长事务和锁等待，只给错误日志时汇总写「没有检查」，不写 0 个）、PostgreSQL 服务器日志（文本、csvlog、jsonlog 都认；`deadlock detected`；开了 `log_lock_waits` 还有锁等待；消息要是英文，`lc_messages = 'C'`）。
 它列出死锁双方的语句、持有与等待的锁（记录锁、间隙锁、next-key、插入意向）、被回滚的一方，只在看得出依据时给建议：加锁顺序相反 → 统一顺序；
 等值条件却在主键上逐行加 next-key 锁 → 条件列疑似没有索引、全表扫描锁了一片；插入意向锁等间隙锁 → 「先查后插」改成直接插入靠唯一索引挡重复；
 事务开着却空闲 → 事务里夹着外部调用；外键检查等锁 → PostgreSQL 子表外键列建索引；改表结构等表锁 → 设 `lock_timeout`。

@@ -51,7 +51,7 @@ terminal_state: null
    **找不到可重复的测量手段** → 只做分析、给方案，**不改代码**，报告里标「未测量」
 2. **测基线**：同一命令至少跑 3 次取中位数，记下环境（机器、数据量、并发数）；测量命令输出里有 `PDLC-PERF-CONDITIONS:` 行（`rows=…; concurrency=…; rounds=…; cache=cold|warm|unknown; dataset=rebuilt|reused|unknown`）就把原文记进报告，没有就建议脚本加上这一行
 3. **识别瓶颈**：有 profile / 慢查询日志 / 火焰图就以它为准，读代码推测只作补充，并注明是推测。
-   - 有慢查询日志：`bash <本 skill 目录>/scripts/pdlc-slowlog.sh --top 10 <日志>` 按总耗时排出 Top N（`scripts/pdlc-slowlog.sh` 认 MySQL 慢日志与 PostgreSQL duration 日志，只读、不连库）；
+   - 有慢查询日志：`bash <本 skill 目录>/scripts/pdlc-slowlog.sh --top 10 <日志>` 按总耗时排出 Top N（`scripts/pdlc-slowlog.sh` 认 MySQL 慢日志与 PostgreSQL duration 日志（文本、csvlog、jsonlog），只读、不连库）；
      要 EXPLAIN 其中某一名时，用 `--sample <排名>` 取出能直接执行的原句（PostgreSQL 扩展协议的占位参数已代入日志里的参数值），不要自己往指纹的 `?` 里编值。
      原句带真实参数值，报告里只写排名和指纹
    - 没有慢日志：`bash <本 skill 目录>/scripts/pdlc-topsql.sh --sql mysql`（或 `pg`）打印一段只读查询，请用户在库上执行、存成文件，再跑 `bash <本 skill 目录>/scripts/pdlc-topsql.sh --top 10 <文件>`，

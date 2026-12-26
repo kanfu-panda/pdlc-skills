@@ -32,7 +32,7 @@ eq() { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1（期望「$2」，实际�
 has() { case "$3" in *"$2"*) ok "$1" ;; *) bad "$1（输出里没有「$2」）"; printf '%s\n' "$3" | sed 's/^/      /' ;; esac; }
 hasnt() { case "$3" in *"$2"*) bad "$1（输出里不该有「$2」）" ;; *) ok "$1" ;; esac; }
 
-LK=bin/pdlc-locks.sh
+LK="$SCRIPT_DIR/bin/pdlc-locks.sh"
 locks() { "$BASH_BIN" "$LK" "$@" 2>"$TMP/err"; }
 
 # MySQL 8.4：条件列 order_no 无索引的死锁，SHOW ENGINE INNODB STATUS\G 全文
@@ -1293,10 +1293,10 @@ has "不该还原的名字原样保留" "café.PRIMARY" "$out"
 
 # ---- 文件名含 = 不被 awk 当成变量赋值
 mkdir "$TMP/eqdir"; cp "$TMP/my_ml.log" "$TMP/eqdir/x=1"; cp "$TMP/pg_lt.log" "$TMP/eqdir/y=2"
-out="$(cd "$TMP/eqdir" && "$BASH_BIN" "$SCRIPT_DIR/$LK" x=1 2>&1)"; rc=$?
+out="$(cd "$TMP/eqdir" && "$BASH_BIN" "$LK" x=1 2>&1)"; rc=$?
 eq "文件名 x=1 → 照常读，退出 1" 1 "$rc"
 has "文件名 x=1 读到了死锁" "### 死锁 1" "$out"
-out="$(cd "$TMP/eqdir" && "$BASH_BIN" "$SCRIPT_DIR/$LK" y=2 2>&1)"; rc=$?
+out="$(cd "$TMP/eqdir" && "$BASH_BIN" "$LK" y=2 2>&1)"; rc=$?
 eq "PostgreSQL 日志文件名含 = → 退出 1" 1 "$rc"
 
 # ---- CRLF 的 STATUS 输出
@@ -1337,17 +1337,28 @@ has "标出记录不完整" "记录不完整" "$out"
 hasnt "空语句不显示空反引号" '``' "$out"
 has "语句缺失写（未记录）" "（未记录）" "$out"
 
-# ---- csvlog / jsonlog 退出 3，并提示改用 stderr 文本格式
-cat > "$TMP/pg_csv.csv" <<'SAMPLE_EOF'
-2026-12-20 03:38:24.874 UTC,"postgres","postgres",106,"[local]",6a0b,3,"UPDATE",2026-12-20 03:38:20 UTC,5/12,676,ERROR,40P01,"deadlock detected","Process 106 waits for ShareLock on transaction 675; blocked by process 99.",,,,,,,"psql","client backend",,0
-SAMPLE_EOF
-out="$(locks "$TMP/pg_csv.csv")"; rc=$?
-eq "csvlog → 退出 3" 3 "$rc"
-has "csvlog 提示改用 stderr 文本格式" "log_destination = 'stderr'" "$out"
-printf '%s\n' '{"timestamp":"2026-12-20 03:38:24.874 UTC","pid":106,"error_severity":"ERROR","message":"deadlock detected"}' > "$TMP/pg_json.json"
-out="$(locks "$TMP/pg_json.json")"; rc=$?
-eq "jsonlog → 退出 3" 3 "$rc"
-has "jsonlog 提示改用 stderr 文本格式" "log_destination = 'stderr'" "$out"
+# ---- csvlog / jsonlog：同一个服务器同时写的几种格式，结论必须一样（样本与 sql-tools-check.sh 共用）
+FX="$SCRIPT_DIR/tests/fixtures/pglog"
+body() { locks "$@" | grep -v '^## ' | sort; }   # 并发进程的记录在两种格式里先后可能不同
+for x in pg12.csv pg17.csv pg17.json; do
+    locks "$FX/$x" >/dev/null; eq "${x} → 查出问题，退出 1" 1 "$?"
+    eq "${x} 的结论与文本日志一样" "$(body "$FX/${x%.*}.log")" "$(body "$FX/$x")"
+done
+grep -m3 '"database system\|"listening' "$FX/pg17.csv" > "$TMP/quiet.csv"
+locks "$TMP/quiet.csv" >/dev/null; eq "没有锁问题的 csvlog → 0" 0 "$?"
+printf '%s' '2026-12-26 00:48:14.685 UTC,"postgres","postgres",158,"[local]",6b2f0ece.9e,4,"UPDATE",2026-12-26 00:48:14 UTC,9/2,0,ERROR,40P01,"deadlock det' >> "$TMP/quiet.csv"
+out="$(locks "$TMP/quiet.csv")"; rc=$?
+eq "没查出问题但有记录被截断 → 3，不说没问题" 3 "$rc"; has "  说明读不全" "1 条记录读不全" "$out"
+n="$(wc -c < "$FX/pg17.json" | tr -d ' ')"; head -c $((n - 60)) "$FX/pg17.json" > "$TMP/cut.json"
+out="$(locks "$TMP/cut.json")"; rc=$?
+eq "查出问题、又有截断 → 1" 1 "$rc"; has "  同时提醒可能不止这些" "实际可能更多" "$out"
+sed 's/,ERROR,40P01,/,错误,40P01,/' "$FX/pg17.csv" > "$TMP/zh.csv"; locks "$TMP/zh.csv" >/dev/null; eq "级别是本地化文字的 csvlog → 3" 3 "$?"
+cp "$FX/pg17.csv" "$TMP/-dash.csv"; cp "$FX/pg17.csv" "$TMP/day=1.csv"
+for n in -dash.csv day=1.csv; do eq "文件名 ${n} 照样读出" "$(body "$FX/pg17.csv")" "$(cd "$TMP" && body -- "$n" < /dev/null)"; done
+{ grep 'due to statement timeout' "$FX/pg17.csv"; printf '2026-12-26 00:00:09.000 UTC,"u","d",9,"[lo'; } > "$TMP/so.csv"
+out="$(locks "$TMP/so.csv")"; rc=$?; eq "只有语句超时、又有截断 → 3" 3 "$rc"; has "  语句超时照样列出" "### 语句超时" "$out"; has "  也说明读不全" "读不全" "$out"
+{ head -5 "$FX/pg17.csv"; cat "$FX/pg17.log"; } > "$TMP/mix.csv"; has "csv 后面接了文本日志：写明多少行没读" "行不属于任何一条记录" "$(locks "$TMP/mix.csv")"
+has "两种格式一起给时提醒合计会重复" "可能重复计数" "$(locks "$FX/pg17.log" "$FX/pg17.csv")"
 
 echo ""
 echo "Final: ${pass} passed, ${fail} failed"

@@ -22,7 +22,7 @@ eq() { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1（期望「$2」，实际�
 has() { case "$3" in *"$2"*) ok "$1" ;; *) bad "$1（输出里没有「$2」）"; printf '%s\n' "$3" | sed 's/^/      /' ;; esac; }
 hasnt() { case "$3" in *"$2"*) bad "$1（输出里不该有「$2」）" ;; *) ok "$1" ;; esac; }
 
-SL=bin/pdlc-slowlog.sh
+SL="$SCRIPT_DIR/bin/pdlc-slowlog.sh"
 slow() { "$BASH_BIN" "$SL" "$@" 2>"$TMP/err"; }
 
 cat > "$TMP/mysql.log" <<'EOF'
@@ -321,19 +321,64 @@ eq "4. 最后一行带注释时分号另起一行，不被注释吞掉" "$(print
 out="$(slow "$TMP/crlf.log")"
 has "5. CRLF 日志：两条换了参数的语句归成一行" '| 1 | 2 | 5.000 | 2500.0 | 3000.0 | 1 | `select * from o where id = ?` |' "$out"
 
-# 6. csvlog / jsonlog 不支持，不出排名
-cat > "$TMP/pg.csv" <<'EOF'
-2026-12-20 03:40:25.798 UTC,"postgres","postgres",250,"[local]",abc.1,5,"SELECT",2026-12-20 03:40:25 UTC,3/0,0,LOG,00000,"duration: 5000.000 ms  statement: select * from big where a = 'x, y'",,,,,,,,,"psql","client backend",,0
-EOF
-printf '%s\n' '{"timestamp":"2026-12-20 03:40:25.798 UTC","user":"postgres","pid":250,"error_severity":"LOG","message":"duration: 5000.000 ms  statement: select * from big where a = 1","backend_type":"client backend"}' > "$TMP/pg.json"
-out="$(slow "$TMP/pg.csv")"; rc=$?
-eq "6. csvlog → 退出 1（按认不出格式处理）" 1 "$rc"
-has "6. 提示不支持并指路 stderr 文本日志" "不支持" "$(cat "$TMP/err")"
-hasnt "6. 不出排名表" "| 排名 |" "$out"
-out="$(slow "$TMP/pg.json")"; rc=$?
-eq "6. jsonlog → 退出 1" 1 "$rc"
-has "6. jsonlog 同样提示不支持" "不支持" "$(cat "$TMP/err")"
-slow --format pg "$TMP/pg.csv" >/dev/null; eq "6. 手动指定 --format pg 也拦住 csv" 1 "$?"
+# 6. csvlog / jsonlog：先还原成文本再汇总。tests/fixtures/pglog 是同一个服务器把同一批事件同时写成的几种格式，结论必须一样
+FX="$SCRIPT_DIR/tests/fixtures/pglog"; PGL="$SCRIPT_DIR/bin/pdlc-pglog.sh"
+pgl() { "$BASH_BIN" "$PGL" "$@" 2>"$TMP/err"; }
+for x in pg12.csv pg17.csv pg17.json; do
+    t="$FX/${x%.*}.log"
+    pgl "$FX/$x" > "$TMP/conv"; eq "6. ${x} 全部读出" 0 "$?"
+    # 几个进程同时写时，两种格式里先后可能不同，排序后比
+    eq "6. ${x} 还原后与服务器写的文本日志逐字节一致" "$(sort "$t" | cksum)" "$(sort "$TMP/conv" | cksum)"
+    eq "6. ${x} 的慢查询汇总与文本日志一样" "$(slow --top 50 "$t")" "$(slow --top 50 "$FX/$x")"
+    eq "6. ${x} 取出的原句与文本日志一样" "$(slow --sample 3 "$t")" "$(slow --sample 3 "$FX/$x")"
+done
+eq "6. 文本日志不会认成 csv / json" none "$(pgl --kind "$FX/pg17.log")"
+printf '%s\n' '2026-12-20 03:40:25.798 UTC,postgres,postgres,250,[local],6b2f0ecb.41,5,LOG:  duration: 5000.000 ms  statement: select 1' > "$TMP/comma.log"
+eq "6. 前缀用逗号隔开的文本日志不会认成 csv" none "$(pgl --kind "$TMP/comma.log")"
+printf '%s\n' '{"level":"info","message":"duration: 5 ms  statement: select 1"}' > "$TMP/app.json"
+slow "$TMP/app.json" > /dev/null; pgl "$TMP/app.json" >/dev/null; eq "6. 应用自己的 JSON 日志不会认成 jsonlog" 2 "$?"
+for k in csv json; do
+    n="$(wc -c < "$FX/pg17.$k" | tr -d ' ')"
+    head -c $((n - 60)) "$FX/pg17.$k" > "$TMP/cuttail.$k"; tail -c $((n - 700)) "$FX/pg17.$k" > "$TMP/cuthead.$k"
+    for c in cuttail cuthead; do pgl "$TMP/$c.$k" >/dev/null; eq "6. ${k} ${c}：有记录读不全 → 3" 3 "$?"; done
+    has "6. ${k} 截断时汇总里写明跳过" "日志记录读不全 1 条" "$(slow "$TMP/cuttail.$k")"
+done
+l="$(grep -n '^where note' "$FX/pg17.csv" | head -1 | cut -d: -f1)"; tail -n "+$l" "$FX/pg17.csv" > "$TMP/mid.csv"
+pgl "$TMP/mid.csv" > "$TMP/conv"; eq "6. 从多行 SQL 中间开始的 csv → 3" 3 "$?"
+eq "6.   后面的记录没有错位" 0 "$(sort "$TMP/conv" | comm -23 - <(sort "$FX/pg17.log") | grep -c .)"
+{ grep -m1 'statement: select 1' "$FX/pg17.csv"; sed 's/^/x/' "$FX/pg17.csv" | head -1; } > "$TMP/junk.csv"; pgl "$TMP/junk.csv" >/dev/null; eq "6. csv 里混进别的内容 → 3" 3 "$?"
+sed 's/$/\r/' "$FX/pg17.json" > "$TMP/crlf.json"; eq "6. CRLF 的 json 照样读" "$(pgl "$FX/pg17.json" | cksum)" "$(pgl "$TMP/crlf.json" | tr -d '\r' | cksum)"
+slow "$FX/pg17.log" "$FX/pg17.csv" >/dev/null; eq "6. 同一服务器的两种格式一起给 → 2（会重复计数）" 2 "$?"
+has "6.   说明原因" "重复计数" "$(cat "$TMP/err")"
+slow --format mysql "$FX/pg17.csv" >/dev/null; eq "6. --format mysql 配 csvlog → 2" 2 "$?"
+# 独立审查找出来的
+{ cat "$FX/pg17.log"; printf '2026-12-26 01:00:00.000 UTC [200] LOG:  duration: 5000.000 ms  statement: INSERT INTO ev VALUES (\047\n\t{"timestamp":"2026","error_severity": "high"}\047)\n'; } > "$TMP/injson.log"
+has "6. 文本日志的 SQL 里有一行像 jsonlog，照样按文本读" "| 1 | 1 | 5.000 |" "$(slow "$TMP/injson.log")"
+{ printf '# Time: 2026-12-20T03:40:25Z\n# User@Host: a[a] @ [1.1.1.1]\n# Query_time: 2.0  Lock_time: 0 Rows_sent: 1  Rows_examined: 1\nINSERT INTO ev VALUES (\047\n{"timestamp":"2026-01-01","error_severity": "high"}\n'; grep -m1 'statement: select 1' "$FX/pg17.csv"; printf '\047);\n'; } > "$TMP/injson-my.log"
+has "6. MySQL 慢日志的 SQL 里有 JSON 行和 CSV 行，照样按 MySQL 读" "mysql 格式）：共 1 条" "$(slow "$TMP/injson-my.log")"
+mkdir -p "$TMP/names"; for n in a.csv n=2.csv; do cp "$FX/pg17.csv" "$TMP/names/$n"; done; sed 's/duration: [0-9.]* ms  statement: select 1/duration: 99999.0 ms  statement: select 1/' "$FX/pg17.csv" > "$TMP/names/c.csv"
+one="$(slow "$FX/pg17.csv" | sed -n 's/.*共 \([0-9]*\) 条，.*/\1/p')"
+eq "6. 文件名带 = 时不漏读它和后面的文件" $((one * 3)) "$(cd "$TMP/names" && slow a.csv n=2.csv c.csv | sed -n 's/.*共 \([0-9]*\) 条，.*/\1/p')"
+r1="$(grep -m1 'statement: select 1' "$FX/pg17.csv")"; lost=0
+for ((c = 1; c < ${#r1}; c += 3)); do
+    printf '%s%s\n' "${r1:0:c}" "$r1" > "$TMP/glue.csv"; { echo "$r1"; cat "$TMP/glue.csv"; } > "$TMP/glue2.csv"
+    pgl "$TMP/glue2.csv" >/dev/null && lost=$((lost + 1))
+done
+eq "6. 上一条截断没换行、下一条接在后面：任何截断点都不会静默丢" 0 "$lost"
+{ printf '\357\273\277'; echo "$r1"; } > "$TMP/bom.csv"; eq "6. 带 BOM 的单条 csv" csv "$(pgl --kind "$TMP/bom.csv")"
+sed -E 's/^([0-9-]+ [0-9:.]+) UTC,/\1+00,/' "$FX/pg17.csv" > "$TMP/copy.csv"; eq "6. 从日志表导出的时间写法（+00）" "$(slow "$FX/pg17.csv")" "$(slow "$TMP/copy.csv")"
+echo "$r1" | cut -d, -f1-4,7- > "$TMP/cols.csv"; out="$(slow "$TMP/cols.csv")"; rc=$?; eq "6. 像 csvlog 但列对不上 → 1，不当文本读出乱表" "1 " "$rc $out"
+eq "6. 设了 CDPATH 也能跑" "$(slow "$FX/pg17.csv")" "$(cd "$SCRIPT_DIR" && CDPATH=".:$TMP" "$BASH_BIN" bin/pdlc-slowlog.sh "$FX/pg17.csv")"
+# 规整的 CSV 与 Python 标准解析器对照：几万行、大量双写引号的语句，要在几秒内读完
+python3 - "$TMP/big.csv" "$TMP/big.want" <<'PY'
+import sys
+b="\n".join("('a\"b%d', %d),"%(i,i) for i in range(60000))+"(1,2)"
+open(sys.argv[1],"w").write('2026-12-26 00:48:12.413 UTC,"u","d",9,"[local]",6b2f0ecb.41,1,"INSERT",2026-12-26 00:48:11 UTC,3/2,0,LOG,00000,"duration: 5.0 ms  statement: insert into t values '+b.replace('"','""')+'",,,,,,,,,"psql","client backend",,0\n')
+open(sys.argv[2],"w").write('2026-12-26 00:48:12.413 UTC [9] LOG:  duration: 5.0 ms  statement: insert into t values '+b.replace("\n","\n\t")+"\n")
+PY
+t0=$SECONDS; pgl "$TMP/big.csv" > "$TMP/conv"; t1=$((SECONDS - t0))
+eq "6. 上 MB 的多行语句还原正确" "$(cksum < "$TMP/big.want")" "$(cksum < "$TMP/conv")"
+if [ "$t1" -le 15 ]; then ok "6.   而且不慢"; else bad "6.   而且不慢" "用了 ${t1} 秒"; fi
 
 # 7 / 8. 字符串里的 /* 与块注释里的 --，按引号状态逐字扫描
 { mkhdr 1.0; printf "SELECT * FROM t WHERE a = '/*' AND b = 2 AND c = '*/';\n"; } > "$TMP/strcmt.log"
