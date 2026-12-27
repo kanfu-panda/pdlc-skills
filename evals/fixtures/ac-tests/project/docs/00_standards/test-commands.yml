@@ -1,0 +1,4 @@
+unit: "python3 -B -m unittest discover -s tests -t ."
+coverage: ""
+lint: ""
+e2e: ""

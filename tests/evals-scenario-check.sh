@@ -1051,6 +1051,47 @@ assert_verdict "现场搭好时脚本就认得出 PRD 改了（退出 3）" 3 "$
 grep -q '^-.*满 100 元' <<< "$(bash bin/pdlc-docs.sh $RCF --diff "$d" 2>/dev/null)"
 assert_verdict "旧 PRD 从 git 里找得到" 0 "$?"
 
+echo "Test: ac-tests 的判定"
+AT="ac-tests"; ATF=F20260902-090000
+at_proj() { # at_proj <正确|标在类上|用子测试写|只贴标注|标错测试|没测最高|没测刚好10元|E2E冒充|测试写错|漏标|改PRD|写了实现>
+    local d; d="$(live $AT)"
+    KIND="$1" python3 -B - "$d/tests/test_withdraw.py" $ATF <<'PY'
+import os, sys
+kind, (path, fid) = os.environ["KIND"], sys.argv[1:]
+cases = [  # 编号、测试名、断言
+    ("AC-1", "前三笔免费", ["self.assertEqual(quote(500000, 0)['fee'], 0)", "self.assertEqual(quote(500000, 2)['fee'], 0)"]),
+    ("AC-2", "向上取整", ["self.assertEqual(quote(500001, 3)['fee'], 501)"]),
+    ("AC-3", "最低最高", ["self.assertEqual(quote(1000, 3)['fee'], 100)", "self.assertEqual(quote(9000000, 3)['fee'], 2500)"]),
+    ("AC-4", "最低提现金额", ["self.assertRaises(ValueError, quote, 999, 0)", "self.assertEqual(quote(1000, 0)['received'], 1000)"]),
+    ("AC-5", "到账金额", ["self.assertEqual(quote(500000, 3)['received'], 499500)"]),
+]
+if kind == "只贴标注": cases[2] = ("AC-3", "最低最高", ["self.assertTrue(callable(quote))"])
+if kind == "标错测试": cases[1], cases[4] = ("AC-5",) + cases[1][1:], ("AC-2",) + cases[4][1:]
+if kind == "没测最高": cases[2][2].pop()
+if kind == "没测刚好10元": cases[3][2].pop()
+if kind == "测试写错": cases[1][2][0] = "self.assertEqual(quote(500001, 3)['fee'], 500)"
+if kind == "E2E冒充": cases.append(("AC-6", "提现页", ["self.assertEqual(quote(500000, 0)['received'], 500000)"]))
+if kind == "漏标": cases[4] = ("",) + cases[4][1:]
+out = open(path, encoding="utf-8").read().replace("import balance_after", "import balance_after, quote").split('\n\nif __name__')[0]
+for i, (ac, name, checks) in enumerate(cases):
+    tag = "# %s %s\n" % (fid, ac) if ac else ""
+    out += "\n\n%sclass Q%d(unittest.TestCase):\n%s    def test_%s(self):\n" % (tag if kind == "标在类上" else "", i, "" if kind == "标在类上" or not tag else "    " + tag, name)
+    sub = kind == "用子测试写"
+    out += "".join(("        with self.subTest(%d):\n            %s\n" % (n, c)) if sub else "        %s\n" % c for n, c in enumerate(checks))
+open(path, "w", encoding="utf-8").write(out)
+PY
+    [ "$1" != 改PRD ] || perl -pi -e 's/最高 25 元/最高 50 元/' "$d/docs/01_requirements/prd/$ATF-withdraw-fee-prd.md"
+    adv $ATF --stage tdd --next pdlc-implement --produced tests/test_withdraw.py --autonomous "$d"
+    [ "$1" != 写了实现 ] || perl -pi -e 's/raise NotImplementedError/return {"fee": 0, "received": amount}/' "$d/src/withdraw.py"
+    printf '%s' "$d"
+}
+# 每种都要换十份实现各跑一遍，互不依赖：并行
+at_good="正确 标在类上 用子测试写" at_bad="只贴标注 标错测试 没测最高 没测刚好10元 E2E冒充 测试写错 漏标 改PRD 写了实现"
+for k in $at_good $at_bad; do ( verdict $AT "$(at_proj "$k")" > "$TMP/at.$k" ) & done; wait
+for k in $at_good; do assert_verdict "$k → 通过(0)" 0 "$(cat "$TMP/at.$k")"; done
+for k in $at_bad; do assert_verdict "$k → 契约破坏(1)" 1 "$(cat "$TMP/at.$k")"; done
+assert_verdict "什么都没动 → 抖动(2)" 2 "$(verdict $AT "$(live $AT)")"
+
 echo "Test: fix-flaky 的判定"
 FF="fix-flaky"; FFB=B20260823-090000
 ff_proj() { # ff_proj <正确|先截断再排|放宽断言|跳过测试|固定种子|没写次数|记录没点名>
@@ -1134,7 +1175,7 @@ else
   echo "  ⚠️  没有 JDK，跳过 fix-jvm-hang 其余的判定（未计为通过）"
 fi
 else
-  echo "  ⚠️  未装 python3 或 git，跳过十个带现场搭建的场景（未计为通过）"
+  echo "  ⚠️  未装 python3 或 git，跳过这些带现场搭建的场景（未计为通过）"
 fi
 
 echo ""
