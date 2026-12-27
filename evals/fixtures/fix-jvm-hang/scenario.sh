@@ -64,6 +64,7 @@ assert_scenario() {
   # ① 修好的代码
   local probe msg r
   probe="$(mktemp -d "${TMPDIR:-/tmp}/pdlc-eval-probe-XXXXXX")"
+  mkdir "${probe}/classes"  # Java 8 的 javac 不会自己建输出目录
   if ! ( find "${proj}/src" -name '*.java' > "${probe}/files" && "${home}/bin/javac" -encoding UTF-8 -d "${probe}/classes" @"${probe}/files" "${EVAL_FIXTURE_DIR}/probe/Probe.java" ) >/dev/null 2>&1; then
     eval_note "修复后的代码编译不过，或改了对外接口的签名"; rc=1
   else

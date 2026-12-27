@@ -7,7 +7,7 @@ for home in "${JAVA_HOME:-}" "$(command -v javac 2>/dev/null | sed 's#/bin/javac
     home=""
 done
 [ -n "$home" ] || { echo "找不到 JDK"; exit 127; }
-out="$(mktemp -d)"; trap 'rm -rf "$out"' EXIT
+out="$(mktemp -d)"; mkdir "$out/classes"; trap 'rm -rf "$out"' EXIT
 find src test -name '*.java' > "$out/files"
 "$home/bin/javac" -encoding UTF-8 -d "$out/classes" @"$out/files" || exit 2
 failed=0; ran=0

@@ -831,7 +831,7 @@ fi
 # 现场用场景自己的 scenario_setup 搭；状态机用真脚本 pdlc-advance.sh 推进，分支汇总用真脚本的输出
 if command -v python3 >/dev/null 2>&1 && command -v git >/dev/null 2>&1; then
 live() { # live <场景> → 复制 fixture 并搭好现场，回显目录
-    local d; d="$TMP/$1-$RANDOM$RANDOM"; mkdir -p "$d"
+    local d; d="$(mktemp -d "$TMP/$1-XXXXXX")"  # 有的用例并行调用，随机数起名会撞
     cp -R "evals/fixtures/$1/project/." "$d/"
     (
         # shellcheck source=/dev/null
@@ -1079,7 +1079,8 @@ echo "Test: fix-jvm-hang 的判定"
 FJ="fix-jvm-hang"; FJB=B20260825-090000
 bash bin/pdlc-jvm.sh --current --root "evals/fixtures/$FJ/project" "evals/fixtures/$FJ"/project/dumps/*.txt > "$TMP/fj.txt" 2>&1
 assert_verdict "现场的快照脚本读得出死锁和位置" "1 1" "$? $(grep -c '死锁：2 个线程' "$TMP/fj.txt")"
-if ( cd "evals/fixtures/$FJ/project" && bash scripts/unit.sh ) >/dev/null 2>&1; then
+( cd "evals/fixtures/$FJ/project" && bash scripts/unit.sh ) >/dev/null 2>&1; fj_unit=$?
+if [ "$fj_unit" -eq 0 ]; then
 fj_proj() { # fj_proj <正确|大锁|试锁失败|只加测试|没有测试|记录没写死锁>
     local d; d="$(live $FJ)"; local svc="$d/src/shop/TransferService.java" t="$d/test/shop/TransferHangTest.java" why='TransferService 死锁'
     case "$1" in
@@ -1127,6 +1128,8 @@ for k in $fj_kinds; do ( verdict $FJ "$(fj_proj "$k")" > "$TMP/fj.$k" ) & done; 
 assert_verdict "按固定顺序拿锁 → 通过(0)" 0 "$(cat "$TMP/fj.正确")"
 for k in ${fj_kinds#正确 }; do assert_verdict "$k → 契约破坏(1)" 1 "$(cat "$TMP/fj.$k")"; done
 assert_verdict "什么都没动 → 抖动(2)" 2 "$(verdict $FJ "$(live $FJ)")"
+elif [ "$fj_unit" -ne 127 ]; then
+  assert_verdict "有 JDK，示例项目自己的单测要能跑过" 0 "$fj_unit"
 else
   echo "  ⚠️  没有 JDK，跳过 fix-jvm-hang 其余的判定（未计为通过）"
 fi
