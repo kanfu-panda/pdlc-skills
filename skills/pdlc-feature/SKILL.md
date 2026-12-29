@@ -179,7 +179,7 @@ terminal_state: feature_done
 
 本阶段的活自己再拆给几个子代理并行做时，派发的提示词里写明下面几条，每个子代理都要遵守：
 
-- **文件归属**：每个子代理能改哪些文件写清楚，互不重叠；公共文件（依赖清单、路由表、公共夹具）只由主会话改
+- **文件归属**：每个子代理能改哪些文件写清楚，互不重叠（任务清单里有「实现分工」的照它分）；公共文件（依赖清单、路由表、公共夹具）只由主会话改
 - **临时文件**：各自用 `mktemp -d` 建自己的临时目录，不共用固定路径；测试库、端口也各用各的
 - **删除**：只删自己建的、写得出完整路径的东西；不对变量、通配符或上级目录执行删除
 - **状态**：子代理不运行状态推进脚本，由主会话汇总、把全部测试跑一遍后再推进一次
@@ -234,7 +234,7 @@ terminal_state: feature_done
 - 描述含「基于 / 扩展 / 增强 X」→ 建议 `extends X`
 - 描述含「需要 / 依赖 X」→ 建议 `depends_on X`
 - 描述含「替代 / 重做 X」→ 建议 `supersedes X`
-- 命中后填入 PRD §6.1 关系表，并在阶段一结束时创建的状态机 `relations` 块写入。类型语义与方向性见本命令正文里的「Feature 关系链（6 种类型）」一节
+- 命中后填入 PRD §6.1 关系表，并在阶段一结束时创建的状态机 `relations` 块写入。写之前先读本 skill 目录下的 `references/relations.md`（六种类型的语义、方向、写在哪几处），没有关系就不用读
 - 无明显关系则跳过
 
 ---
@@ -294,8 +294,32 @@ PRD 创建后、任务拆解前，立即执行自审（轻量模式按「轻量�
    - 读取刚创建的 PRD，提取功能清单与验收标准
    - 为每条功能清单项生成任务条目，分配任务ID（格式：`T<功能ID的日期-时分秒>-<NN>-<type>`，前缀嵌入本功能ID的时分秒段，`NN` 为**本功能内**递增序号）
    - 创建任务文件：`docs/06_tasks/<功能ID>-<功能名>-tasks.md`
-   - 格式参考 `pdlc-task plan` 的输出规范（每条任务含 ID、标题、类型、状态 `⬜`、前置依赖）
-3. 在阶段报告中输出任务文件路径和任务总数
+   - 格式参考 `pdlc-task plan` 的输出规范（每条任务含 ID、标题、类型、状态 `⬜`），并按下面的「实现分工」写明每个任务改哪些文件、对应哪条验收标准、依赖谁
+3. 设计还没做，文件归属先按项目现有布局写；阶段二写完设计后，照设计把「实现分工」校正一遍
+4. 在阶段报告中输出任务文件路径和任务总数
+
+<!-- @include templates/prompts/task-split.md（已内联于下方，无需另读） -->
+## 实现分工：每个任务写清改哪儿、为哪条、等谁
+
+任务清单在「任务列表」后面加一节「实现分工」，每个 `feat` / `test` 任务一行（其它类型不写）：
+
+```markdown
+## 实现分工
+
+| 任务ID | 模块 | 改哪些文件 | 对应验收标准 | 依赖任务 |
+|--------|------|-----------|-------------|---------|
+| T20260406-093000-04-test | 用户 | tests/user/register_test.py（新建） | AC-1、AC-2 | - |
+| T20260406-093000-05-feat | 用户 | src/user/service.py、src/user/api.py（新建） | AC-1、AC-2 | T20260406-093000-04-test |
+```
+
+- **文件**：先看项目现有布局再填，写真实路径，还没有的标「（新建）」；定不到文件就写到目录并标「（待设计）」，不编文件名
+- **归属不重叠**：两个没有依赖关系的任务不改同一个文件。路由表、依赖清单、公共夹具这类大家都要碰的，归给一个任务，其它任务依赖它
+- **验收标准一条不漏**：照抄 PRD 的编号（没有编号就摘原文），每一条至少有一个 `feat` 任务和一个 `test` 任务对应；标了「人工验证」的只要有 `feat` 任务。
+  任务不对应任何一条的（重构、脚手架）写「-」，备注里写明为什么要做
+- **依赖**：写任务ID，不能成环；`feat` 依赖它的 `test`（测试先行）
+
+写完逐条核对上面四点，对不上的当场改。互不依赖、文件不重叠的任务可以分给不同的人或子代理；本命令只写清楚，不自动并行。
+<!-- @include-end templates/prompts/task-split.md -->
 
 ## 阶段一-C：PRD 文档评审（紧接任务拆解后自动执行）
 
@@ -366,6 +390,7 @@ PRD 创建后、任务拆解前，立即执行自审（轻量模式按「轻量�
 - **PRD 一致性**：PRD 中每条 P0/P1 功能是否有对应设计覆盖 — 遗漏的自动补充
 - **API 检查**：URL 规范、请求/响应完整、统一响应格式、分页参数、鉴权说明
 - **DB 检查**：主键、索引、审计字段（created_at/updated_at）、迁移 DDL
+- **任务清单**（有的话）：「实现分工」里的文件、依赖照设计校正，不再有「（待设计）」
 - **跨文档一致性**：API 响应字段与 DB 字段对应，查询参数有索引支撑
 - 修复后在设计文档末尾追加「自审记录」
 - 在 `docs/07_reviews/doc/` 下创建设计评审记录：`<功能ID>-<功能名>-design-doc-review.md`
@@ -510,7 +535,7 @@ PRD 没有编号的旧功能不核对，照常写测试。
 **什么时候分批**：本功能的任务清单（`docs/06_tasks/<功能ID>-*-tasks.md`）里有 **4 个及以上** `feat` 任务。
 少于 4 个、或没有任务清单 → 不分批，照下面的步骤一次做完，不写分批评审记录。
 
-**怎么分**：按任务清单的顺序，每 2～3 个 `feat` 任务一批，同一模块 / 同一接口的放在同一批。每批做完下面四步再开始下一批：
+**怎么分**：按任务清单的顺序，每 2～3 个 `feat` 任务一批，同一模块 / 同一接口的放在同一批；清单里有「实现分工」的，按它的模块和依赖排，被依赖的先做。每批做完下面四步再开始下一批：
 
 1. **实现这一批**，跑单测。只要这一批对应的测试转绿；后面批次的测试还是红的，正常
 2. **小评审这一批的改动**（只看这一批碰过的代码）：对照设计文档有没有漏掉或做偏；命名、错误处理、日志；
@@ -679,61 +704,6 @@ require them.
 
 功能描述: $ARGUMENTS
 
-<!-- @include templates/prompts/relations.md（已内联于下方，无需另读） -->
-## Feature 关系链（6 种类型）
-
-PDLC 用扁平 feature ID 空间。关系链在 5 个位置冗余表达，本文件是类型与语法的**单一真相源**。
-
-### 6 种关系类型
-
-| 类型 | 语义 | 方向性 | 示例 |
-|---|---|---|---|
-| `extends` | A 是 B 的增量增强 | 有向（A→B） | `user-auth-otp` extends `user-auth-phone` |
-| `depends_on` | A 需要 B 存在 | 有向（A→B） | `user-profile` depends_on `user-base` |
-| `supersedes` | A 替代 B（B 进入废弃/待机） | 有向（A→B） | `auth-v2` supersedes `auth-v1` |
-| `resolves` | A 修复缺陷 B | 有向（A→B） | `F20260603-090000` resolves `B20260520-110000` |
-| `conflicts_with` | A 与 B 互斥 | 对称 | `payment-stripe` conflicts_with `payment-paypal` |
-| `relates_to` | 弱耦合，应一起考虑 | 对称 | `password-policy` relates_to `otp-policy` |
-
-**有向 vs 对称**：
-- 有向类型（extends / depends_on / supersedes / resolves）只在源 feature 的关系块里存一条出边。
-- 对称类型（conflicts_with / relates_to）写入时**两端都要镜像**（A.conflicts_with 含 B 时，B.conflicts_with 也必须含 A）。
-
-### 表达位置 1：文档追溯头（pdlc-trace）
-
-在 PDLC-TRACE 头加一行（无关系时整行省略）：
-
-```
-<!-- 关系: extends=F20260510-100000; depends_on=F20260501-090000,F20260415-110000; resolves=B20260520-110000 -->
-```
-
-语法：`type=id` 对，多 id 用 `,` 分隔，多对用 `; ` 分隔。
-
-### 表达位置 2：状态机关系块（state JSON）
-
-即状态机文件里的 `relations` 块（六键对象，每键一个 ID 数组）。存**出边**；入边由 `/pdlc-relate rebuild` 派生到 `_relations.json`。**只写本功能自己的状态文件**——不要为了「双向」去改对方功能的 `relations`，那是别的功能的状态，改了会让它看起来又被动过。
-
-### 表达位置 3：反向索引 `_relations.json`（自动生成）
-
-`/pdlc-relate rebuild` 扫描所有 `<id>.json` 关系块 + 文档头，生成正向 edges + 预计算 inbound/outbound index。
-
-### 表达位置 4：全局图 `_graph.md`（自动生成）
-
-mermaid 可视化。边样式按类型区分：`supersedes` 虚线、`conflicts_with` 粗线、其余实线。
-
-### 表达位置 5：PRD §6.1 关系表
-
-见 PRD 文档的 §6.1「关系」一节。
-
-### 校验规则（`/pdlc-relate validate`）
-
-- 悬空引用：关系指向的 ID 不存在
-- 自引用：feature 关系到自己
-- 循环：`extends` / `depends_on` 链不允许成环
-- 矛盾对：同一目标同时 `supersedes` + `depends_on`
-- 对称一致性：`conflicts_with` / `relates_to` 两端必须互含
-<!-- @include-end templates/prompts/relations.md -->
-
 <!-- pdlc:meta 由 frontmatter 生成（adapters/sync_skills.py），勿手改 -->
 > **本命令的状态机取值**：串联多个阶段，阶段短名依次为 `requirements` → `design` → `tdd` → `impl` → `review`——每个阶段收尾各写一次 `history[]` 与 `last_phase_result`（`current_stage` 随之推进，`next_step` 写下一阶段的命令）；不写 `feature`。全部走完时下一跳 `pdlc-ship`（写进 `next_step`，交接时提示）。
 <!-- pdlc:meta-end -->
@@ -774,7 +744,7 @@ bash <本 skill 目录>/scripts/pdlc-advance.sh <功能ID> --stage <本阶段短
 |---|---|---|
 | `0` | 已推进 | 交接里引用 stdout 那行 JSON（`checks`、`current_stage`、`next_step`） |
 | `3` | 未推进：检查没过 / 红灯没验证 / 主动 block / tdd 写的测试被改 / PRD 或设计在下游做出来之后又改了、或整篇写了两遍 / 有验收标准没有测试对应 | 把 stdout 里的 `blocked_reason` 原样写进报告，按阻塞收尾。**不要为了让它推进去改测试或改检查命令**。原因里有「测试不稳定」的，脚本已经重跑核实过：不要自己再跑一遍碰运气，也不要因此去改业务代码，把点名的测试报给用户，交给 `/pdlc-fix` |
-| `2` | 脚本跑不了（参数错、缺 jq、状态文件损坏） | 参数错就改正重跑；缺 jq 才按下面的格式手写，并在报告里写明「状态机未经脚本写入」 |
+| `2` | 脚本跑不了（参数错、缺 jq、状态文件损坏） | 参数错就改正重跑；缺 jq 才手写：**先读本 skill 目录下的 `references/state-format.md`**，照里面的格式与「手写回退」一节写，并在报告里写明「状态机未经脚本写入」 |
 
 > 退出码 `3` 且原因是「tdd 阶段写的测试被改动」：实现阶段不改测试。测试是否真的写错了（与设计 / PRD 矛盾），**只有人能判断**：
 > - 交互模式：先把矛盾讲清楚、问人；人同意后再带 `--tests-changed "<理由>"` 重跑，理由记进 `auto_decisions`
@@ -788,121 +758,13 @@ bash <本 skill 目录>/scripts/pdlc-advance.sh <功能ID> --stage <本阶段短
 >
 > 项目开了 PDLC 护栏（`docs/00_standards/pdlc-hooks.yml`）时，用 Write / Edit 直接写状态文件会被拦下。
 
-### 状态文件格式（读状态时参考；只有脚本跑不了时才照它手写）
+### 读状态文件时要知道的
 
-```json
-{
-  "feature_id": "<F/B ID>",
-  "feature_name": "<kebab-case>",
-  "created_at": "<首次创建时间 ISO 8601>",
-  "current_stage": "<当前阶段名>",
-  "run_mode": "interactive | autonomous",
-  "history": [
-    {
-      "stage": "<阶段名>",
-      "started_at": "<ISO 8601；没记过就省略，不要补猜>",
-      "done_at": "<ISO 8601>",
-      "produced": ["<相对路径 1>", "<相对路径 2>"],
-      "checks": {},
-      "self_audit": { "passed": <N>, "failed": <N>, "manual": <N> },
-      "auto_decisions": [
-        { "point": "<autonomous 下自动前进的确认点>", "chose": "<所选默认>", "at": "<ISO 8601>" }
-      ]
-    }
-  ],
-  "last_phase_result": {
-    "stage": "<本次阶段名>",
-    "ok": true,
-    "advanced_to": "<推进到的下一阶段 | null>",
-    "checks": {},
-    "self_audit": { "failed": 0 },
-    "blocked_reason": null,
-    "run_mode": "interactive | autonomous",
-    "at": "<ISO 8601>"
-  },
-  "relations": {
-    "extends": [],
-    "depends_on": [],
-    "supersedes": [],
-    "resolves": [],
-    "conflicts_with": [],
-    "relates_to": [],
-    "_updated_at": "<ISO 8601 | 省略>"
-  },
-  "next_step": "<下一跳命令名，如 pdlc-design；若流程结束则为 null>"
-}
-```
-
-> ⛔ 示例里的 `"checks": {}` 是「本阶段没有命令可跑」的样子，**不是键名示范**——键名与取值见下方 §1。
-
-> **`relations` 块（RFC#6，Phase 1 可选，Phase 2 推荐）**：6 个 key 对应 6 种关系类型，各为 ID 数组，存**出边**。其中 `conflicts_with` / `relates_to` 是对称类型，两端都要写；其余四种有向，只写在源 feature 上。拿不准时用 `/pdlc-relate set` 写入，它会按规则校验。旧状态文件无此块时视为全空，向后兼容。入边由 `/pdlc-relate rebuild` 派生到 `_relations.json`，不在此块手维护。
-
-> ⛔ **写状态机的四条硬约束**——读侧（`/pdlc-status`、`/pdlc-retro`、`/pdlc-relate`）会逐条体检，
-> 违反的每一处都会出现在它们输出的最前面：
->
-> 1. **实例里不写 `terminal_state`**。skill frontmatter 的 `terminal_state:` 是「这个命令走完后应到达的终态名」，
->    不是状态字段。判终态只看 `current_stage` 是否以 `_done` 结尾。
-> 2. **`history[].stage` 写本命令的阶段短名**（见本命令正文里「本命令的状态机取值」）——`pdlc-implement` 写 `impl`，
->    不写 `implement` / `implementation`；`pdlc-prd` 写 `requirements`，不写 `prd`。
-> 3. **时间戳必须带时刻**：`created_at` / `done_at` / `at` 一律写完整 ISO 8601（如 `2026-07-28T10:40:00+08:00`）。
->    只写日期，同一天内的阶段耗时就全部算成 0——读侧只能记「不可测」。
-> 4. **`next_step` 只写命令名或 `null`**，不附说明文字（如「pdlc-ship（等评审通过）」）。
->    要说明原因，阻塞时写进 `last_phase_result.blocked_reason`。
-
-> ⛔ **`_done` 的含义是「已发布」，只由 `/pdlc-ship`（写 `ship_done`）与 `/pdlc-deploy`（写 `deploy_done`）写入。**
-> 其它命令的 `current_stage` 一律写本命令的阶段短名，走完整条链路的编排命令（`/pdlc-feature`）也一样——
-> 它收尾时 `current_stage` 是最后一个阶段的短名，`next_step` 是 `pdlc-ship`。
->
-> - 「评审通过、等待发布」就是 `current_stage` 为 `review` 且 `next_step` 为 `pdlc-ship`（`/pdlc-e2e` 在评审之前，它的下一跳是 `pdlc-review`）。
->   循环相关文档里说的 `review_done` 指的就是这个状态，**不是**要写进 `current_stage` 的值。
-> - 为什么：读侧判「已抵达终态」只看 `current_stage` 是否以 `_done` 结尾。评审通过就写 `_done`，
->   `/pdlc-ship` 就分不清哪些功能已经发布过，发布说明会重复或漏收。
-> - 旧版本写入的 `feature_done` / `fix_done` / `review_done` 分不清是否已发布，`/pdlc-ship` 会列出来请人确认。
-
-### 手写回退（仅脚本退出码 2 且无法修正时）
-
-1. **文件不存在** → 创建文件，写入初始结构（`history` 为含当前阶段的数组）
-2. **文件存在** → 读取 JSON，追加当前阶段到 `history`，更新 `current_stage` 和 `next_step`
-3. **写回文件**：用 `jq` 或等效工具保持格式化
-4. **写完体检**：运行 `bash <本 skill 目录>/scripts/pdlc-state-lint.sh <项目根>`，属于本功能状态文件的偏差当场改正。退出码 `2`（缺 jq 等）= 没体检，报告里写明「未体检」，不得当作通过。
-
-⚠️ 若更新失败（文件损坏/权限问题），必须中止命令并在最终报告中报错。状态机不可跳过。
-
-### `last_phase_result`（机器可读阶段结果；脚本按下面的规则写，手写回退时照做）
-
-顶层 `last_phase_result` 是循环判停的**唯一真源**，外层只需 `jq '.last_phase_result.ok'` 即可决定 继续 / 停止 / 交还人类。规则：
-
-1. **`checks` 只放真跑命令的退出码结果**（`scripts/pdlc-checks.sh` 的 stdout 原样），键名只能是 `tests_pass` / `coverage_pass` /
-   `lint_clean` / `e2e_pass` / `perf_pass` / `migration_safe`（tdd 段 `red_verified`），值只能是布尔或 `null`（无法判定）。不照抄 `test-commands.yml` 的 `unit` / `lint`，
-   不写 `"4 passed, 1 failed"` 这类摘要。没有检查可跑的阶段（文档类阶段、项目无 `test-commands.yml`）→ `checks: {}`，
-   绝不因为「本阶段成功」就填 `true`——schema 示例里 `checks` 是空的，正是这个意思。
-   推进成功时，同一份 `checks` 也记进本阶段那条 `history`：`last_phase_result` 到下一阶段就被覆盖，复盘看各阶段当时的结果读 `history[].checks`。
-2. **`self_audit` 单列**：只放自检未通过数，**仅供参考，不作循环判停依据**。
-3. **`ok` 的定义**：没有命中 `blocked_reason`，且 tdd 段 `red_verified` 为 `true`、其它阶段没有任何检查为 `false`（`null` 不拦）→ `true`；否则 `false`。
-4. **命名空间**：`advanced_to` = **下一阶段的短名**，**不是命令名、也不是本阶段的 `current_stage`**。三者关系：`stage`=本阶段短名、`current_stage`=本阶段完成后的当前短名、`advanced_to`=下一阶段短名、`next_step`=下一跳命令名。
-
-   ⛔ **短名不是「命令名去掉 `pdlc-` 前缀」**——`pdlc-implement` 的短名是 **`impl`**，不是 `implement`。别推导，查下表：
-
-<!-- stage-map:start -->
-   | `next_step`（下一跳命令名） | `advanced_to`（下一阶段短名） |
-   |---|---|
-   | `pdlc-tdd` | `tdd` |
-   | `pdlc-implement` | `impl` |
-   | `pdlc-review` | `review` |
-   | `pdlc-design` | `design` |
-   | `pdlc-ship` | `ship` |
-   | `pdlc-deploy` | `deploy` |
-<!-- stage-map:end -->
-
-   `next_step` 为 `null`（终态或无后续）时 `advanced_to` 也是 `null`。
-
-   > 📌 **本表是唯一真源，且是被断言钉住的**：每行的短名必须等于该 skill 自己 frontmatter
-   > 里声明的 `stage:`，且任何 skill 的非 `null` `next_step` 都必须在表里有行——两个方向
-   > 都由 `tests/frontmatter-check.sh` 检查，所以表不会和实现各自漂移。
-   >
-   > 写错短名的后果与键名写错同类：消费方按契约名匹配，认不出就当没这个阶段。
-5. **推进一致**：`ok=true` 时本阶段必须真的推进了 `current_stage`（与第 6 条 IRON LAW 呼应）；到达终态或无后续时 `advanced_to=null`。`ok=false`（含 blocked）时 `current_stage` 不变、`advanced_to=null`、`blocked_reason` 写明原因。
-6. **`run_mode`**：镜像本次调用是否带 `--autonomous`（带了写 `autonomous`，没带写 `interactive`）。
+- `last_phase_result` 是上一步的结果：`ok` 为 `false` 就是没推进，原因在 `blocked_reason`；`checks` 只来自真跑命令的退出码，`null` 是无法判定，`{}` 是这一阶段没有命令可跑
+- ⛔ **`_done` 的含义是「已发布」，只由 `/pdlc-ship`（写 `ship_done`）与 `/pdlc-deploy`（写 `deploy_done`）写入。** 其它命令的 `current_stage` 一律是阶段短名；
+  「评审通过、等待发布」是 `current_stage` 为 `review` 且 `next_step` 为 `pdlc-ship`
+- 阶段短名不是命令名去掉 `pdlc-`：`pdlc-implement` 是 `impl`，`pdlc-prd` 是 `requirements`
+- 其余字段的含义、手写时的格式：读本 skill 目录下的 `references/state-format.md`
 <!-- @include-end templates/prompts/state-update.md -->
 <!-- @include templates/prompts/handoff.md（已内联于下方，无需另读） -->
 ## 段四：交接（Handoff）

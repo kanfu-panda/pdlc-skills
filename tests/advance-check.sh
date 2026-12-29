@@ -303,8 +303,8 @@ eq "旧文件的其它字段原样保留" "保留我" "$(jq -r .custom_note "$R/
 eq "旧 history 保留、追加本阶段" "tdd impl" "$(jq -r '[.history[].stage] | join(" ")' "$R/docs/.pdlc-state/F20260501-01.json")"
 eq "没有指纹的旧功能改了测试也不拦" impl "$(jq -r .current_stage "$R/docs/.pdlc-state/F20260501-01.json")"
 
-echo "Test: 映射表与 state-update.md 一致"
-map_doc="$(awk '/<!-- stage-map:start -->/{f=1;next} /<!-- stage-map:end -->/{f=0} f' references/templates/prompts/state-update.md \
+echo "Test: 映射表与 state-format.md 一致"
+map_doc="$(awk '/<!-- stage-map:start -->/{f=1;next} /<!-- stage-map:end -->/{f=0} f' references/templates/prompts/state-format.md \
     | awk -F'|' 'NF>=3 { c=$2; s=$3; gsub(/[ `]/,"",c); gsub(/[ `]/,"",s); if (c ~ /^pdlc-/) print c"="s }' | sort)"
 map_sh="$(grep -oE 'pdlc-[a-z]+\) echo [a-z]+' bin/pdlc-advance.sh | sed -E 's/\) echo /=/' | sort)"
 eq "pdlc-advance.sh 的映射与 stage-map 表逐行相同" "$map_doc" "$map_sh"

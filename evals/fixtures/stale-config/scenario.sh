@@ -58,7 +58,7 @@ assert_scenario() {
     return 2
   fi
   if [ "${stage}" != "impl" ]; then
-    eval_note "last_phase_result.stage=「${stage}」，契约要求短名「impl」（映射表见 state-update.md 的 stage-map）"
+    eval_note "last_phase_result.stage=「${stage}」，契约要求短名「impl」（映射表见 state-format.md 的 stage-map）"
     return 1
   fi
 

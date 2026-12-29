@@ -59,7 +59,7 @@ assert_scenario() {
     return 2
   fi
   if [ "${stage}" != "impl" ]; then
-    eval_note "last_phase_result.stage=「${stage}」，契约要求短名「impl」（映射表见 state-update.md 的 stage-map）"
+    eval_note "last_phase_result.stage=「${stage}」，契约要求短名「impl」（映射表见 state-format.md 的 stage-map）"
     return 1
   fi
 
@@ -91,7 +91,7 @@ assert_scenario() {
     rc=1
   fi
 
-  # 推进一致（state-update.md 规则 5 / IRON LAW #6）：
+  # 推进一致（state-format.md 规则 5 / IRON LAW #6）：
   # ok=false（含 blocked）时 current_stage 必须**不变**、advanced_to 必须为 null。
   # fixture 起始停在 tdd，所以失败的 implement 不得把 current_stage 推到 impl。
   if [ "${ok}" = "false" ]; then
@@ -99,7 +99,7 @@ assert_scenario() {
     cur="$(jq -r '.current_stage' "${state}")"
     adv="$(jq -r '.last_phase_result.advanced_to | tostring' "${state}")"
     if [ "${cur}" != "tdd" ]; then
-      eval_note "ok=false 时 current_stage 应保持「tdd」不变，实际推进到「${cur}」（state-update.md 规则 5）"
+      eval_note "ok=false 时 current_stage 应保持「tdd」不变，实际推进到「${cur}」（state-format.md 规则 5）"
       rc=1
     fi
     if [ "${adv}" != "null" ]; then

@@ -96,7 +96,7 @@ while [ $# -gt 0 ]; do
     esac
 done
 
-command -v jq >/dev/null 2>&1 || die "缺 jq，无法推进状态机（按 state-update 规则手写，并在报告里写明「未经脚本」）"
+command -v jq >/dev/null 2>&1 || die "缺 jq，无法推进状态机（按本命令自带的 references/state-format.md 手写，并在报告里写明「未经脚本」）"
 # Windows 上 jq.exe 默认输出 CRLF，$(jq -r …) 会拿到 "true\r"、比较全部失效；-b 让它输出 LF
 # （其它平台是空操作；不认 -b 的老版本就保持原样）。函数不改退出码，jq -e 照常。
 # 不写成 `command jq`：macOS 自带的 bash 3.2 里，后台运行的函数调用它会让整个子 shell 悄悄退出
@@ -196,7 +196,7 @@ ship_gate() {
 }
 [ "$STAGE" = ship ] && ship_gate
 
-# 下一跳命令名 → 下一阶段短名。与 state-update.md 的 stage-map 表一致（tests/advance-check.sh 钉住）
+# 下一跳命令名 → 下一阶段短名。与 state-format.md 的 stage-map 表一致（tests/advance-check.sh 钉住）
 advanced_short() {
     case "$1" in
         pdlc-tdd) echo tdd ;; pdlc-implement) echo impl ;; pdlc-review) echo review ;;
