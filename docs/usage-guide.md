@@ -260,11 +260,11 @@ pdlc-skills 是 Claude Code plugin，**39 个阶段都是独立斜杠命令**，
 
 | 斜杠命令 | 用途 | 下一阶段 |
 |---|---|---|
-| `/pdlc-prd` | 创建 PRD | `/pdlc-design` |
+| `/pdlc-prd` | 创建 PRD；需求太大（功能超过 8 个或验收标准估计超过 20 条）时先建议分批 | `/pdlc-design` |
 | `/pdlc-design` | 技术设计（API/DB/架构/UI 按需；有技术取舍时先比较 2～3 个方案再选） | `/pdlc-tdd` |
 | `/pdlc-tdd` | 测试先行（红灯） | `/pdlc-implement` |
 | `/pdlc-implement` | 按设计 + 测试实现代码（绿灯）；任务清单里 4 个以上 feat 任务时按批实现，每批小评审 | `/pdlc-review` |
-| `/pdlc-review` | 代码 + 文档评审 + 自动修复（与项目类型不符的检查项标「不适用」，不据此改代码） | `/pdlc-ship` |
+| `/pdlc-review` | 代码 + 文档评审 + 自动修复（与项目类型不符的检查项标「不适用」，不据此改代码）；可以在功能ID后面给提交范围或文件清单，只评这些改动 | `/pdlc-ship` |
 | `/pdlc-e2e` | 端到端测试 | `/pdlc-review` |
 | `/pdlc-refactor` | 代码重构（外部行为不变） | `/pdlc-review` |
 | `/pdlc-ship` | 发布评审通过的功能（测试 → bump → CHANGELOG → 发布说明草稿 → tag；草稿可直接作 PR 描述；默认不动 CI 配置） | `/pdlc-deploy` |

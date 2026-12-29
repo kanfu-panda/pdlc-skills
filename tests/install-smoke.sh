@@ -104,7 +104,7 @@ template_count=$(find references/templates -maxdepth 1 -name '*-template.md' | w
 assert_eq "14 user-facing templates"                   "14"  "$template_count"
 
 prompt_count=$(find references/templates/prompts -name '*.md' | wc -l | tr -d ' ')
-assert_eq "32 shared prompt fragments"                 "32"  "$prompt_count"
+assert_eq "35 shared prompt fragments"                 "35"  "$prompt_count"
 
 for f in iron-law handoff feature-id defect-id pdlc-trace self-audit state-update state-read loop-prevention output-language relations noninteractive test-location check-commands layout-detect artifact-lookup iron-law-tool clarify; do
     assert_exists "references/templates/prompts/$f.md exists" "references/templates/prompts/$f.md"
@@ -953,7 +953,7 @@ done
 echo "Test: 接口兼容与调用可靠性"
 b="$(cat skills/pdlc-review/SKILL.md)"
 # 三份长清单用到才读：正文写明什么时候必须读，文件随 skill 带着
-for r in api-compat call-reliability doc-review; do
+for r in api-compat call-reliability submit-and-upload doc-review; do
   assert_contains "评审正文指向 ${r}" "\`references/${r}.md\`" "$b"
   assert_exists "评审带着 ${r}" "skills/pdlc-review/references/${r}.md"
 done
@@ -1018,6 +1018,64 @@ for f in A.java application.yml a.py a.go a.rs a.ts b.jsx; do
 done
 assert_eq "样本里每一行都被某条搜法找到" "" "$missed"
 assert_eq "prefetch( 不当成 fetch(" "" "$(grep -F 'none.ts' "$hits" || true)"
+rm -rf "$rel" "$hits"
+}
+
+# 真实项目用下来补的几条约定：需求太大先建议分批、并行子代理各用各的临时目录、补设计先比对、评审先定范围、
+# 提交与上传的检查清单
+# shellcheck disable=SC2016  # 反引号和 $ 是要匹配的字面文本
+{
+echo "Test: 真实项目反馈补的约定"
+for s in pdlc-prd pdlc-feature; do
+  b="$(cat "skills/$s/SKILL.md")"
+  assert_contains "$s 内联分批建议" '<!-- @include templates/prompts/split-prd.md' "$b"
+  assert_contains "$s 分批有明确的数量线" '功能超过 8 个，或验收标准估计超过 20 条' "$b"
+  assert_contains "$s 自主模式不擅自砍需求" '**不自己砍范围**' "$b"
+done
+for s in pdlc-feature pdlc-tdd pdlc-implement; do
+  b="$(cat "skills/$s/SKILL.md")"
+  assert_contains "$s 内联并行子代理约定" '<!-- @include templates/prompts/parallel-agents.md' "$b"
+  assert_contains "$s 不对变量或上级目录执行删除" '不对变量、通配符或上级目录执行删除' "$b"
+  assert_contains "$s 补设计前先比对" '先搜本功能已有的设计文档（含 `ui-ux/`）和已写的测试' "$b"
+done
+assert_contains "派给子代理的提示词里也写了临时目录" '临时文件放自己用 mktemp -d 建的目录' "$(cat skills/pdlc-feature/SKILL.md)"
+b="$(cat skills/pdlc-review/SKILL.md)"
+assert_contains "评审先定范围" '**先定评审范围**' "$b"
+assert_contains "范围外的改动不修" '不属于本功能的改动不评、不修' "$b"
+assert_contains "先跑检查再写报告" '**先跑检查，再写报告**' "$b"
+assert_contains "评审的 --produced 只列评审报告" '`--produced` 只列评审报告' "$b"
+assert_contains "feature 的评审阶段也先定范围" '**先定评审范围**' "$(cat skills/pdlc-feature/SKILL.md)"
+assert_contains "feature 的评审阶段也查提交与上传" '**提交与上传**' "$(cat skills/pdlc-feature/SKILL.md)"
+b="$(cat references/templates/prompts/state-update.md)"
+assert_contains "只加强断言走新增文件" '只是想把断言改严' "$b"
+assert_contains "推进后才改措辞不用重跑上一步" '不用重跑刚才那一步' "$b"
+assert_contains "界面文字有位置" '<功能名>-copy.md' "$(cat skills/pdlc-ui-design/SKILL.md)"
+b="$(cat skills/pdlc-review/references/submit-and-upload.md 2>/dev/null || true)"
+assert_contains "没得到答复不等于失败" '没得到答复**不等于失败**' "$b"
+assert_contains "提交中关弹窗" '提交中关闭弹窗' "$b"
+assert_contains "解码后内存按像素算" '宽 × 高 × 4' "$b"
+assert_contains "登录检查在读请求体之前" '先验登录和权限，再读请求体' "$b"
+rel="$(mktemp -d)"
+printf '%s\n' '@PostMapping("/a") R up(MultipartFile f)' 'BufferedImage i = ImageIO.read(in);' 'ZipInputStream z = new ZipInputStream(in);' 'Workbook w = new XSSFWorkbook(in);' > "$rel/A.java"
+printf '%s\n' 'async def up(f: UploadFile):' 'f = request.FILES["f"]' 'im = Image.open(f)' 'z = zipfile.ZipFile(f)' 'f = request.files["f"]' > "$rel/a.py"
+printf '%s\n' 'r.ParseMultipartForm(32 << 20)' 'f, h, err := r.FormFile("f")' 'fh, err := c.FormFile("f")' 'img, _, err := image.Decode(f)' 'b, err := io.ReadAll(r.Body)' 'zr, err := zip.NewReader(f, n)' > "$rel/a.go"
+printf '%s\n' 'async fn up(mut m: Multipart) {' 'let i = image::load_from_memory(&b)?;' > "$rel/a.rs"
+printf '%s\n' 'const up = multer({ dest })' 'await sharp(buf).resize(1)' 'const z = await JSZip.loadAsync(b)' > "$rel/a.ts"
+printf '%s\n' '<form @submit.prevent="save">' '<el-dialog v-model="open">' '<Modal open={open} onCancel={close}>' '<form onSubmit={save}>' > "$rel/a.vue"
+hits="$rel.hits"; : > "$hits"; silent=""; n=0
+while IFS= read -r cmd; do
+  n=$((n + 1))
+  out="$(cd "$rel" && eval "${cmd//<目录>/.}" 2>&1)" || true
+  [ -n "$out" ] || silent="$silent|$cmd"
+  printf '%s\n' "$out" >> "$hits"
+done < <(grep '^grep ' references/templates/prompts/submit-and-upload.md 2>/dev/null)
+assert_eq "提交与上传清单有 2 条搜法" "2" "$n"
+assert_eq "提交与上传：每条搜法都有命中" "" "$silent"
+missed=""
+for f in "$rel"/*; do
+  while IFS= read -r line; do grep -qF -- "$line" "$hits" || missed="$missed|$line"; done < "$f"
+done
+assert_eq "提交与上传：样本里每一行都被找到" "" "$missed"
 rm -rf "$rel" "$hits"
 }
 
