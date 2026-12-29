@@ -196,7 +196,7 @@ done
 #   ② 任何 skill 的非 null next_step，都必须在表里有一行（防止新增阶段时表腐烂）
 echo ""
 echo "Check: 阶段短名映射表（advanced_to）"
-MAP_FILE="references/templates/prompts/state-update.md"
+MAP_FILE="references/templates/prompts/state-format.md"
 
 stage_map() { # → 每行「<命令名> <短名>」
     awk '/<!-- stage-map:start -->/{f=1;next} /<!-- stage-map:end -->/{f=0} f' "$MAP_FILE" 2>/dev/null \

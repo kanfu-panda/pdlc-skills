@@ -104,7 +104,7 @@ template_count=$(find references/templates -maxdepth 1 -name '*-template.md' | w
 assert_eq "14 user-facing templates"                   "14"  "$template_count"
 
 prompt_count=$(find references/templates/prompts -name '*.md' | wc -l | tr -d ' ')
-assert_eq "35 shared prompt fragments"                 "35"  "$prompt_count"
+assert_eq "37 shared prompt fragments"                 "37"  "$prompt_count"
 
 for f in iron-law handoff feature-id defect-id pdlc-trace self-audit state-update state-read loop-prevention output-language relations noninteractive test-location check-commands layout-detect artifact-lookup iron-law-tool clarify; do
     assert_exists "references/templates/prompts/$f.md exists" "references/templates/prompts/$f.md"
@@ -116,7 +116,7 @@ assert_exists "docs/GLOSSARY.md exists" "docs/GLOSSARY.md"
 assert_exists "architecture-overview template exists" "references/templates/architecture-overview-template.md"
 assert_exists "glossary template exists" "references/templates/glossary-template.md"
 assert_contains "pdlc-standard declares artifact_type: surface" "artifact_type: surface" "$(cat skills/pdlc-standard/SKILL.md)"
-assert_contains "state-update schema includes relations block" '"relations"' "$(cat references/templates/prompts/state-update.md)"
+assert_contains "state-format schema includes relations block" '"relations"' "$(cat references/templates/prompts/state-format.md)"
 assert_contains "pdlc-trace header includes relations line" '关系:' "$(cat references/templates/prompts/pdlc-trace.md)"
 assert_eq "pdlc-arch dropped legacy 07_reviews/design path" "0" "$(grep -c '07_reviews/design' skills/pdlc-arch/SKILL.md || true)"
 
@@ -1049,6 +1049,18 @@ assert_contains "feature 的评审阶段也查提交与上传" '**提交与上�
 b="$(cat references/templates/prompts/state-update.md)"
 assert_contains "只加强断言走新增文件" '只是想把断言改严' "$b"
 assert_contains "推进后才改措辞不用重跑上一步" '不用重跑刚才那一步' "$b"
+# 状态文件格式按需读：正文写明什么时候读，11 个命令都带着；常用的几条仍在正文
+assert_contains "脚本跑不了时先读格式文件再手写" '缺 jq 才手写：**先读本 skill 目录下的 `references/state-format.md`**' "$b"
+refute_contains "正文不再带整份状态文件格式" '"feature_name": "<kebab-case>"' "$b"
+n=0; for f in skills/*/SKILL.md; do if grep -q '@include templates/prompts/state-update.md' "$f" && [ -f "${f%SKILL.md}references/state-format.md" ]; then n=$((n + 1)); fi; done
+assert_eq "11 个写状态的命令都带着格式文件" 11 "$n"
+sf="$(cat references/templates/prompts/state-format.md)"
+for k in '## 手写回退' '`history[].stage` 写本命令的阶段短名' '时间戳必须带时刻' '推进一致' 'scripts/pdlc-state-lint.sh'; do assert_contains "格式文件保留：$k" "$k" "$sf"; done
+for c in prd feature; do assert_contains "$c 有关系时才读关系说明" '先读本 skill 目录下的 `references/relations.md`' "$(cat skills/pdlc-$c/SKILL.md)"; done
+# 任务清单写清实现分工
+for c in task feature; do assert_contains "$c 的任务清单带实现分工" '| 任务ID | 模块 | 改哪些文件 | 对应验收标准 | 依赖任务 |' "$(cat skills/pdlc-$c/SKILL.md)"; done
+assert_contains "task 重跑 plan 不丢原有状态" '保留原有任务的ID、状态和备注' "$(cat skills/pdlc-task/SKILL.md)"
+assert_contains "feature 设计后校正实现分工" '照设计把「实现分工」校正一遍' "$(cat skills/pdlc-feature/SKILL.md)"
 assert_contains "界面文字有位置" '<功能名>-copy.md' "$(cat skills/pdlc-ui-design/SKILL.md)"
 b="$(cat skills/pdlc-review/references/submit-and-upload.md 2>/dev/null || true)"
 assert_contains "没得到答复不等于失败" '没得到答复**不等于失败**' "$b"

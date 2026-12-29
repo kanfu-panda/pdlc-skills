@@ -45,7 +45,7 @@ Reusable instruction blocks are authored once under `references/templates/prompt
 - `iron-law.md` — the six non-negotiable gates (the sixth, *state-must-advance*, added in v1.2).
 - `iron-law-tool.md` — the three gates that apply to commands which don't write stage state (Layer 3 tools, `pdlc-task`, `pdlc-retro`): files on disk, self-check, one repair pass. The full six would demand history entries and stage advances these commands can't make.
 - `pdlc-trace.md` — the document traceability header.
-- `state-update.md` — the per-feature state machine schema + update flow (incl. the v1.2 `last_phase_result`).
+- `state-update.md` — how a stage advances the per-feature state machine (script usage, exit codes). The file schema, the `last_phase_result` rules and the hand-written fallback live in `state-format.md`, which the 11 state-writing skills ship as `references/state-format.md` and read only when needed.
 - `state-read.md` — the reader-side contract for `pdlc-status` / `pdlc-retro` / `pdlc-relate`: run the deterministic contract check (`bin/pdlc-state-lint.sh`, shipped inside each reading skill as `scripts/pdlc-state-lint.sh`; read-only, three-state exit code) before computing anything, surface every deviation at the **top** of the output, and judge "terminal" solely by `current_stage` ending in `_done` — never by `terminal_state`, which is a skill-frontmatter *target*, not a state fact.
 - `self-audit.md` / `loop-prevention.md` / `handoff.md` — the four-phase skeleton.
 - `feature-id.md` / `defect-id.md` — ID allocation.
