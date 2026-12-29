@@ -57,6 +57,32 @@ eq "循环驱动：done" "done" "$(nxt "$P")"
 adv "$P" --stage ship --next pdlc-deploy --done; eq "发版 → 0" 0 "$rc"
 echo 改 >> "$P/$PRD"; eq "已发布的功能，文档再改也不管" "done" "$(nxt "$P")"
 
+echo "Test: 同一份文档正文写了两遍"
+HD='<!-- PDLC-TRACE -->'
+dup() {  # dup <说明> <内容> <期望退出码> [提示里要有]
+    mk requirements; printf '%b' "$2" > "$P/$API"
+    adv "$P" --stage design --next pdlc-tdd --produced "$API"; eq "$1" "$3" "$rc"
+    [ -z "${4:-}" ] || has "  说清楚" "$4" "$(cat "$TMP/err")$OUT"
+}
+dup "两个追溯头 → 不推进" "$HD\n# 接口\nx\n$HD\n# 接口\nx\n" 3 "有 2 个追溯头"
+eq "  状态没动" requirements "$(st "$P" .current_stage)"
+has "  点名文件" "$API" "$(st "$P" .last_phase_result.blocked_reason)"
+dup "CRLF、行尾空格也认" "$HD \r\n# a\r\n$HD\r\n# a\r\n" 3 "有 2 个追溯头"
+dup "一个追溯头 → 推进" "$HD\n# 接口\nx\n" 0
+[ -s "$TMP/err" ] && grep -q '出现' "$TMP/err" && bad "  不该有提示" "$(cat "$TMP/err")" || ok "  没有提示"
+dup "代码块里的示例不算" "$HD\n# 接口\n\140\140\140\n$HD\n# 接口\n\140\140\140\n" 0
+dup "代码块没收尾，后面又写了一遍 → 照样认得出" "$HD\n# a\n\140\140\140\nx\n$HD\n# a\n" 3 "有 2 个追溯头"
+dup "行首是行内代码，不是代码块开头" "$HD\n# a\n\140\140\140x\140\140\140 是行内写法\n\140\140\140\n$HD\n# a\n\140\140\140\n" 0
+dup "HTML 注释里留着的不算" "$HD\n# a\n<!--\n$HD\n# a\n-->\n" 0
+dup "注释没收尾，后面又写了一遍 → 照样认得出" "$HD\n# a\n<!-- 没写完\n# b\n$HD\n# a\n" 3 "有 2 个追溯头"
+dup "一级标题重复 → 只提醒" "# 接口\nx\n# 接口\nx\n" 0 "一级标题「接口」出现 2 次"
+dup "标题里有 | 和反引号" "# a | \140b\140\n# a | \140b\140\n" 0 "出现 2 次"
+dup "不同的一级标题 → 不提醒" "# 接口\n# 数据\n" 0
+grep -q '出现' "$TMP/err" && bad "  不该有提示" "$(cat "$TMP/err")" || ok "  没有提示"
+mk design; printf '%s\n# a\n%s\n# a\n' "$HD" "$HD" > "$P/$API"; echo 1 > "$P/.unit_rc"
+adv "$P" --stage tdd --next pdlc-implement --produced tests/test_a.sh
+eq "写文档之外的阶段不因为它拦（早就有的旧文档）" 0 "$rc"
+
 echo "Test: 拦不拦（阶段 × 改了哪份）"
 mk requirements; echo 改 >> "$P/$PRD"
 chk "$P"; eq "设计还没做，PRD 改了 → 不拦" 0 "$rc"; eq "  但看得出改过" 1 "$(jq '.changed | length' <<< "$OUT")"

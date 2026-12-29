@@ -163,6 +163,22 @@ key_of() {
     esac
 }
 
+# 红灯成立之后，说一句失败的测试有没有执行到断言。只是提醒，不改 red_verified：被测的函数还不存在时，报错本来就是正常的
+red_reach() {
+    local r un tot
+    [ -f "$SELF_DIR/pdlc-flaky.sh" ] || return 0
+    r="$(bash "$SELF_DIR/pdlc-flaky.sh" --reach "$1" 2>/dev/null)"
+    case "$r" in
+        "") echo "  读不出失败有没有执行到断言，自己看一眼失败原因是不是「还没实现」" >&2; return 0 ;;
+        compile) echo "⚠️ 有测试编译没过，没跑起来：红灯只说明还没写实现，看不出测试写得对不对。先写空壳实现让它编译得过，再看一次红灯" >&2; return 0 ;;
+    esac
+    un="${r%%"$(printf '\t')"*}"; tot="${r##*"$(printf '\t')"}"
+    [ "$un" != 0 ] || return 0
+    if [ $((un * 2)) -ge "$tot" ]; then
+        echo "⚠️ ${tot} 条失败里有 ${un} 条没执行到断言（渲染、夹具、导入时就报错）：红灯成立，但看不出这些测试写得对不对。按 tdd 的说明先核实测试本身能通过，再推进" >&2
+    else echo "  ${tot} 条失败里有 ${un} 条没执行到断言，看一眼是「还没实现」还是测试自己写错了" >&2; fi
+}
+
 # 没过之后原样重跑，核实是不是时好时坏。只往 stderr 和 --flaky-out 写，不改 checks 的值
 UNIT_KEYS=""      # unit 已核实过时，它失败过的测试名所在的目录
 recheck() {
@@ -295,6 +311,7 @@ for item in $ITEMS; do
             fi
             echo "· ${item}: \`${cmd}\` → exit ${rc} → ${key}=${val}（完整输出：${log}）" >&2
             tail -n 15 "$log" | LC_ALL=C sed 's/^/    │ /' >&2
+            [ "$RED" = 0 ] || [ "$val" != true ] || red_reach "$log"
             # 被信号杀掉的（超时、内存不够、人按了 Ctrl-C）不重跑
             if [ "$val" = false ] && [ "$RED" = 0 ]; then
                 case "$item" in unit|coverage|e2e)

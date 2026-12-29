@@ -4,7 +4,7 @@
 # 用法：bash pdlc-flaky.sh --repeat <次数> --cmd "<测试命令>" [项目根目录]   把同一条命令连跑 N 次，数失败几次、点名哪几条测试
 #       bash pdlc-flaky.sh --history [--since YYYY-MM-DD] [项目根目录]      汇总状态文件里记过的不稳定测试，按次数排
 #       bash pdlc-flaky.sh --names <日志>                                   从测试输出里读出失败的测试名，一行一条
-#       bash pdlc-flaky.sh --judge <结果目录> | --names-raw <日志>           pdlc-checks.sh 内部调用
+#       bash pdlc-flaky.sh --judge <结果目录> | --names-raw <日志> | --reach <日志>   pdlc-checks.sh 内部调用
 #
 # --repeat 用在两处：修之前确认真的会时好时坏，修之后确认不再出现（10 次都通过才算）。
 #   退出码：0 每次都通过 · 1 有失败（框架自己重试后才过的也算） · 2 参数错误 · 3 无法判定（命令跑不了、用的是缓存结果、
@@ -13,7 +13,10 @@
 #
 # 认得出名字的输出：JUnit（Maven Surefire / Failsafe、Gradle）、pytest、unittest、go test、gotestsum、cargo test、cargo nextest、
 # Jest、Vitest、Playwright、node:test、TAP。认不出就什么都不输出，由调用方说「读不出是哪条」，不猜。
-# --names / --judge / --repeat 不依赖 jq。兼容 macOS 自带的 bash 3.2。
+# --reach：失败的测试里有几条没执行到断言（渲染、夹具、导入时就报错），输出「没执行到<TAB>认得出的失败数」；编译没过输出 compile；
+#   认不出什么都不输出。只给 tdd 红灯当提醒，不参与判定。认 unittest、pytest、Surefire、Gradle、Jest、Vitest、node:test、cargo test；
+#   go test 的失败分不清是不是断言，只认编译没过。
+# --names / --judge / --repeat / --reach 不依赖 jq。兼容 macOS 自带的 bash 3.2。
 set -u
 unset CDPATH
 
@@ -197,6 +200,57 @@ nomatch() {
 # 输出 TSV：第一行 verdict<TAB>运行次数<TAB>失败次数<TAB>读不出名字的失败次数<TAB>每次都没过、但分不清归属的条数；之后每条测试 kind<TAB>失败次数<TAB>总次数<TAB>名字
 # verdict：stable 每次都没过、读得出的几次都是同样的测试 · unstable 有一次整个过了 · varies 每次都没过、但没过的不一样 · single 只跑了一次
 # kind：always 每次都没过 · flaky 确实有一次过了 · maybe 有的那次没列出它——也可能是前面的失败让它没跑到（遇错即停、崩溃），不能当成过了
+# 空壳抛的「还没实现」正是红灯该有的样子，不算在内。其余分不准的一律算执行到了断言（如 Rust 里自己写了说明的 assert!）：这只是提醒，宁可少说
+reach() {
+    clean "$1" | LC_ALL=C awk '
+    function hit(r, k) { tot += k; if (!r) un += k }
+    function isassert(s) { return s ~ /[Nn]ot ?(yet )?[Ii]mplemented|UnsupportedOperation|[Aa]ssert|ComparisonFailure|MultipleFailure|ConditionNotSatisfied|WantedButNotInvoked|NeverWanted|ArgumentsAreDifferent|TooManyActual|TooFewActual|TestingLibraryElementError|expect\(|expect\.|[Ss]napshot|^Failed(:|$)/ }
+    function pyflush() { if (py && (ptype != "" || eline != "")) hit(isassert(ptype != "" ? ptype : eline), 1); py = 0; ptype = ""; eline = "" }
+    function num(s, k,   t) { if (!match(s, k "[0-9]+")) return 0; t = substr(s, RSTART, RLENGTH); sub(/^.*[^0-9]/, "", t); return t + 0 }
+    # 合计行里的 errors，减去前面见过的「还没实现」
+    function errs(s, f, e,   n) { hit(1, num(s, f)); n = num(s, e); if (ni > n) ni = n; hit(1, ni); hit(0, n - ni); ni = 0 }
+    /COMPILATION ERROR|^> Task .*[cC]ompile[A-Za-z]* FAILED|\[(build|setup) failed\]|^error: could not compile/ { comp = 1 }
+    # 上一行说了是哪条测试没过，这一行是它的报错
+    want != "" && !/^[ \t]*$/ {
+        if (want == "vitest" && /^ FAIL  /) { pend++; next }      # 几条测试报同一个错时只写一遍
+        if (want == "gradle" && !/^[ \t]/) want = ""
+        else { t = $0; sub(/^[ \t]+/, "", t); if (want == "gradle") sub(/[ :].*$/, "", t)
+            if (want == "rust") hit(t !~ /^(called `|index out of bounds|attempt to |internal error)/, 1)
+            else hit(isassert(t), pend)
+            want = ""; pend = 0; next }
+    }
+    # unittest / Django
+    /^NotImplementedError(:|$)/ { ni++ }
+    /^FAILED \((.*, )?(failures|errors)=[0-9]+/ { errs($0, "(\\(|, )failures=", "(\\(|, )errors="); next }
+    # Surefire / Failsafe：每个模块最后的合计行，带 Time elapsed 的是单个类
+    /Tests run: [0-9]+, +Failures: [0-9]+, +Errors: [0-9]+/ && !/Time elapsed/ { errs($0, "Failures: ", "Errors: "); next }
+    /^(\[ERROR\])? .* » (UnsupportedOperation|NotImplemented)/ { ni++ }
+    # Gradle
+    /^[^ >].* > .* FAILED$/ { want = "gradle"; pend = 1; next }
+    # Jest：结尾的汇总会把每条再写一遍
+    /^Summary of all failing tests/ { jestend = 1 }
+    /^  ● / { if (jestend || /^  ● Console$/) next; if (/^  ● Test suite failed to run/) hit(0, 1); else { want = "jest"; pend = 1 } next }
+    /^ FAIL  / && / > | \[ / { want = "vitest"; pend = 1; next }
+    # node:test
+    /^✖ failing tests:/ { nodespec = 1; next }
+    nodespec && /^✖ / { want = "node"; pend = 1; next }
+    /^ *failureType: .testCodeFailure/ { tap = 1; next }
+    tap && /^ *code: / { hit(/ERR_ASSERTION/, 1); tap = 0; next }
+    # cargo test
+    /^thread .* panicked at / {
+        if (match($0, /panicked at [\047"]/)) hit($0 !~ /panicked at .(called `|index out of bounds|attempt to |internal error)/, 1)
+        else { want = "rust"; pend = 1 }
+        next
+    }
+    # pytest：一条测试一节，最后一行「文件:行: 异常类型」是真正抛出来的那个
+    /^(_ )+_*$/ { next }
+    /^_+ .* _+$/ { pyflush(); py = 1; next }
+    /^=+ .* =+$/ { pyflush(); next }
+    py && /^E  +[^ ]/ { if (eline == "") { eline = $0; sub(/^E +/, "", eline) } next }
+    py && /^[^ ].*:[0-9]+: [A-Za-z_][A-Za-z0-9_.]*$/ { ptype = $0; sub(/^.*: /, "", ptype) }
+    END { pyflush(); if (comp) print "compile"; else if (tot) printf "%d\t%d\n", un, tot }'
+}
+
 judge() {
     local d="$1" i=1 list=""
     [ -f "$d/1.rc" ] || die "--judge：${d} 里没有运行结果"
@@ -312,7 +366,7 @@ while [ $# -gt 0 ]; do
         --cmd) [ $# -ge 2 ] || die "--cmd 需要命令"; CMD="$2"; shift 2 ;;
         --since) [ $# -ge 2 ] || die "--since 需要日期"; SINCE="$2"; shift 2 ;;
         --history) MODE=history; shift ;;
-        --names|--names-raw|--judge) MODE="${1#--}"; shift ;;
+        --names|--names-raw|--judge|--reach) MODE="${1#--}"; shift ;;
         -h|--help) usage; exit 0 ;;
         -*) usage; die "未知参数：$1" ;;
         *) [ -z "$ARG" ] || die "多余的参数：$1（命令要整条用引号包住，写在 --cmd 后面）"; ARG="$1"; shift ;;
@@ -324,5 +378,6 @@ case "$MODE" in
     names)   [ -r "$ARG" ] || die "读不了日志：${ARG}"; names "$ARG" | LC_ALL=C tr -d '\002' ;;
     names-raw) [ -r "$ARG" ] || die "读不了日志：${ARG}"; names "$ARG" ;;
     judge)   judge "$ARG" ;;
+    reach)   [ -r "$ARG" ] || die "读不了日志：${ARG}"; reach "$ARG" ;;
     *) usage; die "要给 --repeat、--history 或 --names" ;;
 esac

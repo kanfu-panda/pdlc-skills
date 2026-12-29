@@ -167,7 +167,9 @@ for f in "$STATE_DIR"/*.json; do
               ( select(has("stage") and (.stage | type) != "string")
                 | emit("field-type-invalid"; "history[\($i)].stage 应为 string，实际是 \(.stage | type)") ),
               ( select(has("done_at") and (.done_at | type) != "string")
-                | emit("field-type-invalid"; "history[\($i)].done_at 应为 string，实际是 \(.done_at | type)") ) ),
+                | emit("field-type-invalid"; "history[\($i)].done_at 应为 string，实际是 \(.done_at | type)") ),
+              ( select(has("started_at") and (.started_at | type) != "string")
+                | emit("field-type-invalid"; "history[\($i)].started_at 应为 string，实际是 \(.started_at | type)") ) ),
           ( select((.history | type) == "array" and (.history | length) == 0 and (.current_stage | type) == "string")
             | emit("missing-field"; "history 是空数组，但 current_stage=\(.current_stage)——走过的阶段一条都没记") ),
           ( .run_mode as $m | select(($m | type) == "string" and ($m != "interactive") and ($m != "autonomous"))
@@ -240,6 +242,7 @@ for f in "$STATE_DIR"/*.json; do
               else empty end ),
           tscheck("created_at"; .created_at; "没有时刻"),
           ( hist | .key as $i | .value | tscheck("history[\($i)].done_at"; .done_at; "没有时刻，耗时类指标不可测") ),
+          ( hist | .key as $i | .value | tscheck("history[\($i)].started_at"; .started_at; "没有时刻，这一阶段的用时不可测") ),
           ( select((.last_phase_result | type) == "object") | tscheck("last_phase_result.at"; .last_phase_result.at; "没有时刻") ),
           ( select(has("relations")) | .relations as $r
             | if ($r | type) == "object" then

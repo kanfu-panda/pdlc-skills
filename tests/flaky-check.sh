@@ -63,6 +63,48 @@ W='t/a.spec.js:1:77 › calc › stable
 t/a.spec.js:1:140 › calc › flip case'
 fx playwright "$W"; fx playwright-dot "$W"
 
+# shellcheck disable=SC2015,SC2016  # ok / bad 恒返回 0；反引号是样例里的字面量
+{
+echo "Test: 没执行到断言的有几条（tdd 红灯）"
+# 输出「没执行到<TAB>认得出的失败总数」，编译没过输出 compile，认不出不输出
+rf() { run "$FL" --reach "$FX/$1.txt"; eq "$1" "$(tr '\t' / <<< "$OUT")" "$2"; }
+rs() { printf '%b' "$2" > "$TMP/r.log"; run "$FL" --reach "$TMP/r.log"; eq "$1" "$(tr '\t' / <<< "$OUT")" "$3"; }
+rf unittest 1/4; rf surefire 1/6; rf gradle 1/6; rf jest29 1/3; rf jest30 1/3; rf vitest4 1/3; rf vitest2 1/3; rf node-spec 0/2; rf node-tap 0/2; rf cargo 0/2; rf go ""
+rs "pytest 详细输出" '=================================== FAILURES ===================================\n____ test_a ____\n\n    def test_a():\n>       assert 1 == 2\nE       assert 1 == 2\n\ntests/test_a.py:3: AssertionError\n____ test_b ____\n\n>       calc.run()\nE       AttributeError: module has no attribute run\n\ntests/test_a.py:6: AttributeError\n____ test_c ____\n>       with pytest.raises(ValueError):\nE       Failed: DID NOT RAISE <class ValueError>\n\ntests/test_a.py:9: Failed\n' 1/3
+rs "pytest 夹具和收集报错" '==================================== ERRORS ====================================\n____ ERROR collecting tests/test_a.py ____\nImportError while importing test module\nE   ModuleNotFoundError: No module named calc\n____ ERROR at setup of test_x ____\nE       RuntimeError: db\n\ntests/conftest.py:3: RuntimeError\n' 2/2
+rs "pytest 异常处理里又抛断言 → 以最后那个为准" '____ test_a ____\nE       KeyError: 1\n\na.py:3: KeyError\n\nDuring handling of the above exception, another exception occurred:\nE       AssertionError: x\n\ntests/test_a.py:5: AssertionError\n' 0/1
+rs "pytest --tb=no 只剩汇总行 → 认不出就不说" 'FAILED tests/test_a.py::test_a\n' ""
+rs "Surefire 多模块相加，按类的那几行不重复算" '[ERROR] Tests run: 3, Failures: 1, Errors: 2, Skipped: 0, Time elapsed: 0.1 s <<< FAILURE! - in a.ATest\n[ERROR] Tests run: 3, Failures: 1, Errors: 2, Skipped: 0\n[ERROR] Tests run: 2, Failures: 0, Errors: 2, Skipped: 0\n' 4/5
+rs "Maven 编译没过" '[ERROR] COMPILATION ERROR : \n[ERROR] /w/ATest.java:[3,5] cannot find symbol\n' compile
+rs "Gradle 测试编译没过" '> Task :compileTestJava FAILED\n' compile
+rs "Go 编译没过" '# demo [demo.test]\n./a_test.go:5:2: undefined: Pay\nFAIL\tdemo [build failed]\nFAIL\n' compile
+rs "Rust 编译没过" 'error[E0425]: cannot find function\nerror: could not compile `demo` (lib test) due to 1 previous error\n' compile
+rs "Rust 未实现、unwrap" "thread 'a' panicked at src/lib.rs:4:41:\nnot implemented\nthread 'b' (12) panicked at src/lib.rs:5:1:\ncalled \`Option::unwrap()\` on a \`None\` value\nthread 'c' panicked at src/lib.rs:6:1:\nassertion \`left == right\` failed\n" 1/3
+rs "Rust 旧版写法" "thread 'a' panicked at 'not yet implemented', src/lib.rs:4:41\nthread 'b' panicked at 'assertion failed: x', src/lib.rs:5:1\n" 0/2
+rs "Rust 自己写的断言说明不当成没执行到" "thread 'a' panicked at src/lib.rs:4:41:\n金额应为 90\n" 0/1
+rs "Vitest 几条测试共用一段报错" ' FAIL  src/a.test.tsx > 列表 > 渲染\n FAIL  src/a.test.tsx > 列表 > 空\n FAIL  src/a.test.tsx > 列表 > 翻页\nError: Element type is invalid: expected a string\n FAIL  src/a.test.tsx > 列表 > 好\nTestingLibraryElementError: Unable to find an element with the text: 好\n' 3/4
+rs "Jest 渲染时就报错" '  ● 列表 › 渲染\n\n    TypeError: Cannot read properties of undefined\n\n  ● 列表 › 空\n\n    Element type is invalid: expected a string\n\n  ● 列表 › 找\n\n    TestingLibraryElementError: Unable to find role="row"\n' 2/3
+rs "Jest 结尾重复一遍汇总 → 不重复算" '  ● a › b\n\n    TypeError: x\n\nSummary of all failing tests\n  ● a › b\n\n    TypeError: x\n' 1/1
+rs "空壳抛「未实现」不提醒：pytest" '____ test_a ____\nE       NotImplementedError\n\na.py:2: NotImplementedError\n' 0/1
+rs "空壳抛「未实现」不提醒：unittest" 'Traceback (most recent call last):\n  File "a.py", line 2, in f\nNotImplementedError: x\nRuntimeError: y\n\nFAILED (errors=2)\n' 1/2
+rs "空壳抛「未实现」不提醒：Surefire" '[ERROR] Errors: \n[ERROR]   ATest.a:6 » UnsupportedOperation todo\n[ERROR]   ATest.b:7 » NullPointer\n[ERROR] Tests run: 2, Failures: 0, Errors: 2, Skipped: 0\n' 1/2
+rs "空壳抛「未实现」不提醒：Gradle、Jest" 'ATest > a() FAILED\n    java.lang.UnsupportedOperationException at A.java:4\n\n  ● a › b\n\n    Not implemented\n' 0/2
+rs "Jest 带颜色时 FAIL 前面有空格" ' FAIL  src/a.test.js\n  ✕ adds (5 ms)\n\n  ● adds\n\n    expect(received).toBe(expected)\n' 0/1
+rs "unittest 预期失败不算" 'FAILED (errors=2, expected failures=5)\n' 2/2
+rs "只有预期之外的成功" 'FAILED (expected failures=1, unexpected successes=1)\n' ""
+rs "带颜色码" '\033[31mFAILED (errors=3)\033[0m\n' 3/3
+rs "业务日志里的字样不算" 'TypeError: x\nError: y\nE  z\n' ""
+run "$FL" --reach "$TMP/没有"; eq "日志读不了 → 2" "$RC" 2
+RP="$TMP/red"; mkdir -p "$RP/docs/00_standards"; printf 'unit: "cat out; exit 1"\n' > "$RP/docs/00_standards/test-commands.yml"
+red() { printf '%b' "$1" > "$RP/out"; run "$CK" --red "$RP"; }
+red 'FAILED (failures=1, errors=9)\n'; eq "红灯照旧成立，不改判定" "$OUT" '{"red_verified":true}' 
+grep -q '10 条失败里有 9 条没执行到断言' "$TMP/err" && grep -q '⚠️' "$TMP/err" && ok "  多数没执行到断言 → 警告" || bad "  没警告" "$(cat "$TMP/err")"
+red 'FAILED (failures=9, errors=1)\n'; grep -q '10 条失败里有 1 条没执行到断言' "$TMP/err" && ! grep -q '⚠️' "$TMP/err" && ok "少数 → 只写数字" || bad "少数时不对" "$(cat "$TMP/err")"
+red 'FAILED (failures=9)\n'; grep -q '没执行到断言' "$TMP/err" && bad "都执行到了却还在说" "$(cat "$TMP/err")" || ok "都执行到了 → 不说"
+red '[ERROR] COMPILATION ERROR : \n'; grep -q '⚠️.*编译没过' "$TMP/err" && ok "编译没过 → 警告" || bad "编译没过没警告" "$(cat "$TMP/err")"
+red '看不懂的输出\n'; grep -q '读不出失败有没有执行到断言' "$TMP/err" && ok "读不出 → 明说读不出" || bad "读不出却没说" "$(cat "$TMP/err")"
+}
+
 echo "Test: 按文档格式写的样例"
 names "pytest 汇总行，参数里有「 - 」和空格" '=== short test summary info ===
 FAILED tests/test_a.py::test_x - AssertionError: a - b

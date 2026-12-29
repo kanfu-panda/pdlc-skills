@@ -2,6 +2,7 @@
 # pdlc-ac.sh —— 只读：PRD 里带编号的验收标准，每一条有没有测试对应
 #
 # 用法：bash pdlc-ac.sh <功能ID> [项目根]                      逐条列出：编号<TAB>状态<TAB>测试位置<TAB>内容（给人看，恒退出 0）
+#       bash pdlc-ac.sh <功能ID> --table [项目根]              同上，但输出评审报告用的 Markdown 对照表，带每个测试里的断言片段
 #       bash pdlc-ac.sh <功能ID> --stage <阶段短名> [--produced a,b] [项目根]   判定，stdout 一行 JSON（pdlc-advance.sh 推进时调用）
 #
 # PRD 里怎么写：每条验收标准单独一行，以 AC-<数字> 开头——列表「- AC-1：满 100 减 10」、表格第一格「| AC-1 | … |」、标题「#### AC-1 …」都认。
@@ -30,18 +31,20 @@ need() { [ $# -ge 2 ] && [ -n "$2" ] || die "$1 需要一个值"; case "$2" in -
 
 _SELF_PATH="${0//\\//}"
 SELF_DIR="$(cd "$(dirname "$_SELF_PATH")" && pwd)"
-FID=""; STAGE=""; PRODUCED=""; ROOT="."; NPOS=0
+FID=""; STAGE=""; PRODUCED=""; ROOT="."; NPOS=0; TABLE=0
 while [ $# -gt 0 ]; do
     case "$1" in
         --stage)    need "$@"; STAGE="$2"; shift 2 ;;
         --produced) need "$@"; PRODUCED="$2"; shift 2 ;;
-        -h|--help)  sed -n '3,11p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        --table)    TABLE=1; shift ;;
+        -h|--help)  sed -n '3,12p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         -*)         die "未知参数：$1" ;;
         *)          NPOS=$((NPOS + 1))
                     case "$NPOS" in 1) FID="$1" ;; 2) ROOT="$1" ;; *) die "多余的参数「$1」" ;; esac
                     shift ;;
     esac
 done
+[ "$TABLE" = 0 ] || [ -z "$STAGE$PRODUCED" ] || die "--table 只列对照表，不和 --stage / --produced 一起用"
 command -v jq >/dev/null 2>&1 || die "缺 jq，核对不了验收标准"
 # Windows 上 jq.exe 默认输出 CRLF，-b 让它输出 LF（其它平台是空操作，不认 -b 的保持原样）
 _JQ_BIN="$(command -v jq)"
@@ -554,6 +557,59 @@ RESULT="$(jq -c -n --arg shared "$shared" --arg fid "$FID" --arg stage "$STAGE" 
        reason: (if ($why | length) > 0 then $why | join("；") else null end)}')" || die "汇总失败"
 [ -n "$RESULT" ] || die "汇总失败"
 
+if [ "$TABLE" = 1 ]; then
+    # 从标注那一行往下，取这一条测试里的断言。只摘出来给人对照，断言验的是不是这一条由评审判断
+    cat > "$TMP/snip.awk" <<'AWK'
+function ind(s) { match(s, /^[ \t]*/); s = substr(s, 1, RLENGTH); gsub(/\t/, "    ", s); return length(s) }
+function decl(s) {   # 像是声明一个测试、函数或类
+    return s ~ /^(await[ ]+)?[A-Za-z_.]*(it|test|describe|context|specify|scenario|suite|should|property|group|Run|Convey|testWidgets)(\.[A-Za-z]+)*(<.*>)?[ ]*(\(|["\047`])/ \
+        || s ~ /^(@[^ ]+[ ]+)*((export|pub|public|private|protected|internal|async|static|final|open|override|suspend|default)[ ]+)*(def|func|fun|fn|function|void|class|object|mod|struct)[ ]/ \
+        || s ~ /^(@|\[|#\[)/ || s ~ /^(public|private|protected|internal)[ ]/ || s ~ /^["\047`]/ || s ~ /^[A-Z_]*(TEST|SCENARIO|SECTION)[A-Z_]*[ ]*\(/
+}
+function code(s) { gsub(/\\["\047\\]/, "", s); gsub(/"[^"]*"/, "\"\"", s); gsub(/\047[^\047]*\047/, "\"\"", s); gsub(/`[^`]*`/, "\"\"", s); return s }   # 字符串里的字不算
+function isassert(s) { return tolower(s) ~ /assert|expect|should|verify|require[.(]|raises|tobe|check!|\.(errorf?|fatalf?|failnow)\(|(^|[^a-z])fail(ed)?[ (]|(^|[^a-z_])(eq|ne|test|\[\[?|grep|diff|cmp)[ ]/ }
+NR < AT { next }
+{
+    sub(/\r$/, ""); t = $0; sub(/^[ \t]+/, "", t)
+    if (t == "") { if (flat && I == 0) exit; next }
+    if (doc != "") { if (index(t, doc)) doc = ""; next }
+    if (NR > AT && t ~ /[FB][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9]+[^A-Za-z0-9]*AC-/ && (head || t !~ /^(\/\/|#|\*|--)/)) exit   # 下一条测试的标注
+    if (t ~ /^(\/\/|\/\*|\*|--|<!--)/ || (t ~ /^#/ && t !~ /^#!?\[/)) next
+    if (match(t, /^[rRuUbB]?("""|\047\047\047)/)) { q = substr(t, RLENGTH - 2, 3); if (!index(substr(t, RLENGTH + 1), q)) doc = q; if (head) next }   # 文档字符串
+    x = code(t)
+    if (!head) {
+        if (t ~ /^@[A-Za-z_][A-Za-z0-9_.]*(\(.*\))?[ \t]*$/ || t ~ /^#!?\[.*\][ \t]*$/ || t ~ /^\[.*\][ \t]*$/) next
+        head = 1; I = ind($0)
+        if (decl(t)) {   # 声明那一行只看函数体的部分：名字里的 should、test 不是断言
+            if (match(x, /=>|\{|\)[^)]*:[ ]/)) x = substr(x, RSTART + 1); else x = ""
+        } else if (I > 0 || x !~ /(\{|\(|:|do)[ \t]*$/) flat = 1      # 标注写在测试体里，或没有缩进结构的脚本
+    } else {
+        k = ind($0)
+        if (flat ? (k < I || (k == I && I > 0 && decl(t) && t !~ /^["\047`]/)) : (k <= I && t !~ /^([{})\]]|end([^A-Za-z]|$))/)) exit
+    }
+    if (isassert(x)) { gsub(/\t/, " ", t); print t }
+}
+AWK
+    : > "$TMP/snip.tsv"
+    while IFS= read -r at; do
+        LC_ALL=C awk -v AT="${at##*:}" -f "$TMP/snip.awk" < "$ROOT_ABS/${at%:*}" > "$TMP/one" || die "读 ${at} 的断言失败"
+        while IFS= read -r l; do printf '%s\t%s\n' "$at" "$l"; done < "$TMP/one" >> "$TMP/snip.tsv"
+    done < <(jq -r '.items[].tests[]' <<< "$RESULT" | LC_ALL=C sort -u)
+    jq -R -n '[inputs | index("\t") as $i | {at: .[:$i], code: .[$i + 1:]}] | group_by(.at) | map({(.[0].at): map(.code)}) | add // {}' "$TMP/snip.tsv" > "$TMP/snip.json" || die "汇总断言失败"
+    jq -r --slurpfile sn "$TMP/snip.json" '
+        def cell: gsub("\\|"; "\\|") | gsub("[\r\n]"; " ");
+        def code: (if length > 120 then .[0:120] + "…" else . end) | if test("`") then "`` \(.) ``" else "`\(.)`" end | cell;
+        if .total == 0 then "PRD 里没有带编号的验收标准（写成「- AC-1：…」），核对不了测试。" else
+        "| 编号 | 内容 | 测试位置 | 断言片段 | 断言验的是不是这一条 |", "|---|---|---|---|---|",
+        (.items[] | . as $it | "| \(.id) | \(.text | cell) | " + (
+            if .state == "covered" then "\(.tests | join("<br>") | cell) | \([.tests[] as $a | ($sn[0][$a] // []) as $c
+                | if ($c | length) == 0 then "没读出断言，打开看" else ($c[0:3] | map(code) | join("<br>")) + (if ($c | length) > 3 then "<br>…另有 \($c | length - 3) 行" else "" end) end] | join("<br>")) | 待核对 |"
+            elif .state == "manual" then "人工验证：\(.manual | cell) | — | 待人确认 |"
+            elif .state == "skipped" then "只有跳过的测试：\(.skip | join("<br>") | cell) | — | 没测到 |"
+            else "没有测试 | — | 没测到 |" end)) end,
+        (.unknown[] | "\n· 测试里标的 \(.id)（\(.at)）PRD 里没有"), (.problems[], .notes[] | "\n· " + .)' <<< "$RESULT" || die "输出对照表失败"
+    exit 0
+fi
 if [ -z "$STAGE" ]; then
     jq -r '(.items[] | [.id, ({covered: "有测试", manual: "人工验证", skipped: "只有跳过的测试", missing: "没有测试"}[.state]),
             (if .state == "manual" then .manual else (.tests + .skip) | join("、") end), .text] | @tsv),

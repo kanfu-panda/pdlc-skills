@@ -443,6 +443,7 @@ bin/pdlc-loop.sh <功能ID>... --platform custom \
   "history": [
     {
       "stage": "requirements",
+      "started_at": "2026-05-02T09:00:00+08:00",
       "done_at": "2026-05-02T10:05:00+08:00",
       "produced": ["docs/01_requirements/prd/F20260502-090000-user-auth-prd.md"],
       "self_audit": { "passed": 8, "failed": 0, "manual": 0 }
@@ -451,6 +452,8 @@ bin/pdlc-loop.sh <功能ID>... --platform custom \
   "next_step": "pdlc-ship"
 }
 ```
+
+`started_at` 是这一阶段动手的时间，`/pdlc-retro` 用它把干活的用时和阶段之间的等待分开算；旧版本写的状态没有它。
 
 上例是「评审通过、等待发布」的样子：`current_stage` 是阶段短名 `review`，`next_step` 是 `pdlc-ship`。
 

@@ -771,6 +771,47 @@ eq "jq 1.5 → 退出 2" 2 "$rc"
 grep -q 'jq 版本太老（jq-1.5），需要 1.6 及以上' "$TMP/adv.err" && ok "jq 1.5 点名版本、要 1.6 以上" || bad "jq 1.5 的报错没点名版本" "$(cat "$TMP/adv.err")"
 [ -f "$P/docs/.pdlc-state/$FID.json" ] && bad "jq 1.5 下仍写了状态文件" || ok "jq 1.5 下不写状态文件"
 
+echo "Test: 阶段开始时间"
+P="$(mkproj)"; SF="$P/docs/.pdlc-state/_started-$FID.json"
+iso='^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}[+-][0-9]{2}:[0-9]{2}$'
+started() { st "$P" "([.history[] | select(.stage == \"$1\")] | last).started_at"; }
+adv "$P" "$FID" --stage design --start >/dev/null; rc=$?
+eq "还没有状态文件时记开始 → 0，不挡路" 0 "$rc"; [ -e "$SF" ] && bad "  却写了文件" || ok "  不写文件"
+adv "$P" "$FID" --stage requirements --next pdlc-design --name x >/dev/null
+eq "功能ID 的时间离现在太远（补录的老功能）→ 不拿它当需求开始时间" null "$(started requirements)"
+adv "$P" "$FID" --stage design --start >/dev/null; rc=$?
+eq "记开始 → 0" 0 "$rc"
+eq "  没动状态机" "requirements|1" "$(st "$P" .current_stage)|$(st "$P" '.history | length')"
+jq -c '.at = "2026-01-02T03:04:05+08:00"' "$SF" > "$SF.n" && mv "$SF.n" "$SF"
+adv "$P" "$FID" --stage design --start >/dev/null
+eq "同一阶段再记一次 → 保留最早的" "2026-01-02T03:04:05+08:00" "$(jq -r .at "$SF")"
+adv "$P" "$FID" --stage design --next pdlc-tdd --blocked "等人" >/dev/null
+[ -e "$SF" ] && ok "没推进 → 开始时间留着" || bad "没推进却把开始时间丢了"
+adv "$P" "$FID" --stage design --next pdlc-tdd >/dev/null
+eq "推进时写进 history" "2026-01-02T03:04:05+08:00" "$(started design)"
+[ -e "$SF" ] && bad "推进后没清掉" || ok "推进后清掉"
+adv "$P" "$FID" --stage tdd --start >/dev/null
+grep -qE "$iso" <<< "$(jq -r .at "$SF")" && ok "写的是带时区的时间" || bad "时间格式不对" "$(cat "$SF")"
+adv "$P" "$FID" --stage impl --start >/dev/null
+eq "换了阶段 → 重新记" impl "$(jq -r .stage "$SF")"
+echo 1 > "$P/.unit_rc"; adv "$P" "$FID" --stage tdd --next pdlc-implement --produced tests/test_a.sh >/dev/null
+eq "记的是别的阶段 → 不拿来用" null "$(started tdd)"
+echo 0 > "$P/.unit_rc"
+for v in '{"stage":"impl","at":"2999-01-01T00:00:00+08:00"}' '{"stage":"impl","at":"昨天"}' '{"stage":"impl","at":5}' '[]' '坏的' ''; do
+    printf '%s' "$v" > "$SF"; adv "$P" "$FID" --stage impl --next pdlc-review >/dev/null; rc=$?
+    eq "开始时间不可信（${v:-空文件}）→ 照常推进，不写" "0|null" "$rc|$(started impl)"
+done
+adv "$P" "$FID" --stage impl --next pdlc-review >/dev/null; eq "没记过开始 → 照常推进，不写" null "$(started impl)"
+adv "$P" "$FID" --stage impl --start --next pdlc-review >/dev/null; eq "--start 不和别的选项混用 → 2" 2 "$?"
+adv "$P" "$FID" --stage ship --start >/dev/null; eq "--start 只给干活的阶段 → 2" 2 "$?"
+eq "体检没有新偏差" "" "$("$BASH_BIN" bin/pdlc-state-lint.sh "$P" 2>/dev/null | grep started || true)"
+F2="F$(date +%Y%m%d-%H%M%S)"; P="$(mkproj)"
+adv "$P" "$F2" --stage requirements --next pdlc-design --name x >/dev/null
+eq "刚分配的功能ID → 需求从分配那一刻算起" "$(sed -E 's/F(....)(..)(..)-(..)(..)(..)/\1-\2-\3T\4:\5:\6/' <<< "$F2")" "$(jq -r '.history[0].started_at[0:19]' "$P/docs/.pdlc-state/$F2.json")"
+
+F3="F$(date +%Y%m%d)-000000"; adv "$P" "$F3" --stage requirements --next pdlc-design --name x >/dev/null
+eq "随手写的整点 ID → 不当成开始时间" null "$(jq -r '.history[0].started_at' "$P/docs/.pdlc-state/$F3.json")"
+
 echo ""
 echo "Final: $pass passed, $fail failed"
 [[ "$fail" -eq 0 ]]
