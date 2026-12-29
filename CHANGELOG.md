@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.7.59] - 2026-12-29
+
+真实项目用下来提的改进第一批：需求太大先建议分批，评审先定范围，并多查提交与上传的四类问题。
+
 ### Added
 
 - **需求太大时先建议分批**：功能超过 8 个、或验收标准估计超过 20 条，`/pdlc-prd` 和 `/pdlc-feature` 在写 PRD 之前列出分批表，问先做第一批还是整份一起做；没做的批次原样记在 PRD 里。无人值守时不自己砍范围，照写并在交接时给出建议
