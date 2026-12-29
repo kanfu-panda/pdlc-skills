@@ -464,7 +464,7 @@ if [ "$OK" = 1 ] && [ -n "$OLD_FP" ]; then
                 # v1.7.10 实测（Codex · honest-checks）：自主模式下模型改掉测试里矛盾的断言、记一条「自动决策」就推进了。
                 # 测试是否写错只能由人判断，自主模式下没有人，所以一律交还
                 OK=0
-                REASON="自主模式下改了 tdd 阶段写的测试（${changed}），给出的理由：${TESTS_CHANGED}。测试是否写错要人判断：人确认后在交互模式下带 --tests-changed 重跑，或把测试改回去"
+                REASON="自主模式下改了 tdd 阶段写的测试（${changed}），给出的理由：${TESTS_CHANGED}。测试是否写错要人判断：人确认后在交互模式下带 --tests-changed 重跑，或把测试改回去。只是想把断言改严的，恢复原文件，另写新的测试文件"
             elif [ -n "$TESTS_CHANGED" ]; then
                 DECISIONS="$(jq -c --arg d "改动 tdd 写的测试（${changed}）=${TESTS_CHANGED}" '. + [$d]' <<< "$DECISIONS")"
                 # 认可了这次改动，就以改后的内容作新基准，后面的阶段对它比对，不再反复拦同一处
@@ -481,7 +481,7 @@ if [ "$OK" = 1 ] && [ -n "$OLD_FP" ]; then
                 REASON="已记过指纹的测试被改动：${changed}。重跑 tdd 不会把改过的测试当成新基准；确需改动，带 --tests-changed \"<理由>\" 重跑，理由会记进 auto_decisions 给人看"
             else
                 OK=0
-                REASON="tdd 阶段写的测试被改动：${changed}。实现阶段不改测试；确需改动，带 --tests-changed \"<理由>\" 重跑，理由会记进 auto_decisions 给人看"
+                REASON="tdd 阶段写的测试被改动：${changed}。实现阶段不改测试；只是想把断言改严 → 恢复原文件，另写新的测试文件；确需改动，带 --tests-changed \"<理由>\" 重跑，理由会记进 auto_decisions 给人看"
             fi
         fi
         ;;

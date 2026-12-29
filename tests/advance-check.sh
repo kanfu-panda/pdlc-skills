@@ -528,6 +528,22 @@ adv "$B" "$FID" --stage review --next pdlc-ship >/dev/null; rc=$?
 eq "状态文件里并排两个 JSON 值 → 退出 2，不覆盖" 2 "$rc"
 eq "  原样" '{"a":1}{"b":2}' "$(cat "$B/docs/.pdlc-state/$FID.json")"
 
+echo "Test: 只想把断言改严——提示写明另写新文件，照做就能推进"
+C="$(mkproj)"
+adv "$C" "$FID" --stage requirements --next pdlc-design --name audit >/dev/null
+echo 1 > "$C/.unit_rc"
+adv "$C" "$FID" --stage tdd --next pdlc-implement --produced tests/test_a.sh >/dev/null
+cp "$C/tests/test_a.sh" "$C/orig"; echo 0 > "$C/.unit_rc"; echo 'echo stricter' >> "$C/tests/test_a.sh"
+adv "$C" "$FID" --stage impl --next pdlc-review >/dev/null; rc=$?
+eq "改原文件 → 退出 3" 3 "$rc"
+grep -q "恢复原文件，另写新的测试文件" <<< "$(st "$C" .last_phase_result.blocked_reason)" && ok "  提示里写明出路" || bad "  提示没写出路" "$(st "$C" .last_phase_result.blocked_reason)"
+adv "$C" "$FID" --stage impl --next pdlc-review --autonomous --tests-changed "断言改严" >/dev/null; rc=$?
+eq "自主模式带理由也不放行" 3 "$rc"
+grep -q "恢复原文件，另写新的测试文件" <<< "$(st "$C" .last_phase_result.blocked_reason)" && ok "  自主模式的提示也写明出路" || bad "  自主模式的提示没写出路" "$(st "$C" .last_phase_result.blocked_reason)"
+mv "$C/orig" "$C/tests/test_a.sh"; echo 'echo stricter' > "$C/tests/test_a_strict.sh"
+adv "$C" "$FID" --stage impl --next pdlc-review --autonomous >/dev/null; rc=$?
+eq "恢复原文件、另加新文件 → 自主模式也能推进" 0 "$rc"
+
 echo "Test: 重跑 tdd 不能把改过的测试记成新基准"
 C="$(mkproj)"
 adv "$C" "$FID" --stage requirements --next pdlc-design --name audit >/dev/null
