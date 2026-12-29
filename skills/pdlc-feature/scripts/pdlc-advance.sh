@@ -16,6 +16,8 @@
 #   --change "<改了什么>"    只配 --stage requirements：需求中途变更、人已确认从哪一步重做（--next pdlc-design 或 pdlc-tdd）
 #   --no-red "<理由>"        只配 --stage tdd：需求变更只删不加，没有会先失败的新测试，且人已同意时给
 #   --baseline              只配 --stage refactor：动手重构之前留底（跑检查、记下全部测试文件的哈希和当前提交），不推进状态机，不用给 --next
+#   --start                 动手之前记下本阶段的开始时间（design / tdd / impl / review / e2e），不推进，不接别的选项；推进成功时写进 history[].started_at。
+#                          需求和修 Bug 不用记：功能ID / 缺陷ID 就是开始时间
 #   --self-audit P,F,M      自检通过 / 未通过 / 需人工 的条数（仅供参考，不影响 ok）
 #
 # 各阶段跑哪些检查由本脚本按阶段决定，调用方不能挑：
@@ -51,10 +53,10 @@ LEGAL_STAGES="requirements design tdd impl review e2e ship deploy fix refactor f
 NEXT_ALLOWED="requirements:pdlc-design,pdlc-tdd design:pdlc-tdd tdd:pdlc-implement impl:pdlc-review fix:pdlc-review refactor:pdlc-review e2e:pdlc-review review:pdlc-ship ship:pdlc-deploy,null deploy:null"
 
 die() { echo "pdlc-advance: $1" >&2; exit 2; }
-usage() { sed -n '3,21p' "$0" | sed 's/^# \{0,1\}//' >&2; }
+usage() { sed -n '3,23p' "$0" | sed 's/^# \{0,1\}//' >&2; }
 
 FID=""; STAGE=""; NEXT=""; NEXT_SET=0; PRODUCED=""; BLOCKED=""; AUTONOMOUS=0; NAME=""; DONE=0
-TESTS_CHANGED=""; DOCS_CHANGED=""; CHANGE=""; NO_RED=""; BASELINE=0; GTMP=""; SELF_AUDIT=""; ROOT="."; DECISIONS="[]"
+TESTS_CHANGED=""; DOCS_CHANGED=""; CHANGE=""; NO_RED=""; BASELINE=0; START=0; GTMP=""; SELF_AUDIT=""; ROOT="."; DECISIONS="[]"
 
 # 值不能以 -- 开头：漏写值时下一个选项会被吞成值（--tests-changed --autonomous 曾让自主模式变成交互模式、照常推进）
 need() {
@@ -80,6 +82,7 @@ while [ $# -gt 0 ]; do
         --name)          need "$@"; NAME="$2"; shift 2 ;;
         --done)          DONE=1; shift ;;
         --baseline)      BASELINE=1; shift ;;
+        --start)         START=1; shift ;;
         --tests-changed) need "$@"; TESTS_CHANGED="$2"; shift 2 ;;
         --docs-changed)  reason_of "$@"; DOCS_CHANGED="$2"; shift 2 ;;
         --change)        reason_of "$@"; CHANGE="$2"; shift 2 ;;
@@ -114,6 +117,11 @@ if [ "$BASELINE" = 1 ]; then
     [ "$NEXT_SET$DONE" = 00 ] && [ -z "$PRODUCED$BLOCKED$NAME$SELF_AUDIT$DOCS_CHANGED" ] || die "--baseline 只留底、不推进，不接 --next / --produced / --blocked / --name / --done / --self-audit / --docs-changed"
     NEXT="pdlc-review"; NEXT_SET=1
 fi
+if [ "$START" = 1 ]; then
+    case "$STAGE" in design|tdd|impl|review|e2e) ;; *) die "--start 只用于 design / tdd / impl / review / e2e" ;; esac
+    [ "$NEXT_SET$DONE$BASELINE$AUTONOMOUS" = 0000 ] && [ "$DECISIONS" = "[]" ] && [ -z "$PRODUCED$BLOCKED$NAME$SELF_AUDIT$DOCS_CHANGED$TESTS_CHANGED$CHANGE$NO_RED" ] || die "--start 只记开始时间，不接别的选项"
+    NEXT="null"; NEXT_SET=1
+fi
 [ "$NEXT_SET" = 1 ] || die "缺 --next（下一跳命令名；流程结束写 null）"
 [ "$NEXT" = "null" ] || printf '%s' "$NEXT" | grep -qE '^pdlc-[a-z][a-z-]*$' || die "--next「${NEXT}」不是命令名"
 if [ "$DONE" = 1 ]; then
@@ -132,7 +140,20 @@ if [ -n "$SELF_AUDIT" ]; then
     printf '%s' "$SELF_AUDIT" | grep -qE '^[0-9]+,[0-9]+,[0-9]+$' || die "--self-audit 应为 通过,未通过,需人工（如 12,0,1）"
 fi
 
+NOW="$(date +%Y-%m-%dT%H:%M:%S%z | sed -E 's/([+-][0-9]{2})([0-9]{2})$/\1:\2/')"
 STATE="$ROOT/docs/.pdlc-state/$FID.json"
+START_FILE="$ROOT/docs/.pdlc-state/_started-$FID.json"
+if [ "$START" = 1 ]; then
+    [ -f "$STATE" ] || { echo "pdlc-advance: 还没有这个功能的状态文件，不记开始时间，照常往下做" >&2; exit 0; }
+    # 同一阶段被拦下来重做时保留最早的：这一阶段是从那时候开始的
+    if ! jq -e --arg s "$STAGE" '.stage == $s and (.at | type) == "string"' "$START_FILE" >/dev/null 2>&1; then
+        if ! { jq -n --arg f "$FID" --arg s "$STAGE" --arg at "$NOW" '{feature_id: $f, stage: $s, at: $at}' > "$START_FILE.$$" && mv "$START_FILE.$$" "$START_FILE"; } 2>/dev/null; then
+            rm -f "$START_FILE.$$"; die "写不了 ${START_FILE}（只影响用时统计，照常往下做）"
+        fi
+    fi
+    jq -c '{started: .stage, at}' "$START_FILE"
+    exit 0
+fi
 if [ -f "$STATE" ]; then
     # -s：多个 JSON 值并排（{…}{…}）也算坏文件，写回时只会留下第一个
     jq -e -s 'length == 1 and (.[0] | type) == "object"' "$STATE" >/dev/null 2>&1 || die "${STATE} 不是单个合法的 JSON 对象，不覆盖它（先修好或交给人）"
@@ -190,8 +211,6 @@ allowed=""
 for pair in $NEXT_ALLOWED; do [ "${pair%%:*}" = "$STAGE" ] && allowed="${pair#*:}"; done
 [ -n "$allowed" ] || die "--stage ${STAGE} 是旧版短名，只读不写（/pdlc-feature 按阶段各写各的：requirements → design → tdd → impl → review）"
 case ",$allowed," in *",$NEXT,"*) ;; *) die "--stage ${STAGE} 的下一跳只能是 ${allowed}，不能是「${NEXT}」" ;; esac
-
-NOW="$(date +%Y-%m-%dT%H:%M:%S%z | sed -E 's/([+-][0-9]{2})([0-9]{2})$/\1:\2/')"
 
 # 带 sha256: 前缀：光秃秃的 64 位十六进制跟在 api_test.py 这类文件名后面，gitleaks 会当成 API 密钥，拦下用户的提交
 sha_of() {
@@ -498,6 +517,10 @@ case "$STAGE" in requirements|design|tdd|impl|review|e2e|ship)
         else docs="$(bash "$SELF_DIR/pdlc-docs.sh" "$FID" --stage "$STAGE" "$ROOT")"; drc=$?; fi
         case "$drc" in 0|3) ;; *) die "pdlc-docs.sh 没跑成（退出 ${drc}，原因见上面它的输出），未写状态机" ;; esac
         [ "$STAGE" = ship ] || DOCS_FP="$(jq -c .now <<< "$docs")"
+        # 同一份文档整篇写了两遍：下游读到两份说法，改了一份漏一份
+        jq -r '.dup[]? | select(.what == "title") | "· \(.path) 的一级标题「\(.title)」出现 \(.count) 次，看看是不是同一段写了两遍"' <<< "$docs" >&2
+        twice="$(jq -r '[.dup[]? | select(.what == "head") | "\(.path) 有 \(.count) 个追溯头"] | join("；")' <<< "$docs")"
+        if [ -n "$twice" ]; then OK=0; REASON="${twice}：多半是整篇写了两遍。对比两份，留一份、删掉多余的，再重跑本阶段"; fi
         if [ "$drc" = 3 ]; then
             why="$(jq -r .reason <<< "$docs")"
             what="$(jq -r '[.changed[].path] | if length > 0 then join("、") else "无，只是登记过变更" end' <<< "$docs")"
@@ -655,6 +678,21 @@ else
     [ "$STAGE" = ship ] && ship_gate
     BASE_ARGS=(--argjson base '[null]')
 fi
+# 本阶段从什么时候开始：动手前记过的；需求和修 Bug 第一次写状态时，ID 就是分配它的那一刻。
+# 记的是别的阶段、读不出、比现在还晚、ID 离现在超过 4 小时或是整点（补录的老功能、随手写的 ID）都不用，宁可没有
+STARTED=""
+if [ -f "$START_FILE" ]; then STARTED="$(jq -r --arg s "$STAGE" 'select(type == "object" and .stage == $s) | .at | strings' "$START_FILE" 2>/dev/null)"
+elif [ ! -f "$STATE" ]; then
+    case "$STAGE:$FID" in *0000) ;; requirements:*|fix:*) STARTED="$(printf '%s' "$FID" | sed -nE 's/^[FB]([0-9]{4})([0-9]{2})([0-9]{2})-([0-9]{2})([0-9]{2})([0-9]{2})$/\1-\2-\3T\4:\5:\6/p')"
+        [ -z "$STARTED" ] || STARTED="$STARTED$(printf '%s' "$NOW" | sed -E 's/^.*([+-][0-9]{2}:[0-9]{2})$/\1/')" ;;
+    esac
+fi
+if [ -n "$STARTED" ]; then
+    jq -en --arg a "$STARTED" --arg b "$NOW" --argjson id "$([ -f "$START_FILE" ] && echo false || echo true)" '
+        def sec: capture("^(?<t>[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2})(?<s>[+-])(?<h>[0-9]{2}):(?<m>[0-9]{2})$")
+            | (.t + "Z" | fromdateiso8601) - ((.h | tonumber) * 3600 + (.m | tonumber) * 60) * (if .s == "-" then -1 else 1 end);
+        (($b | sec) - ($a | sec)) as $d | $d >= 0 and (($id | not) or $d <= 14400)' >/dev/null 2>&1 || STARTED=""
+fi
 TMP="$STATE.tmp.$$"
 
 jq -n \
@@ -663,7 +701,7 @@ jq -n \
     --argjson ok "$([ "$OK" = 1 ] && echo true || echo false)" --arg reason "$REASON" \
     --argjson checks "$CHECKS" --arg mode "$RUN_MODE" --arg produced "$PRODUCED" \
     --argjson decisions "$DECISIONS" --argjson fp "$FINGERPRINT" --argjson rb "$BASE_NOTE" --arg audit "$SELF_AUDIT" \
-    --argjson dfp "$DOCS_FP" --arg change "$CHANGE" --arg waived "$RED_WAIVED" --argjson crit "$CRITERIA" --argjson flaky "$FLAKY" '
+    --argjson dfp "$DOCS_FP" --arg change "$CHANGE" --arg waived "$RED_WAIVED" --argjson crit "$CRITERIA" --argjson flaky "$FLAKY" --arg started "$STARTED" '
     def nn($s): if $s == "" or $s == "null" then null else $s end;
     def six: {extends: [], depends_on: [], supersedes: [], resolves: [], conflicts_with: [], relates_to: []};
     ($produced | split(",") | map(gsub("^ +| +$"; "")) | map(select(length > 0))) as $prod
@@ -679,6 +717,7 @@ jq -n \
         .history = ((.history // []) + [
             # checks 也留一份：last_phase_result 每阶段被覆盖，复盘要看当时那一阶段跑出了什么
             {stage: $stage, done_at: $now, produced: $prod, checks: $checks}
+            + (if $started != "" then {started_at: $started} else {} end)
             + (if $sa then {self_audit: {passed: $sa[0], failed: $sa[1], manual: $sa[2]}} else {} end)
             + (if ($dec | length) > 0 then {auto_decisions: $dec} else {} end)
             + (if $fp != null then {tests_fingerprint: $fp} else {} end)
@@ -702,6 +741,7 @@ jq -n \
     ' > "$TMP" 2>/dev/null || { rm -f "$TMP"; die "生成状态 JSON 失败，未写状态机"; }
 mv "$TMP" "$STATE" || { rm -f "$TMP"; die "写回 ${STATE} 失败"; }
 [ "$STAGE" = refactor ] && [ "$OK" = 1 ] && rm -f "$BASE_FILE"
+[ "$OK" = 1 ] && rm -f "$START_FILE"
 
 # 写完体检：只回显本功能状态文件的偏差
 if [ -f "$SELF_DIR/pdlc-state-lint.sh" ]; then

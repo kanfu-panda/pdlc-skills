@@ -321,6 +321,84 @@ echo "Test: E2E 标记的写法"
 for x in '- AC-1：走通（E2E）\n' '- AC-1: x (e2e)\n' '- AC-1（P0，E2E）：x\n' '- AC-1：x（端到端测试）\n' '| 编号 | 标准 | 验法 |\n|---|---|---|\n| AC-1 | x | E2E |\n'; do
     base "$x"; adv --stage tdd --next pdlc-implement; eq "$(printf '%b' "$x" | tail -n 1)" 0 "$rc"
 done
+echo "Test: --table 带断言片段的对照表"
+row() { grep -F "| $1 |" <<< "$OUT"; }
+new; printf '%b' '- AC-1：满 100 减 10\n- AC-2：a | b\n- AC-3：美观（人工验证：主观）\n- AC-4：没人测\n- AC-5：全链路（E2E）\n- AC-6：看不出断言\n' > "$P/$PRD"
+cat > "$P/tests/test_t.py" <<PY
+import calc
+
+# $TAG AC-1
+@pytest.mark.parametrize("x", [1])
+def test_full(
+    x,
+):
+    # assert 注释里的不算
+    r = calc.pay(100)
+    assert r == 90
+    with pytest.raises(ValueError):
+        calc.pay(-1)
+
+def test_other():
+    assert "别的测试的断言" == 1
+
+# $TAG AC-2
+def test_pipe():
+    assert calc.f("a|b") == \`x\`
+    assert 1
+    assert 2
+    assert 3
+    assert 4
+
+# $TAG AC-6
+def test_none():
+    calc.run()
+PY
+ac --table; eq "退出 0" 0 "$rc"
+eq "表头" "| 编号 | 内容 | 测试位置 | 断言片段 | 断言验的是不是这一条 |" "$(head -n 1 <<< "$OUT")"
+r="$(row AC-1)"; has "写出断言" 'assert r == 90' "$r"; has "  期望抛错也算" 'pytest.raises(ValueError)' "$r"; has "  位置" "tests/test_t.py:3" "$r"; has "  结论留给评审的人" "待核对" "$r"
+case "$r" in *别的测试*|*注释里*) bad "混进了别的测试或注释" "$r" ;; *) ok "不混进下一个测试和注释" ;; esac
+r="$(row AC-2)"; has "竖线转义，不把表格撑坏" 'a \| b' "$r"; has "  断言里的竖线也转义" 'f("a\|b")' "$r"; has "  太多时只列前几条" "另有 2 行" "$r"
+has "人工验证的" "人工验证：主观" "$(row AC-3)"; has "没测到的" "没有测试" "$(row AC-4)"; has "欠 E2E 的也写没有测试" "没有测试" "$(row AC-5)"
+has "读不出断言 → 说打开看，不说没有" "没读出断言，打开看" "$(row AC-6)"
+eq "每一行都是 5 列" "" "$(grep '^|' <<< "$OUT" | sed 's/\\|//g' | awk -F'|' 'NF != 7')"
+cat > "$P/tests/ATest.java" <<J
+class ATest {
+    // $TAG AC-4
+    @Test
+    void pays()
+    {
+        assertEquals(90, calc.pay(100));
+    }
+
+    @Test
+    void other() { assertTrue(false); }
+
+    // $TAG AC-5
+    @Test void one() { assertThat(x).isEqualTo(1); }
+}
+J
+printf '%b' "describe('x', () => {\n  it('$TAG AC-6 渲染', async () => {\n    render(<A />)\n    expect(screen.getByText('好')).toBeVisible()\n  })\n  it('y', () => { expect(2).toBe(3) })\n})\n" > "$P/tests/a.test.tsx"
+ac --table; has "Java，大括号另起一行" 'assertEquals(90, calc.pay(100))' "$(row AC-4)"
+case "$(row AC-4)" in *'assertTrue(false)'*) bad "Java 混进了下一个测试" "$(row AC-4)" ;; *) ok "Java 不混进下一个测试" ;; esac
+has "注解和方法写在一行" 'assertThat(x)' "$(row AC-5)"; has "编号写在测试名里" "expect(screen.getByText('好'))" "$(row AC-6)"
+case "$(row AC-6)" in *'toBe(3)'*) bad "JS 混进了下一个测试" "$(row AC-6)" ;; *) ok "JS 不混进下一个测试" ;; esac
+ac --table --stage review; eq "--table 不和 --stage 一起用 → 2" 2 "$rc"
+no='没读出断言，打开看'
+# one <说明> <文件名> <内容> <应有 | 空=应读不出> [不该有]
+one() {
+    new; printf '%b' '- AC-1：a\n' > "$P/$PRD"; printf '%b' "$3" > "$P/tests/$2"; ac --table; r="$(row AC-1)"
+    has "$1" "${4:-$no}" "$r"; [ -z "${5:-}" ] || case "$r" in *"$5"*) bad "  混进了不该有的" "$r" ;; *) ok "  没混进别的" ;; esac
+}
+one "一行写完的测试 → 不往下读到别的测试" a.test.js "// $TAG AC-1\nit('one', () => run());\nit('other', () => {\n  expect(o).toBe(42);\n});\n" "" 'toBe(42)'
+one "空测试后面跟着一行写完的" a.test.js "// $TAG AC-1\nit('empty', () => {});\nit('u', () => expect(z).toBe(1));\n" "" 'expect(z)'
+one "一行写完、带断言" a.test.js "// $TAG AC-1\nit('one', () => expect(z).toBe(1));\nit('u', () => expect(y).toBe(2));\n" 'expect(z)' 'expect(y)'
+one "测试名里的 should 不是断言" a.test.js "// $TAG AC-1\nit('should apply', () => {\n  apply(100);\n});\n"
+one "函数名里的 should 不是断言" test_a.py "# $TAG AC-1\ndef test_should_verify():\n    apply()\n"
+one "文档字符串不是断言" test_a.py "# $TAG AC-1\ndef test_a():\n    \"\"\"Should apply; verify later.\"\"\"\n    \"\"\"\n    assert 写在说明里\n    \"\"\"\n    apply()\n"
+one "标注写在测试体里" test_a.py "def test_a():\n    # $TAG AC-1\n    with ctx():\n        r = f()\n\n    assert r == 3\n\ndef test_b():\n    assert 9\n" 'assert r == 3' 'assert 9'
+one "Shell 脚本" test_a.sh "# $TAG AC-1\nr=\$(calc 100)\neq \"满减\" 90 \"\$r\"\n\neq 别的 1 1\n" '90 "$r"' '别的'
+P="$BASE"; printf '没有编号\n' > "$P/$PRD"; ac --table; eq "没有编号 → 0" 0 "$rc"; has "  说明核对不了" "没有带编号的验收标准" "$OUT"
+
 echo "Test: 参数与环境"
 t "占位：一份完整的标注" "tests/test 中文.py" '# @@ AC-1 AC-2\ndef test_a():\n    assert 1\n' ''; ac; eq "不带 --stage 只列清单 → 0" 0 "$rc"; has "  逐条列出" "AC-1	有测试	tests/test 中文.py:1" "$OUT"
 ac --stage nope; eq "阶段名写错 → 2" 2 "$rc"; ac --stage; eq "漏写值 → 2" 2 "$rc"; ac --nope; eq "未知参数 → 2" 2 "$rc"

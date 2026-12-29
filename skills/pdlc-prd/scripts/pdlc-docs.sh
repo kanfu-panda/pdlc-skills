@@ -20,6 +20,8 @@
 # 含 NUL 的（图片、UTF-16）按原始字节算。内容不变只是改名，不算改动。
 # history 里不是对象的条目按体检的老规矩忽略；history 或指纹本身的类型不对就是读不准，退出 2。
 #
+# --stage requirements / design 时顺带看文档是不是整篇写了两遍（dup）：两个追溯头由 pdlc-advance.sh 拦，同名的一级标题只提醒。代码块里的不算。
+#
 # stdout（比对）：一行 JSON {"baseline":…,"blocking":…,"changed":[{"path","kind":"prd|design","change":"modified|deleted|added"}],"now":{路径:哈希}|null,"reason":…}
 # 退出码：0 不拦（没改，或改了但下游还没做）· 3 拦 · 2 无法判断（缺工具、状态文件或文档读不了）
 #         --all：0 都没有 · 3 有功能要处理 · 2 有功能判断不了（仍列出其余的）
@@ -225,8 +227,38 @@ done < "$TMP/old.tsv"
 jq -R -n '[inputs | split("\t") | {key: .[0], value: .[1]}] | from_entries' "$TMP/now.tsv" > "$TMP/now.json" || die "汇总哈希失败"
 jq -R -n '[inputs]' "$TMP/drop" > "$TMP/drop.json" || die "汇总哈希失败"
 
+# ─── 有没有整篇写了两遍 ───
+: > "$TMP/dup.tsv"
+case "$MODE$STAGE" in checkrequirements|checkdesign)
+    while IFS=$'\t' read -r p _; do
+        case "$p" in *.md|*.markdown) is_text "$ROOT_ABS/$p" || continue ;; *) continue ;; esac
+        LC_ALL=C awk '
+            { sub(/\r$/, ""); if (NR == 1) sub(/^\357\273\277/, ""); L[NR] = $0 }
+            function fence(s,   t) { t = s; sub(/^[ \t>]*/, "", t); if (t !~ /^(```|~~~)/) return ""; match(t, /^(`+|~+)/); REST = substr(t, RLENGTH + 1); if (t ~ /^`/ && REST ~ /`/) return ""; return substr(t, 1, RLENGTH) }
+            END {
+                for (i = 1; i <= NR; i++) {
+                    f = fence(L[i])
+                    if (f != "") {   # 没有收尾的不当代码块，免得把后面重复的内容藏起来
+                        for (j = i + 1; j <= NR; j++) { g = fence(L[j]); if (g != "" && substr(g, 1, length(f)) == f && REST ~ /^[ \t]*$/) break }
+                        if (j <= NR) { i = j; continue }
+                    }
+                    if (L[i] ~ /<!--/ && L[i] !~ /-->/) {   # 跨行的注释，同样要有收尾；注释里不能套注释，下一个「单独一行的 -->」才算
+                        for (j = i + 1; j <= NR; j++) if (L[j] ~ /-->/ && L[j] !~ /<!--/) break
+                        if (j <= NR) { i = j; continue }
+                    }
+                    if (L[i] ~ /^ ? ? ?<!--[ \t]*PDLC-TRACE[ \t]*-->[ \t]*$/) h++
+                    else if (L[i] ~ /^ ? ? ?#[ \t]+[^ \t]/) { t = L[i]; sub(/^ *#[ \t]+/, "", t); sub(/[ \t]+#*[ \t]*$/, "", t); gsub(/\t/, " ", t); if (!(t in c)) ord[++n] = t; c[t]++ }
+                }
+                if (h > 1) print "head\t" h "\t"
+                for (i = 1; i <= n; i++) if (c[ord[i]] > 1) print "title\t" c[ord[i]] "\t" ord[i]
+            }' < "$ROOT_ABS/$p" > "$TMP/one" || die "解析 ${p} 失败"
+        while IFS= read -r l; do printf '%s\t%s\n' "$p" "$l"; done < "$TMP/one" >> "$TMP/dup.tsv"
+    done < "$TMP/now.tsv" ;;
+esac
+jq -R -n '[inputs | split("\t") | {path: .[0], what: .[1], count: (.[2] | tonumber), title: (.[3] // "")}]' "$TMP/dup.tsv" > "$TMP/dup.json" || die "汇总重复检查失败"
+
 # ─── 比对 ───
-RESULT="$(jq -c --slurpfile n "$TMP/now.json" --slurpfile drop "$TMP/drop.json" --slurpfile base "$TMP/base.json" --arg stage "$STAGE" '
+RESULT="$(jq -c --slurpfile n "$TMP/now.json" --slurpfile drop "$TMP/drop.json" --slurpfile base "$TMP/base.json" --slurpfile dup "$TMP/dup.json" --arg stage "$STAGE" '
     def kind: if startswith("docs/01_requirements/") then "prd" else "design" end;
     def zh: {modified: "改过", deleted: "找不到了：删了，或没提交、这个工作目录里看不到", added: "新增"}[.];
     $n[0] as $now
@@ -260,6 +292,7 @@ RESULT="$(jq -c --slurpfile n "$TMP/now.json" --slurpfile drop "$TMP/drop.json" 
        reason: (if $pending then "登记过需求变更（\($h[$ck].change.summary // "")），还没从 \(if (.next_step | IN("pdlc-design", "pdlc-tdd")) then .next_step else $h[$ck].change.next // "pdlc-tdd" end) 重做"
            elif ($hit | length) == 0 then null else
            "\([$hit[] | "\(.path)（\(.change | zh)）"] | join("、"))：照它做出来的\(if $stage == "tdd" and ($built | not) then "设计" else "测试 / 代码" end)可能已经对不上" end)}
+    | if ($stage | IN("requirements", "design")) then . + {dup: $dup[0]} else . end
     ' "$TMP/state.json")" || die "比对失败"
 [ -n "$RESULT" ] || die "比对失败"
 
