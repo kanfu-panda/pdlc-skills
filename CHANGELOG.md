@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.7.61] - 2026-12-30
+
+真实项目用下来提的改进第三批：命令说明精简约 80 KB，状态文件格式用到才读；任务清单写清每个任务改哪些文件、对应哪条验收标准、依赖谁。
+
 ### Added
 
 - **任务清单写清实现分工**：`/pdlc-task plan` 和 `/pdlc-feature` 拆任务时，给每个实现、测试任务写明模块、改哪些文件、对应哪几条验收标准、依赖哪个任务；没有依赖关系的任务不改同一个文件，验收标准一条不漏。方便分给不同的人，不自动并行
