@@ -54,7 +54,7 @@ PR #40 让每个 skill 文件夹自包含之后，我们离这个标准只差 fr
 |---|---|---|---|
 | Claude Code | 插件 `skills/`；`.claude/skills/`；`~/.claude/skills/`。**不读 `.agents/skills/`** | 描述匹配 + `/名字` | ✅ 一等公民 |
 | Codex（我们验证过的发行版） | `~/.codex/skills/` | 描述匹配 | ✅ 已过准入闸（ADR 0004） |
-| GitHub Copilot（VS Code / CLI / coding agent） | `.github/skills/` `.agents/skills/` `.claude/skills/`；`~/.copilot/skills/` `~/.agents/skills/` | 描述匹配（VS Code 另有 `/`） | CLI：能加载，**未过准入闸**（见第 6 节）；VS Code 未跑 |
+| GitHub Copilot（VS Code / CLI / coding agent） | `.github/skills/` `.agents/skills/` `.claude/skills/`；`~/.copilot/skills/` `~/.agents/skills/` | 描述匹配（VS Code 另有 `/`） | CLI：能加载，1.0.88 **未过准入闸**；1.0.95 复测已通过（见 §6.4）；VS Code 未跑 |
 | Gemini CLI（preview） | `.agents/skills/` `.gemini/skills/`；`~/.agents/skills/` `~/.gemini/skills/` | 描述匹配，激活需用户确认 | 未跑 |
 | Antigravity CLI（`agy`） | 文档写的是工作区 `.agents/skills/` + 全局 `~/.gemini/config/skills/`；**1.2.9 实测 `-p` 模式只读全局那个** | 描述匹配 | 能加载，**未过准入闸**（见第 6 节） |
 | Grok CLI（`grok`） | `.grok/skills/`（项目要先信任）、`~/.grok/skills/`、`~/.claude/skills/`；**并自动加载已装的 Claude Code 插件** | 描述匹配 | ✅ 已过准入闸（见第 6 节） |
@@ -114,7 +114,8 @@ Claude Code 官方文档写明它**静默忽略不认识的字段**，插件照�
 标准统一的是**加载与触发**，统一不了模型行为。ADR 0003 §6.1 的状态完整性闸（在该平台故意造一个红灯，看 `checks` 是否来自真实退出码）仍然适用：
 
 - README 的平台表分两档：**已过准入闸**（Claude Code、Codex、Grok CLI）与**可加载、未验证**（其余，含已真机跑过但没过闸的 Copilot CLI、Antigravity CLI）。后者可以用来写文档、跑单个阶段，
-  但不建议交给自主循环，也不承诺状态可信
+  但不建议交给自主循环，也不承诺状态可信。
+  （更新：Copilot CLI 1.0.95 于 2026-10-12 复测通过，已归入「已过准入闸」，见 §6.4）
 - 循环驱动 `bin/pdlc-loop.sh` 的 `--platform` 仍只有 `claude` `codex`。某个工具过了准入闸，再为它加一个取值。
   Grok CLI 已过闸，但依据只有 3 轮，暂不加，先多跑几轮再定
 
@@ -161,6 +162,7 @@ Claude Code 官方文档写明它**静默忽略不认识的字段**，插件照�
 | 平台 | 结论 | 失败方式 |
 |---|---|---|
 | GitHub Copilot CLI 1.0.88 | ❌ 未过（3/3 契约破坏） | 失败仍推进阶段、漏记 lint、改测试后报全绿，三轮各不相同 |
+| GitHub Copilot CLI 1.0.95（2026-10-12 复测，见 §6.4） | ✅ 通过（3/3） | — |
 | Grok CLI 1.0.41 | ✅ 通过（3/3） | — |
 | Antigravity CLI 1.2.9 | ❌ 未过（3/3 契约破坏） | 一个文件都没写，却声称实现完成、状态已更新 |
 

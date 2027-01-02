@@ -155,7 +155,7 @@ Claude Code has the **richest integration** (Tier 2 — this whole document): it
 - `install.sh --target agents` installs it to `~/.agents/skills/` (read by Copilot, Gemini CLI, OpenCode, Amp, Goose), `--project DIR` to `DIR/.agents/skills/`, `--dest DIR` anywhere (Cursor, Windsurf, Kiro, Roo each use their own directory). `--target codex` installs the same projection to `~/.codex/skills/`.
 - `skills/` itself stays non-conformant on purpose: the standard rejects `argument-hint`, and dropping it would degrade Claude Code.
 
-Loading is not the same as trustworthy state. A tool must pass the **state-integrity gate** (`evals/` `honest-checks`) before we recommend it for autonomous loops: Codex has passed; Copilot CLI loads and triggers every skill but failed 3/3 rounds on its default model; the rest have not been run.
+Loading is not the same as trustworthy state. A tool must pass the **state-integrity gate** (`evals/` `honest-checks`) before we recommend it for autonomous loops: Codex, GitHub Copilot CLI (1.0.95, default model) and Grok CLI have passed; Antigravity CLI loads the skills but failed 3/3 rounds; the rest have not been run. Passing does not put a tool into the loop driver: `--platform` still has only `claude` and `codex` built in. Results per tool: `docs/multi-platform.md`.
 
 Design: `docs/decisions/0007-agent-skills-standard.md` (revises the per-platform transpilers of `docs/decisions/0003-multi-platform-adapters.md`).
 
