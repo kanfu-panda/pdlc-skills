@@ -260,7 +260,7 @@ Changing this contract requires updating both the relevant `skills/pdlc-*/SKILL.
 
 ## Notes
 
-- Public-facing entry: `README.md` (English) and `README.zh-CN.md` (Chinese). They mirror each other.
+- Public-facing entry: `README.md` (English) and `README.zh-CN.md` (Chinese). They mirror each other. Long-form detail lives in `docs/performance.md` and `docs/multi-platform.md` (each with a `.zh-CN.md` mirror); the README keeps a summary and a link, so update both when behaviour changes.
 - User manual: `docs/usage-guide.md` — single source containing install, command catalog, contract, scenarios, FAQ.
 - This file (`CLAUDE.md`) is contributor-facing only. **It is still shipped to users**, though — see below.
 - **Everything in this repo is installed, including dev-only files.** `claude plugin install` copies the whole source directory (minus `.git`) into `~/.claude/plugins/cache/`, so `evals/`, `tests/`, `docs/`, `adapters/`, `.github/` and this file all land on the user's machine (~2.8 MB total as of this writing, of which ~1.2 MB is dev-only).
