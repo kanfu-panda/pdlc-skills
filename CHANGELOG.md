@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **README 重新编排（中英文）**：开头先用一句话说清 pdlc-skills 是什么；演示和快速开始提前；「怎么验证」加入「AI 改测试来过关被拦下」的真实例子；Layer 2 / 3 命令表、目标项目契约、文档模板、执行铁律默认折叠
+- **长篇细节移到 `docs/`**：性能与数据库见 `docs/performance.zh-CN.md`（英文 `docs/performance.md`），多平台安装与实测见 `docs/multi-platform.zh-CN.md`（英文 `docs/multi-platform.md`），README 里保留摘要和链接
+- README 里的测试脚本数从 18 更正为 23
+
 ## [1.7.61] - 2026-12-30
 
 真实项目用下来提的改进第三批：命令说明精简约 80 KB，状态文件格式用到才读；任务清单写清每个任务改哪些文件、对应哪条验收标准、依赖谁。
